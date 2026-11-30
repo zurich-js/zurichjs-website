@@ -39,7 +39,7 @@ export function Fees({ fees, onSignedOut, onChanged }: { fees: FeesView; onSigne
 
   return (
     <section aria-labelledby="h-fees" class={cardClass('outline', 'lg')}>
-      <Heading id="h-fees" size="subsection">
+      <Heading as="h3" id="h-fees" size="card" focus class="scroll-mt-header">
         {q ? 'Processing fee to confirm' : 'Current processing fee'}
       </Heading>
       {current && (

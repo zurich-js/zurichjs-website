@@ -1,10 +1,10 @@
 /**
  * The offer the board sent, on /partners/account while the sponsorship waits for payment: what it
- * pays for, the amount, the processing fee when the sponsor covers it, and the total, before they
- * pay through the link. The amounts come frozen from the server (fees.ts); nothing is computed here.
+ * pays for, the amount, the processing fee when the sponsor covers it, and the total. The button to
+ * pay through its link is in the status at the top of the page. The amounts come frozen from the server (fees.ts); nothing is computed here.
  */
 import { Heading } from '@zurichjs/design/islands/Heading';
-import { buttonClass, cardClass } from '@zurichjs/design/recipes';
+import { cardClass } from '@zurichjs/design/recipes';
 import type { QuoteView } from '../../../server/sponsor-fees.ts';
 
 export interface OfferView {
@@ -24,7 +24,7 @@ export function Offer({ offer, contactEmail }: { offer: OfferView; contactEmail:
   if (q.surcharge) rows.push(['Payment processing fee', per(q.surcharge)], ['Total', per(q.total)]);
   return (
     <section aria-labelledby="h-offer" class={cardClass('outline', 'lg')}>
-      <Heading id="h-offer" size="subsection">
+      <Heading as="h3" id="h-offer" size="card">
         Your offer
       </Heading>
       <dl class="m-0 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
@@ -41,17 +41,11 @@ export function Offer({ offer, contactEmail }: { offer: OfferView; contactEmail:
           : 'ZurichJS covers the card processing fees.'}
       </p>
       {q.interval && q.surcharge ? (
-        <p class="m-0 text-compact text-ink-2 text-pretty">The fee is charged with every renewal. To start, agree to it under Payment below, then continue to Stripe.</p>
+        <p class="m-0 text-compact text-ink-2 text-pretty">The fee is charged with every renewal. To start, agree to it under Pay below, then continue to the card page.</p>
       ) : q.interval ? null : offer.payUrl ? (
-        <div>
-          <a class={buttonClass({ variant: 'cta' })} href={offer.payUrl} rel="noopener">
-            Pay {q.total} by card
-          </a>
-        </div>
+        <p class="m-0 text-compact text-ink-2">Pay with the button at the top of this page.</p>
       ) : (
-        <p class="m-0 text-compact text-ink-2">
-          {offer.preparing ? 'We are preparing the payment link for this offer. It shows here once it is ready.' : 'We send you the payment link.'} Questions: {contactEmail}.
-        </p>
+        <p class="m-0 text-compact text-ink-2">The button to pay shows at the top of this page once the payment link is ready. Questions: {contactEmail}.</p>
       )}
     </section>
   );

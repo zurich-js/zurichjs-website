@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-11-30
+
+- **Update**: the Netlify function bundles inline `?inline` assets (the certificate's fonts and wordmark), which the daily membership job needs, and CI bundles the functions, so a bundle that would fail a deploy fails the pull request ([CI](/systems/operations/ci.md)).
+
 ## 2026-11-27
 
 - **Update**: CI has a `CI ok` job that fails unless every other job succeeded. With `dependency-review`, it is the required status check on `main`, so a pull request cannot merge while a check fails or is still running. Runs on `main` no longer cancel each other ([CI](/systems/operations/ci.md)).

@@ -120,6 +120,9 @@ jobs:
           node-version-file: '.nvmrc'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Netlify bundles the functions before it builds the site; a bundle that fails would fail the deploy.
+      - run: node scripts/bundle-functions.mjs
+        working-directory: apps/web
       - run: pnpm build
       # The SEO gate crawls the build with Playwright's Chromium (tools/seo/snapshot.mjs). Lighthouse uses
       # the runner's own Chrome.

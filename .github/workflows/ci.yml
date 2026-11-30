@@ -4,12 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Run every check by hand on any branch, Lighthouse included (gh workflow run ci.yml --ref <branch>),
+  # to try a change to the main-only steps before it merges.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A pull request's new push cancels its older run. On main each commit has its own group, so a later
+  # merge never cancels the run of the one before it.
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -81,7 +86,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
+      - uses: ./.github/actions/playwright-chromium
       - name: End-to-end, accessibility and visual regression
         run: pnpm e2e --project=${{ matrix.project }}
       - name: Visual diff summary
@@ -116,17 +121,18 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # The SEO gate crawls the build with Playwright's Chromium (tools/seo/snapshot.mjs).
-      - run: pnpm exec playwright install --with-deps chromium
+      # The SEO gate crawls the build with Playwright's Chromium (tools/seo/snapshot.mjs). Lighthouse uses
+      # the runner's own Chrome.
+      - uses: ./.github/actions/playwright-chromium
       - name: SEO and LLM parity
         run: |
           node tools/serve-dist.mjs 4321 &
           npx --yes wait-on@8.0.3 --timeout 30000 http://localhost:4321
           node tools/seo/compare.mjs --base http://localhost:4321 --report seo-report.json
-      # Only once a change is on main (owner, 25th November 2026): it is the slowest step and its score
-      # varies between runners, so it does not hold up a pull request.
+      # Only once a change is on main, or in a run started by hand (owner, 25th November 2026): it is the
+      # slowest step and its score varies between runners, so it does not hold up a pull request.
       - name: Lighthouse (mobile)
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         run: npx --yes @lhci/cli@0.15.1 autorun --config=lighthouserc.json
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,5 +141,28 @@ jobs:
           path: |
             seo-report.json
             .lighthouseci
+          # .lighthouseci is a hidden folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
           retention-days: 14
           if-no-files-found: ignore
+
+  # The one required status check (ruleset "Main"), so the required set stays the same when jobs are
+  # renamed or split. It fails unless every job above succeeded: a failed, cancelled or skipped job blocks
+  # the merge, and so does a run that has not finished.
+  ci-ok:
+    name: CI ok
+    needs: [checks, studio, e2e, site]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A CI job did not succeed ($result)."
+              exit 1
+            fi
+          done

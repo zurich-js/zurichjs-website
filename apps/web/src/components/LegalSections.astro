@@ -1,0 +1,32 @@
+---
+/** The text of a legal page: sections of paragraphs, each plain text or text with links ([text, href] pairs). */
+import Heading from '@zurichjs/design/components/Heading.astro';
+
+export type LegalSection = [heading: string, paragraphs: (string | (string | [text: string, href: string])[])[]];
+
+interface Props {
+  sections: LegalSection[];
+}
+const { sections } = Astro.props;
+---
+
+{
+  sections.map(([heading, paragraphs]) => (
+    <section class="flex flex-col gap-3">
+      <Heading size="subsection">{heading}</Heading>
+      {paragraphs.map((p) => (
+        <p class="m-0 text-body text-ink-2 text-pretty">
+          {[p].flat().map((part) =>
+            typeof part === 'string' ? (
+              part
+            ) : (
+              <a href={part[1]} class="font-bold text-black">
+                {part[0]}
+              </a>
+            ),
+          )}
+        </p>
+      ))}
+    </section>
+  ))
+}

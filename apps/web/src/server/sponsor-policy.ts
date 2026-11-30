@@ -17,18 +17,18 @@ export interface SponsorPolicy {
   readonly feeProration: { readonly version: string } | null;
 }
 
-export const SPONSOR_POLICY: SponsorPolicy = {
-  // Not approved yet: raffles stay proposals.
-  raffleTerms: null,
-  // Not approved yet: entries cannot open.
-  raffleRules: null,
+export const SPONSOR_POLICY = {
+  // The page is /partners/raffle-terms. A change to its text needs the owner and a new version.
+  raffleTerms: { version: '2026-11-30', url: 'https://zurichjs.com/partners/raffle-terms' },
+  // The page is /raffle/rules. A change to its text needs the owner and a new version.
+  raffleRules: { version: '2026-11-30', url: 'https://zurichjs.com/raffle/rules' },
   // The sponsorship agreement says ZurichJS gives sponsors no attendee data.
   raffleSharing: null,
-  // Entries are erased this long after the prize is delivered or the raffle is cancelled.
+  // Entries are erased this long after the prize is delivered or the raffle is cancelled. The privacy policy names the number.
   raffleRetentionDays: 90,
   // Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees, as of that notice:
   // https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf
   surcharge: null,
   // No surcharge, so there is none to prorate.
   feeProration: null,
-};
+} satisfies SponsorPolicy;

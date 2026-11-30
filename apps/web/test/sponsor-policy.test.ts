@@ -1,10 +1,11 @@
 /** The approved raffle and fee policies: the values in code are well formed, and nothing reads the old environment variables. */
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { memoryRaffleStore } from '@zurichjs/raffle';
 import { memoryFeeStore, memoryStore } from '@zurichjs/sponsorship';
 import { handleAdminRaffles } from '../src/pages/api/membership/admin/raffles/index.ts';
-import { SPONSOR_POLICY } from '../src/server/sponsor-policy.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from '../src/server/sponsor-policy.ts';
 
 const REMOVED = [
   ...[
@@ -27,7 +28,7 @@ const filesNaming = (words: string[]) =>
     .filter(Boolean);
 
 describe('the sponsor policy', () => {
-  const { raffleTerms, raffleRules, raffleSharing, raffleRetentionDays, surcharge, feeProration } = SPONSOR_POLICY;
+  const { raffleTerms, raffleRules, raffleSharing, raffleRetentionDays, surcharge, feeProration } = SPONSOR_POLICY as SponsorPolicy;
 
   it('names each approved version plainly and links published text over https', () => {
     const versions = [raffleTerms, raffleRules, raffleSharing, surcharge, feeProration].flatMap((p) => (p ? [p.version] : []));
@@ -39,8 +40,19 @@ describe('the sponsor policy', () => {
     }
   });
 
-  it('keeps entries for a whole number of days', () => {
+  it('keeps entries for the number of days the privacy policy names', () => {
     expect(raffleRetentionDays).toBe(90);
+    expect(readFileSync(new URL('../src/content/policies/privacy-policy.md', import.meta.url), 'utf8')).toContain(
+      ` ${raffleRetentionDays} days after the prize is delivered or the raffle is cancelled.`,
+    );
+  });
+
+  it('publishes the raffle terms and rules on this site', () => {
+    for (const p of [raffleTerms, raffleRules]) {
+      const { origin, pathname } = new URL(p!.url);
+      expect(origin).toBe('https://zurichjs.com');
+      expect(existsSync(new URL(`../src/pages${pathname}.astro`, import.meta.url))).toBe(true);
+    }
   });
 
   it('leaves sharing, surcharges and prorated surcharges off', () => {
@@ -56,8 +68,8 @@ describe('the sponsor policy', () => {
       fees: memoryFeeStore(),
     });
     expect(await r.json()).toMatchObject({
-      terms: raffleTerms ? { open: true, version: raffleTerms.version } : { open: false, reason: 'The raffle terms are not approved yet. Proposals can wait as drafts.' },
-      rules: raffleRules ? { open: true, version: raffleRules.version } : { open: false, reason: 'The raffle rules for entrants are not approved yet.' },
+      terms: { open: true, version: '2026-11-30' },
+      rules: { open: true, version: '2026-11-30' },
       fees: { open: false, reason: 'No surcharge policy is approved. ZurichJS covers the fees.' },
     });
   });

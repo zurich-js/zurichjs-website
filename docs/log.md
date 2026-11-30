@@ -2,6 +2,7 @@
 
 ## 2026-11-30
 
+- **Update**: [raffle add-ons](/domains/sponsorship/raffles.md) can be offered and opened, under the published raffle terms (`/partners/raffle-terms`) and raffle rules (`/raffle/rules`), version 2026-11-30. The privacy policy covers raffle entries. Winners are normally drawn in person at the meetup (owner, 30th November 2026).
 - **Update**: the approved raffle and fee policies ([Raffle add-ons](/domains/sponsorship/raffles.md), [Processing fees](/domains/sponsorship/fees.md)) are reviewed code in `apps/web/src/server/sponsor-policy.ts`, not environment variables (owner, 30th November 2026). Entries are kept 90 days after a raffle is fulfilled or cancelled. Card surcharges stay off, because Mastercard and Visa rules forbid them to merchants in Switzerland.
 - **Update**: the Netlify function bundles inline `?inline` assets (the certificate's fonts and wordmark), which the daily membership job needs, and CI bundles the functions, so a bundle that would fail a deploy fails the pull request ([CI](/systems/operations/ci.md)).
 

@@ -10,17 +10,20 @@
  * someone else's email to a sponsorship they did not ask to join. A contact already linked to
  * another account is never taken over.
  */
-import type { Contact, Sponsor, SponsorStore } from '@zurichjs/sponsorship';
+import type { Contact, FeeStore, Sponsor, SponsorStore } from '@zurichjs/sponsorship';
 import { TransitionError } from '@zurichjs/sponsorship';
+import { RaffleNotFound, RaffleRuleError, type RaffleStore } from '@zurichjs/raffle';
+import { FeeGateClosed } from '@zurichjs/sponsorship';
 import { sameOrigin } from './admin-auth.ts';
 import { sessionUser, siteOrigin, type AuthUser } from './auth.ts';
+import { deadline, REQUEST_BUDGET_MS } from './deadline.ts';
 import { CONTACT_EMAIL, fail, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { sponsorStore } from './sponsor.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
-import { AlreadySubscribed, PaymentLinkPending, PaymentLinkRace } from './sponsor-stripe.ts';
+import { AlreadySubscribed, PaymentLinkPending, PaymentLinkRace, UnreadableSchedule } from './sponsor-stripe.ts';
 import { StripeUnavailable } from './stripe.ts';
 
 export interface SponsorRouteDeps {
@@ -34,6 +37,10 @@ export interface SponsorRouteDeps {
   logos?: LogoStore;
   /** Upcoming meetups for one-time sponsorships (Sanity). */
   meetups?: () => Promise<Meetup[]>;
+  /** Payment quotes (sponsor-fees.ts); the database by default. */
+  fees?: FeeStore;
+  /** Raffle add-ons (raffle.ts); the database by default. */
+  raffles?: RaffleStore;
 }
 
 export interface Meetup {
@@ -65,22 +72,27 @@ export async function contactFor(user: AuthUser, store: SponsorStore): Promise<{
   return { contact: await store.linkContact(byEmail.id, user.id), invitation: null };
 }
 
-export function lifecycleDeps(env: Env, store: SponsorStore, origin: string, deps: Pick<SponsorRouteDeps, 'fetch' | 'slack' | 'log' | 'now'>): LifecycleDeps {
-  return { env, store, origin, fetch: deps.fetch, slack: deps.slack, log: deps.log, now: deps.now, stripe: { env, fetch: deps.fetch, now: deps.now } };
+export function lifecycleDeps(env: Env, store: SponsorStore, origin: string, deps: Pick<SponsorRouteDeps, 'fetch' | 'slack' | 'log' | 'now' | 'fees'>): LifecycleDeps {
+  return { env, store, origin, fetch: deps.fetch, slack: deps.slack, log: deps.log, now: deps.now, fees: deps.fees, stripe: { env, fetch: deps.fetch, now: deps.now } };
 }
 
 /** Errors every sponsorship route answers the same way. Returns null for anything unexpected. */
 export function knownFailure(cause: unknown): Response | null {
   if (cause instanceof SponsorshipError) return fail(cause.status, cause.message, cause.field ? { field: cause.field } : {});
+  if (cause instanceof UnreadableSchedule) return fail(409, 'Reload the page to check the scheduled plan before confirming.');
   if (cause instanceof AlreadySubscribed) return fail(409, 'Payment is already set up. Reload the page in a moment to see it.');
   if (cause instanceof PaymentLinkPending) return fail(409, cause.message);
   if (cause instanceof PaymentLinkRace) return fail(409, 'Someone created a payment link at the same moment. Reload to see it.');
   if (cause instanceof TransitionError) return fail(409, cause.message);
+  if (cause instanceof RaffleNotFound) return fail(404, cause.message);
+  if (cause instanceof RaffleRuleError) return fail(cause.code === 'invalid' ? 400 : 409, cause.message);
+  if (cause instanceof FeeGateClosed) return fail(409, cause.message, { field: 'feeChoice' });
   return null;
 }
 
-export async function signedInSponsor(request: Request, deps: SponsorRouteDeps, fn: (ctx: SponsorCtx) => Promise<Response>, what = 'do that'): Promise<Response> {
-  const env = deps.env ?? process.env;
+export async function signedInSponsor(request: Request, routeDeps: SponsorRouteDeps, fn: (ctx: SponsorCtx) => Promise<Response>, what = 'do that'): Promise<Response> {
+  const env = routeDeps.env ?? process.env;
+  const deps = { ...routeDeps, fetch: deadline(REQUEST_BUDGET_MS).fetch(routeDeps.fetch) };
   if (request.method !== 'GET' && !(request.headers.get('origin') && sameOrigin(request))) return fail(403, 'Refused: the request did not come from this site.');
   try {
     const user = await (deps.session ?? ((r: Request) => sessionUser(r, env)))(request);
@@ -109,6 +121,10 @@ export async function signedInSponsor(request: Request, deps: SponsorRouteDeps, 
       return fail(503, `Sponsorship pages are not available yet. Write to ${CONTACT_EMAIL}.`);
     }
     console.error(`[sponsorship] ${what} failed`, cause);
+    if (request.method !== 'GET')
+      return fail(502, `We couldn’t ${what} for certain: part of it may be saved. Reload the page to check before you try again, or write to ${CONTACT_EMAIL}.`, {
+        outcome: 'unknown',
+      });
     return fail(502, `We couldn’t ${what} right now. Try again, or write to ${CONTACT_EMAIL}.`);
   }
 }

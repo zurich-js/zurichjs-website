@@ -5,7 +5,7 @@
  * (sponsor-faults.ts).
  */
 import { memoryStore as memoryMembers } from '@zurichjs/membership';
-import { AGREEMENT, memoryStore, type SponsorStore } from '@zurichjs/sponsorship';
+import { AGREEMENT, memoryFeeStore, memoryStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handlePlan } from '../src/pages/api/sponsorship/plan.ts';
 import { handleStart } from '../src/pages/api/sponsorship/start.ts';
@@ -36,7 +36,8 @@ describe('sponsorship lifecycle', () => {
   let w: ReturnType<typeof world>;
   let fs: ReturnType<typeof faulty>;
   let store: SponsorStore;
-  const user = () => ({ env, store, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => grace, now: () => NOW });
+  let fees: ReturnType<typeof memoryFeeStore>;
+  const user = () => ({ env, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => grace, now: () => NOW });
   const hook = (req: Request) =>
     handleStripeWebhook(req, { env, sponsorStore: store, memberStore: memoryMembers({ now: () => NOW }), fetch: w.f, slack: w.slack, now: NOW.getTime(), log: () => {} });
   const lifecycle = () => lifecycleDeps(env, store, 'https://zurichjs.com', { fetch: w.f, slack: w.slack, now: () => NOW, log: () => {} });
@@ -71,6 +72,7 @@ describe('sponsorship lifecycle', () => {
 
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    fees = memoryFeeStore();
     w = world();
     fs = faulty(memoryStore({ now: () => NOW }));
     store = fs.store;
@@ -219,10 +221,13 @@ describe('sponsorship lifecycle', () => {
       }
       return f(url, init);
     }) as typeof fetch;
-    const r = await handlePlan(post('/api/sponsorship/plan', { confirm: true, agreementVersion: AGREEMENT.version, tier: 'builder', cycle: 'quarterly' }), {
-      ...user(),
-      fetch: scheduled,
-    });
+    const r = await handlePlan(
+      post('/api/sponsorship/plan', { confirm: true, agreementVersion: AGREEMENT.version, tier: 'builder', cycle: 'quarterly', replaces: 'friend-yearly@2027-02-18' }),
+      {
+        ...user(),
+        fetch: scheduled,
+      },
+    );
     expect(await r.json()).toMatchObject({ timing: 'now', droppedChange: 'Community Friend, CHF 3’000 a year' });
     expect(w.emails.at(-1)!.text).toContain('The change to Community Friend, CHF 3’000 a year that was waiting for your renewal no longer applies.');
   });

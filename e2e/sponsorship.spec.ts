@@ -155,6 +155,50 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('the sponsorship page (/partners/account)', () => {
+  test('a slow answer says so, and a failed one offers Try again instead of a signed-out or empty page', async ({ page }) => {
+    await page.clock.install();
+    let answered = false;
+    await page.route('**/api/sponsorship/me', (route) => (answered ? route.abort('connectionrefused') : undefined));
+    await page.goto(ACCOUNT);
+    await expect(page.getByRole('status')).toHaveText('Loading your sponsorship…');
+    // The clock also holds the frame that runs the island's effects: one step to schedule, one to pass 10 s.
+    await page.clock.runFor(1_000);
+    await page.clock.fastForward(11_000);
+    await expect(page.getByRole('status')).toHaveText('Loading your sponsorship… This is taking longer than usual.');
+    answered = true;
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('We couldn’t reach the site.');
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(page.getByLabel('Email')).toHaveCount(0);
+  });
+
+  test('a request that never answers ends with Try again after 20 seconds', async ({ page }) => {
+    await page.clock.install();
+    await page.route('**/api/sponsorship/me', () => undefined);
+    await page.goto(ACCOUNT);
+    await expect(page.getByRole('status')).toHaveText('Loading your sponsorship…');
+    await page.clock.runFor(1_000);
+    await page.clock.fastForward(20_000);
+    await expect(page.getByRole('alert')).toContainText('We couldn’t reach the site.');
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  test('a platform 503 page offers Try again; only the site’s own 503 says accounts are not available', async ({ page }) => {
+    let html = true;
+    await page.route('**/api/sponsorship/me', (route) =>
+      html
+        ? route.fulfill({ status: 503, contentType: 'text/html', body: '<html>Service Unavailable</html>' })
+        : route.fulfill({ status: 503, json: { ok: false, error: 'Sponsorship pages are not available yet.' } }),
+    );
+    await page.goto(ACCOUNT);
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(page.getByText(/not available yet/)).toHaveCount(0);
+    html = false;
+    await page.reload();
+    await expect(page.getByText(/Sponsor accounts are not available yet/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  });
+
   test('signed out: an invalid email is caught, a valid one asks for a sign-in link and says to check the inbox', async ({ page }) => {
     const sent: Record<string, unknown>[] = [];
     await page.route('**/api/sponsorship/me', (route) => route.fulfill({ status: 401, json: { ok: false, error: 'Sign in first.' } }));
@@ -177,6 +221,74 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
     await expect(page.getByText(`We sent a sign-in link to ${EMAIL}. It works once, for 15 minutes.`)).toBeVisible();
     expect(sent).toEqual([{ email: EMAIL, callbackURL: ACCOUNT, errorCallbackURL: `${ACCOUNT}?link=invalid` }]);
+  });
+
+  test('announces the empty coverage result in the loading status', async ({ page }) => {
+    await mockMe(page, () => me(sponsor()));
+    let release!: () => void;
+    const pending = new Promise<void>((done) => {
+      release = done;
+    });
+    await page.route('**/api/sponsorship/coverage', async (route) => {
+      await pending;
+      await route.fulfill({ json: { ok: true, checked: true, meetups: [] } });
+    });
+    await page.goto(ACCOUNT);
+    const status = page.getByRole('region', { name: 'Meetups you sponsor' }).getByRole('status');
+    await expect(status).toHaveText('Loading your meetups…');
+    const original = await status.elementHandle();
+    release();
+    await expect(status).toContainText('No meetups are confirmed');
+    expect(await original!.evaluate((node) => node.isConnected && node.textContent?.includes('No meetups are confirmed'))).toBe(true);
+  });
+
+  test('signed in: covered meetups load on their own, say their state in words, and retry after an error', async ({ page }) => {
+    let calls = 0;
+    await mockMe(page, () => me(sponsor()));
+    await page.route('**/api/sponsorship/coverage', (route) =>
+      ++calls === 1
+        ? route.fulfill({ status: 502, json: { ok: false, error: 'We couldn’t load your meetups right now.' } })
+        : route.fulfill({
+            json: {
+              ok: true,
+              checked: true,
+              meetups: [
+                { eventId: 'e-dec', title: 'ZurichJS Meetup December', date: '2026-12-09', state: 'cancelled', url: '/events/zurichjs-december' },
+                { eventId: 'e-jan', title: 'ZurichJS Meetup January', date: '2027-01-13', state: 'upcoming', url: '/events/zurichjs-january' },
+              ],
+            },
+          }),
+    );
+    await page.goto(ACCOUNT);
+    const section = page.getByRole('region', { name: 'Meetups you sponsor' });
+    await expect(section.getByText('We couldn’t load your meetups right now.')).toBeVisible();
+    // The rest of the account still shows.
+    await expect(page.getByText(`Signed in as ${EMAIL}`)).toBeVisible();
+    await section.getByRole('button', { name: 'Try again' }).click();
+    await expect(section.getByText('ZurichJS Meetup January')).toBeVisible();
+    await expect(section.getByText('Cancelled')).toBeVisible();
+    await expect(section.getByText('Upcoming')).toBeVisible();
+    await expect(section.getByRole('link', { name: 'ZurichJS Meetup January' })).toHaveAttribute('href', '/events/zurichjs-january');
+    expect(await axe(page)).toEqual([]);
+  });
+
+  test('signed in: the covered meetups still show when the sponsorship itself fails to load', async ({ page }) => {
+    await page.route('**/api/sponsorship/me', (route) => route.fulfill({ status: 502, json: { ok: false, error: 'We couldn’t load your billing right now.' } }));
+    await page.route('**/api/sponsorship/coverage', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          once: false,
+          checked: true,
+          meetups: [{ eventId: 'e-jan', title: 'ZurichJS Meetup January', date: '2027-01-13', state: 'upcoming', url: '/events/zurichjs-january' }],
+        },
+      }),
+    );
+    await page.goto(ACCOUNT);
+    await expect(page.getByText('We couldn’t load your billing right now.')).toBeVisible();
+    const section = page.getByRole('region', { name: 'Meetups you sponsor' });
+    await expect(section.getByRole('link', { name: 'ZurichJS Meetup January' })).toBeVisible();
+    expect(await axe(page)).toEqual([]);
   });
 
   test('without accounts configured (503) the page says so and offers no form', async ({ page }) => {
@@ -277,12 +389,16 @@ test.describe('the sponsorship page (/partners/account)', () => {
 
     await tick.check();
     await confirm.click();
-    await expect(end.getByRole('alert')).toHaveText('That did not work. Try again, or write to hello@zurichjs.com.');
+    await expect(end.getByRole('alert')).toHaveText('The site did not confirm this, so we don’t know whether it was saved. Reload the page to check before you try again.');
     // Nothing is lost: the form is still open and ticked, and the sponsorship still shows as active.
     await expect(tick).toBeChecked();
     await expect(confirm).toBeEnabled();
     await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
 
+    await page.reload();
+    await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
+    await end.getByRole('button', { name: 'End sponsorship' }).click();
+    await tick.check();
     fail = false;
     await confirm.click();
     await expect(end.getByRole('status')).toHaveText('Done. Your sponsorship ends after 1st November 2027. Nothing more is charged, and you can keep it until then.');
@@ -292,6 +408,123 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await expect(card.getByRole('button', { name: 'Change tier or how often you pay' })).toHaveCount(0);
     const signed = { confirm: true, agreementVersion: AGREEMENT.version };
     expect(sent).toEqual([signed, signed]);
+  });
+
+  test('when Stripe could not be asked for a scheduled change, the page says so instead of showing none', async ({ page }) => {
+    await mockMe(page, () => ({ ...me(sponsor()), pendingChangeUnknown: true }));
+    await page.goto(ACCOUNT);
+    await expect(page.getByText('We couldn’t check for a change waiting for your renewal. Reload the page to see it.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Keep current plan' })).toHaveCount(0);
+  });
+
+  test('while the scheduled change is unknown, a change from the renewal waits for Check again', async ({ page }) => {
+    let unknown = true;
+    let plans = 0;
+    await mockMe(page, () => ({ ...me(sponsor()), pendingChangeUnknown: unknown }));
+    await page.route('**/api/sponsorship/plan', (route) => {
+      plans++;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto(ACCOUNT);
+    const card = page.getByRole('region', { name: 'Acme AG' });
+    await card.getByRole('button', { name: 'Change tier or how often you pay' }).click();
+    const form = page.locator('#panel-change');
+    await form.getByRole('radio', { name: 'Monthly' }).check();
+    await expect(form.getByText(/We couldn’t check whether you already have a change scheduled/)).toBeVisible();
+    await expect(form.getByRole('button', { name: /Sign and change|Confirm the change/ })).toHaveCount(0);
+    unknown = false;
+    await form.getByRole('button', { name: 'Check again' }).click();
+    await expect(form.getByRole('button', { name: /Sign and change|Confirm the change/ })).toBeVisible();
+    expect(plans).toBe(0);
+  });
+
+  test('a revised invoice requires fresh consent to its price before submitting the upgrade', async ({ page }) => {
+    let revised = false;
+    const attempts: unknown[] = [];
+    const current = sponsor({ cycle: 'quarterly', cycleLabel: 'Quarterly', feeLabel: 'CHF 840 a quarter' });
+    const quote = () => ({
+      id: revised ? 'revised' : 'original',
+      feeChoice: 'pass_through',
+      base: 'CHF 1’400.00',
+      surcharge: 'CHF 42.13',
+      total: 'CHF 1’442.13',
+      per: 'a quarter',
+      plan: { tier: 'builder', cycle: 'quarterly', timing: 'now', dueNow: revised ? 'CHF 123.46' : 'CHF 123.45', from: '2026-11-18T10:00:00Z', scheduled: false },
+    });
+    await mockMe(page, () => ({
+      ...me(current),
+      fees: { inForce: { feeChoice: 'pass_through', surcharge: 'CHF 25.40', total: 'CHF 865.40', per: 'a quarter' }, toConfirm: quote() },
+    }));
+    await page.route('**/api/sponsorship/plan', (route) => {
+      attempts.push(route.request().postDataJSON());
+      const first = !revised;
+      revised = true;
+      return route.fulfill({
+        status: first ? 409 : 502,
+        json: { ok: false, error: first ? 'This offer was replaced. Review the current quote.' : 'The payment was not confirmed.' },
+      });
+    });
+    await page.goto(ACCOUNT);
+    const panel = page.getByRole('region', { name: 'Change tier or how often you pay' });
+    const value = (term: string) =>
+      panel
+        .locator('dl > div')
+        .filter({ has: page.getByText(term, { exact: true }) })
+        .locator('dd');
+    const submit = panel.getByRole('button', { name: 'Confirm the change' });
+    await expect(panel.getByText('Your current plan is Community Friend, CHF 865.40 a quarter.')).toBeVisible();
+    await expect(value('Plan')).toHaveText('Community Builder');
+    await expect(value('Processing fee')).toHaveText('CHF 42.13');
+    await expect(value('Recurring total')).toHaveText('CHF 1’442.13 a quarter');
+    await expect(value('Due today')).toHaveText('CHF 123.45');
+    await expect(value('Effective date')).toHaveText('When the upgrade is confirmed');
+    await expect(panel.getByText(/Proration calculated as of 18th Nov 2026, 11:00/)).toBeVisible();
+
+    const confirm = async () => {
+      for (const tick of await panel.getByRole('checkbox').all()) await tick.press('Space');
+      await submit.press('Enter');
+    };
+    await confirm();
+    await expect(panel.getByRole('alert')).toHaveText('This offer was replaced. Review the current quote.');
+    await panel.getByRole('button', { name: 'Check latest offer' }).press('Enter');
+    await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(value('Due today')).toHaveText('CHF 123.46');
+    await expect(submit).toBeDisabled();
+    await confirm();
+    await expect(panel.getByRole('alert')).toHaveText('The payment was not confirmed.');
+    await expect(panel.getByRole('status')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Acme AG' })).toContainText('Community Friend');
+    expect(attempts).toEqual(['original', 'revised'].map((quoteId) => expect.objectContaining({ quoteId, acceptFee: true, confirm: true })));
+  });
+
+  test('a change link opened while the scheduled change is unknown cannot be confirmed yet', async ({ page }) => {
+    await mockMe(page, () => ({ ...me(sponsor()), pendingChangeUnknown: true }));
+    await page.goto(`${ACCOUNT}?change=friend-monthly`);
+    const linked = page.getByRole('region', { name: 'Change tier or how often you pay' });
+    await expect(linked.getByText(/We couldn’t check whether you already have a change scheduled/)).toBeVisible();
+    await expect(linked.getByRole('button', { name: /Sign and change|Confirm the change/ })).toHaveCount(0);
+    await expect(linked.getByRole('button', { name: 'Check again' })).toBeVisible();
+  });
+
+  test('a linked immediate upgrade waits for a readable renewal and confirms the plan it replaces', async ({ page }) => {
+    let unknown = true;
+    const requests: unknown[] = [];
+    await mockMe(page, () => ({ ...me(sponsor()), pendingChangeUnknown: unknown, pendingChange: unknown ? null : { tier: 'friend', cycle: 'monthly', from: '2027-11-02' } }));
+    await page.route('**/api/sponsorship/plan', (route) => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, timing: 'now', from: null } });
+    });
+    await page.goto(`${ACCOUNT}?change=builder-yearly`);
+    const form = page.getByRole('region', { name: 'Change tier or how often you pay' });
+    await expect(form.getByRole('button', { name: 'Check again' })).toBeVisible();
+    await expect(form.getByRole('button', { name: 'Confirm the change' })).toHaveCount(0);
+    unknown = false;
+    await form.getByRole('button', { name: 'Check again' }).click();
+    await expect(form.getByText(/replaces Community Friend.*month.*2nd November 2027/)).toBeVisible();
+    expect(requests).toEqual([]);
+    await form.getByRole('checkbox').check();
+    await form.getByRole('button', { name: 'Confirm the change' }).click();
+    expect(requests).toEqual([expect.objectContaining({ tier: 'builder', cycle: 'yearly', replaces: 'friend-monthly@2027-11-02' })]);
   });
 
   test('a sponsorship that is ending can be kept: /end/undo is called and the page says it continues', async ({ page }) => {
@@ -326,6 +559,76 @@ test.describe('the sponsorship page (/partners/account)', () => {
 });
 
 test.describe('the board’s sponsors (/admin/sponsors)', () => {
+  test('an outage is not a sign-out: the admin can try again, and a failed list offers the same', async ({ page }) => {
+    let session = 0;
+    let list = 0;
+    await page.route('**/api/membership/admin/session', (route) => (session++ === 0 ? route.abort('connectionrefused') : route.fulfill({ json: { ok: true, signedIn: false } })));
+    await page.route('**/api/membership/admin/login', (route) => route.fulfill({ status: 502, contentType: 'text/html', body: '<html>502 Bad Gateway</html>' }));
+    await page.goto(ADMIN);
+    await expect(page.getByRole('alert')).toContainText('We couldn’t reach the admin area.');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByLabel('Password').fill('right-or-wrong');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('alert')).toHaveText('We couldn’t complete sign-in. Try again in a moment.');
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+
+    await page.unrouteAll();
+    await mockAdmin(page);
+    await page.route('**/api/membership/admin/fees', (route) => route.fulfill({ json: { gate: { open: false, reason: 'ZurichJS covers the fees.' }, tariffs: [] } }));
+    await page.route(/\/api\/membership\/admin\/sponsors(\?.*)?$/, (route) => (list++ === 0 ? route.abort('connectionrefused') : route.fallback()));
+    await page.goto(ADMIN);
+    await expect(page.getByRole('alert')).toContainText('We couldn’t reach the site.');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'Sponsors' })).toBeVisible();
+    await expect(page.getByText('Acme AG').first()).toBeAttached();
+  });
+
+  test('recovers coverage controls after a failed write and refreshes the history and lock after a change', async ({ page }) => {
+    await mockAdmin(page);
+    const meetup = { id: 'jan', title: 'January meetup', date: '2027-01-13' };
+    let writes = 0;
+    let ended = false;
+    await page.route(`**${ADMIN_API}/meetups`, (r) => r.fulfill({ json: { ok: true, meetups: [meetup] } }));
+    await page.route(`**${ADMIN_API}/${BOLT.id}/coverage`, (r) => {
+      if (r.request().method() === 'POST') {
+        if (++writes === 1) return r.abort('connectionreset');
+        ended = true; // A concurrent board change is visible on the next detail read.
+      }
+      return r.fulfill({ json: { ok: true, checked: true, coverage: [], locked: ended ? 'This sponsorship has ended. Its covered meetups stay as they were.' : null } });
+    });
+    await page.route(`**${ADMIN_API}/${BOLT.id}`, (r) =>
+      !ended
+        ? r.fallback()
+        : r.fulfill({
+            json: {
+              ok: true,
+              sponsor: { ...BOLT, status: 'ended', statusLabel: 'ended' },
+              attention: [],
+              contacts: [],
+              agreements: [],
+              logos: [],
+              contracts: [],
+              events: [{ id: 'first', type: 'meetup_covered', at: '2026-11-19T12:00:00Z', actor: { kind: 'board', id: 'admin' }, payload: {} }],
+              pendingChange: null,
+            },
+          }),
+    );
+    await page.goto(ADMIN + '?id=' + BOLT.id);
+    const panel = page.getByRole('region', { name: 'Covered meetups' });
+    await panel.getByLabel('Add a meetup').selectOption(meetup.id);
+    const add = panel.getByRole('button', { name: 'Add', exact: true });
+    await add.click();
+    await expect(panel.getByRole('alert')).toBeVisible();
+    await expect(add).toBeEnabled();
+    await add.click();
+    await expect(panel.getByText('This sponsorship has ended.', { exact: false })).toBeVisible();
+    await expect(add).toHaveCount(0);
+    await page.getByRole('link', { name: 'Agreements and history' }).click();
+    await expect(page.locator('summary', { hasText: 'Agreements and history' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: 'History' })).toContainText('Meetup confirmed as covered.');
+  });
+
   test('the list shows each sponsor’s plan and status, filters by status, and opens one sponsor', async ({ page, isMobile }) => {
     const queries = await mockAdmin(page);
     await page.goto(ADMIN);
@@ -370,6 +673,41 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(page.getByRole('heading', { name: 'Sponsors' })).toBeVisible();
   });
 
+  test('a reloaded transfer can finish the same paid-until date after an uncertain write', async ({ page }) => {
+    await mockAdmin(page);
+    let recorded = false;
+    await page.route(`**${ADMIN_API}/${BOLT.id}`, (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          sponsor: { ...BOLT, paidUntil: '2027-12-31', paidThrough: '2027-12-30', status: recorded ? 'active' : 'pending' },
+          attention: [],
+          contacts: [],
+          agreements: [],
+          logos: [],
+          contracts: [],
+          events: [],
+          pendingChange: null,
+        },
+      }),
+    );
+    await page.route(`**${ADMIN_API}/${BOLT.id}/payment`, (route) => {
+      expect(route.request().postDataJSON()).toEqual({ paidUntil: '2027-12-31', amount: 30 });
+      recorded = true;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto(`${ADMIN}?id=${BOLT.id}`);
+    await page.getByRole('button', { name: 'Record a bank transfer' }).click();
+    await page.getByLabel('Paid until (the first day not paid for)').fill('2027-12-31');
+    await page.locator('input[name="amount"]').fill('30');
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    const confirm = page.getByRole('button', { name: 'Yes, record it' });
+    await expect(confirm).toBeVisible();
+    await confirm.click();
+    await expect(page.getByText(/Bank transfer recorded: paid through/)).toBeVisible();
+    expect(recorded).toBe(true);
+  });
+
   test('the sponsor list has no axe violations', async ({ page, isMobile }) => {
     await mockAdmin(page);
     await page.goto(ADMIN);
@@ -391,4 +729,45 @@ test('the sponsorship agreement: one h1, every tier with the fees of the fees mo
   }
   // The literal the page must show for one tier, so a change to the fees module is noticed here too.
   await expect(tiers.filter({ hasText: 'Community Champion' })).toContainText('CHF 750 a month, CHF 2’100 a quarter, CHF 7’500 a year, CHF 1’000 for one meetup.');
+});
+
+test('a raffle entry page: entering needs a name, an email and the rules; the answer never says whether the email entered before; no axe violations', async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  await page.route('**/api/raffle/info?*', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        raffle: {
+          id: 'r-1',
+          prize: 'Mechanical keyboard',
+          quantity: 1,
+          eventTitle: 'ZurichJS Meetup December',
+          eventDateLabel: '9th December 2026',
+          sponsorName: 'Acme AG',
+          state: 'open',
+          closesAt: '2026-12-09T19:30:00.000Z',
+          rulesUrl: 'https://zurichjs.com/raffle-rules',
+          winningCodes: [],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/raffle/entries', async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/raffle?r=r-1');
+  await expect(page.getByRole('heading', { name: 'Mechanical keyboard' })).toBeVisible();
+  await expect(page.getByText('Raffle supported by Acme AG.')).toBeVisible();
+  const submit = page.getByRole('button', { name: 'Enter', exact: true });
+  await submit.click();
+  await expect(page.getByText('Accept the raffle rules to enter.', { exact: true })).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(await axe(page)).toEqual([]);
+  await page.getByLabel('Name or nickname').fill('Kim');
+  await page.getByLabel('Email', { exact: true }).fill('kim@example.com');
+  await page.getByRole('checkbox').check();
+  await submit.click();
+  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  expect(sent).toEqual([{ raffleId: 'r-1', name: 'Kim', email: 'kim@example.com', rules: true, share: false, company: '' }]);
 });

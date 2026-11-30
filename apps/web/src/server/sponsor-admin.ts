@@ -15,10 +15,23 @@
  *   end         outright (terminated, or an invitation withdrawn); logged
  *   to do       what needs someone: see `attention`
  */
-import { DuplicateContact, isCycle, isTier, type Contact, type NewSponsor, type Sponsor, type SponsorMeetup, type SponsorStore } from '@zurichjs/sponsorship';
+import {
+  DuplicateContact,
+  isCycle,
+  isRunning,
+  isTier,
+  type FeeStore,
+  type Contact,
+  type NewSponsor,
+  type Sponsor,
+  type SponsorMeetup,
+  type SponsorStore,
+  type SponsorSummary,
+} from '@zurichjs/sponsorship';
 import { siteOrigin } from './auth.ts';
 import { adminPassword, isAdmin, sameOrigin } from './admin-auth.ts';
 import { lastDay, longDate } from './dates.ts';
+import { deadline, REQUEST_BUDGET_MS } from './deadline.ts';
 import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
@@ -29,6 +42,7 @@ import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
 import { closeCheckout } from './sponsor-stripe.ts';
 import { StripeUnavailable } from './stripe.ts';
+import type { RaffleStore } from '@zurichjs/raffle';
 
 export interface SponsorAdminDeps {
   env?: Env;
@@ -39,6 +53,10 @@ export interface SponsorAdminDeps {
   now?: number;
   logos?: LogoStore;
   meetups?: () => Promise<Meetup[]>;
+  /** Tariffs and quotes (sponsor-fees.ts); the database by default. */
+  fees?: FeeStore;
+  /** Raffle add-ons (raffle.ts); the database by default. */
+  raffles?: RaffleStore;
 }
 
 export interface SponsorAdminCtx {
@@ -59,12 +77,19 @@ export async function sponsorAdminRoute(request: Request, deps: SponsorAdminDeps
     const store = deps.store ?? sponsorStore(env);
     const origin = siteOrigin(env);
     const now = deps.now === undefined ? undefined : () => new Date(deps.now!);
-    return await fn({ env, store, origin, lifecycle: lifecycleDeps(env, store, origin, { fetch: deps.fetch, slack: deps.slack, log: deps.log, now }) });
+    return await fn({
+      env,
+      store,
+      origin,
+      lifecycle: lifecycleDeps(env, store, origin, { fetch: deadline(REQUEST_BUDGET_MS).fetch(deps.fetch), slack: deps.slack, log: deps.log, fees: deps.fees, now }),
+    });
   } catch (cause) {
     const known = knownFailure(cause);
     if (known) return known;
     if (cause instanceof MembershipUnavailable || cause instanceof StripeUnavailable) return fail(503, `Not configured: ${(cause as Error).message}`);
     console.error(`[sponsorship-admin] ${what} failed`, cause);
+    if (request.method !== 'GET')
+      return fail(502, 'The site could not confirm whether it saved this change. Reload the page and check before trying again.', { outcome: 'unknown' });
     return fail(502, `Could not ${what}. Try again; details are in the function log.`);
   }
 }
@@ -150,16 +175,28 @@ export async function resolveMeetups(eventIds: string[], meetups: () => Promise<
   return out.map((m) => ({ eventId: m!.id, title: m!.title, date: m!.date }));
 }
 
-/** Emails the invitation (new) or the "now online" note (imported) to these contacts. */
-export async function sendInvitation(s: Sponsor, contacts: Contact[], message: string | null, deps: LifecycleDeps, meetups?: SponsorMeetup[]): Promise<number> {
+/**
+ * Emails the invitation (not started), the "now online" note (imported, paid by bank transfer) or,
+ * for a sponsorship that already runs, access to its page. `requestId` marks a resend the board
+ * asked for: each click is its own email (a double click is still one), where the automatic
+ * invitation is one per plan and day.
+ */
+export async function sendInvitation(
+  s: Sponsor,
+  contacts: Contact[],
+  message: string | null,
+  deps: LifecycleDeps,
+  opts: { meetups?: SponsorMeetup[]; requestId?: string } = {},
+): Promise<number> {
   const day = zurichDay(deps.now?.() ?? new Date());
-  const existing = s.source === 'imported' && s.paidUntil && s.cycle !== 'once' ? longDate(lastDay(s.paidUntil)) : null;
+  const existing = s.source === 'imported' && s.paymentMode === 'manual' && s.paidUntil && s.cycle !== 'once' ? longDate(lastDay(s.paidUntil)) : null;
+  const access = isRunning(s.status) && !existing;
   const contractOnFile = (await deps.store.documents(s.id)).length > 0;
-  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile }), {
+  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile, access }), {
     ...deps,
     contacts,
-    meetups,
-    key: `sponsor-invite:${s.id}:${s.tier}-${s.cycle}:${day}`,
+    meetups: opts.meetups,
+    key: opts.requestId ? `sponsor-invite-resend:${s.id}:${opts.requestId}` : `sponsor-invite:${s.id}:${s.tier}-${s.cycle}:${day}`,
   });
 }
 
@@ -206,7 +243,7 @@ export async function createSponsor(
   const { sponsor, contact } = created;
   let emailed = 0;
   try {
-    if (input.sendEmail) emailed = await sendInvitation(sponsor, [contact], input.message, deps, meetups);
+    if (input.sendEmail) emailed = await sendInvitation(sponsor, [contact], input.message, deps, { meetups });
   } catch (cause) {
     console.error(`[sponsorship-admin] invitation for ${sponsor.id} not sent`, cause);
   }
@@ -232,21 +269,23 @@ export async function changeInvitedPlan(s: Sponsor, plan: { tier: Sponsor['tier'
 
 /* ------------------------------------------------------------------ what needs someone */
 
-export type Attention = 'payment_overdue' | 'manual_overdue' | 'manual_due_soon' | 'invite_waiting' | 'new_logo' | 'meetup_passed_unpaid';
+export type Attention = 'payment_overdue' | 'manual_overdue' | 'manual_due_soon' | 'invite_waiting' | 'checkout_abandoned' | 'no_partner' | 'new_logo' | 'meetup_passed_unpaid';
 
 export const ATTENTION_LABEL: Record<Attention, string> = {
   payment_overdue: 'Payment overdue',
   manual_overdue: 'Bank transfer overdue',
   manual_due_soon: 'Bank transfer due soon',
   invite_waiting: 'Invitation not answered',
-  new_logo: 'New logo for Sanity',
+  checkout_abandoned: 'Started online, not paid',
+  no_partner: 'No logo on the site',
+  new_logo: 'New logo for the partner record',
   meetup_passed_unpaid: 'Meetup passed, unpaid',
 };
 
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
 
 /** What a sponsorship needs from the board today, most urgent first. */
-export async function attention(s: Sponsor, store: SponsorStore, today: string): Promise<Attention[]> {
+export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'latestLogo'>, today: string): Attention[] {
   const out: Attention[] = [];
   if (s.status === 'past_due') out.push('payment_overdue');
   const manual = s.paymentMode === 'manual' && !s.stripeSubscriptionId && s.cycle !== 'once';
@@ -256,14 +295,15 @@ export async function attention(s: Sponsor, store: SponsorStore, today: string):
     else if (left <= 30) out.push('manual_due_soon');
   }
   if (s.status === 'pending') {
-    if (s.cycle === 'once') {
-      const meetups = await store.meetups(s.id);
-      if (meetups.some((m) => m.date < today)) out.push('meetup_passed_unpaid');
-    }
-    if (days(s.createdAt.slice(0, 10), today) >= 7) out.push('invite_waiting');
+    if (s.cycle === 'once' && facts.meetups.some((m) => m.date < today)) out.push('meetup_passed_unpaid');
+    // A company that started on its own was never invited: there is no invitation to send again.
+    if (days(s.createdAt.slice(0, 10), today) >= 7) out.push(s.source === 'self_serve' ? 'checkout_abandoned' : 'invite_waiting');
   }
-  if (s.status !== 'ended') {
-    const logo = (await store.logos(s.id))[0];
+  // Running without a partner record: the site lists them by name only, without a logo.
+  if (isRunning(s.status) && !s.partnerId) out.push('no_partner');
+  // A logo goes on the site only while the sponsorship runs.
+  if (isRunning(s.status)) {
+    const logo = facts.latestLogo;
     // A logo the board uploaded itself needs no reminder.
     if (logo && logo.uploadedBy !== 'board' && days(logo.uploadedAt.slice(0, 10), today) <= 14) out.push('new_logo');
   }

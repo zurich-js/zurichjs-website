@@ -7,7 +7,18 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startPg, type Pg } from '../../membership/test/pg.ts';
-import { DuplicateContact, TransitionError, postgresStore, type NewSponsor, type SponsorStore } from '../src/index.ts';
+import {
+  ContactRequired,
+  DuplicateContact,
+  DuplicatePartner,
+  NotFound,
+  TransitionError,
+  postgresPartners,
+  postgresStore,
+  type NewPartner,
+  type NewSponsor,
+  type SponsorStore,
+} from '../src/index.ts';
 
 const migrations = join(import.meta.dirname, '../../../apps/web/database/migrations');
 const db = startPg();
@@ -68,6 +79,7 @@ d('sponsorship database', () => {
     expect(await store.search({ q: 'Ada' })).toHaveLength(0);
     expect(await store.search({ q: 'switzerland' })).toHaveLength(1);
     expect(await store.search({ q: 'nobody' })).toHaveLength(0);
+    expect(await store.statusCounts()).toEqual({ pending: 1 });
     expect(await store.get('not-a-uuid')).toBeNull();
   });
 
@@ -118,6 +130,27 @@ d('sponsorship database', () => {
     expect(cleared).toMatchObject({ stripeSubscriptionId: null, checkoutSessionId: null, stripeCustomerId: 'cus_acme' });
     await store.log(s.id, 'payment_recorded', board, { amount: 840 });
     expect((await store.events(s.id)).at(-1)).toMatchObject({ type: 'payment_recorded', payload: { amount: 840 } });
+  });
+
+  it('covers meetups for any cycle and keeps the rows it takes off', async () => {
+    const s = (await store.search({ q: 'acme' }))[0]!;
+    // The bundle test above left e2 and e3 covered.
+    await store.cover(s.id, { eventId: 'e4', title: 'March', date: '2027-03-10' }, board);
+    expect((await store.uncover(s.id, 'e2', board)).map((m) => m.eventId)).toEqual(['e3', 'e4']);
+    await expect(store.uncover(s.id, 'e2', board)).rejects.toThrow(/No covered meetup/);
+    const history = await store.coverage(s.id);
+    expect(history.map((r) => [r.eventId, r.confirmedBy, r.removedBy])).toEqual([
+      ['e1', 'board', 'board'],
+      ['e2', 'board', 'board'],
+      ['e3', 'board', null],
+      ['e4', 'board', null],
+    ]);
+    expect(history[0]).toMatchObject({ date: '2026-12-09', removedAt: expect.any(String), confirmedAt: expect.any(String) });
+    // Covering a meetup that was taken off confirms it again, by the new actor.
+    await store.cover(s.id, { eventId: 'e1', title: 'December', date: '2026-12-09' }, sponsorActor);
+    expect((await store.coverage(s.id)).find((r) => r.eventId === 'e1')).toMatchObject({ confirmedBy: 'sponsor', removedAt: null, removedBy: null });
+    expect((await store.events(s.id)).slice(-3).map((e) => e.type)).toEqual(['meetup_covered', 'meetup_uncovered', 'meetup_covered']);
+    expect(pgdb.fails(`update sponsor_meetups set removed_at = now() where event_id = 'e3'`)).toMatch(/removed_pair/);
   });
 
   it('creates a running import with its meetups, and moves a contact nobody accepted, in one statement', async () => {
@@ -272,12 +305,24 @@ d('sponsorship database', () => {
     expect(await store.unsettledLinkAttempts({ sponsorId: 'not-a-uuid', limit: 10 })).toEqual([]);
   });
 
+  it('never removes the last confirmed primary contact, even with two removals at once', async () => {
+    const { sponsor, contact } = await store.create({ ...acme, companyName: 'Primaries' }, { email: 'p1@primaries.ch', name: 'P1', role: 'primary' }, board);
+    const pending = await store.addContact(sponsor.id, { email: 'p0@primaries.ch', name: 'P0', role: 'primary', addedBy: 'sponsor' }, sponsorActor);
+    await expect(store.removeContact(contact.id, board)).rejects.toBeInstanceOf(ContactRequired);
+    const second = await store.addContact(sponsor.id, { email: 'p2@primaries.ch', name: 'P2', role: 'primary' }, board);
+    const results = await Promise.allSettled([store.removeContact(contact.id, board), store.removeContact(second.id, board)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await store.contacts(sponsor.id)).filter((c) => c.role === 'primary' && c.addedBy !== 'sponsor')).toHaveLength(1);
+    await store.removeContact(pending.id, board);
+    await expect(store.removeContact('not-a-uuid', board)).rejects.toBeInstanceOf(NotFound);
+  });
+
   it('keeps the audit log append-only', () => {
     expect(pgdb.fails('delete from sponsor_events')).toMatch(/append-only/);
   });
 
   it('records agreements, logos and contracts', async () => {
-    const s = (await store.search({ q: 'acme' }))[0]!;
+    const s = (await store.get((await store.contactByEmail('ada@acme.ch'))!.sponsorId))!;
     const ag = await store.acceptAgreement(
       s.id,
       { version: '2026-11-18', signerName: 'Ada', signerTitle: 'CTO', signerEmail: 'ada@acme.ch', context: 'start', summary: 'Community Friend, quarterly' },
@@ -300,11 +345,71 @@ d('sponsorship database', () => {
     );
   });
 
+  it('summarises many sponsors in three queries, as their own reads do', async () => {
+    const acmeId = (await store.contactByEmail('ada@acme.ch'))!.sponsorId;
+    const { sponsor: bare } = await store.create({ ...acme, companyName: 'Bare' }, { email: 'b@bare.ch', name: 'B', role: 'primary' }, board);
+    let queries = 0;
+    const counted = postgresStore({ query: (text, params) => (queries++, pool.query(text, params)) });
+    const summaries = await counted.summaries([acmeId, bare.id, 'not-a-uuid']);
+    expect(queries).toBe(3);
+    for (const id of [acmeId, bare.id])
+      expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
+    expect(summaries.get(acmeId)).toMatchObject({ hasContract: true, latestLogo: { filename: 'acme.svg' } });
+    expect(summaries.get(acmeId)?.meetups.map((m) => m.eventId)).toEqual(['e1', 'e3', 'e4']);
+    expect(summaries.get('not-a-uuid')).toEqual({ meetups: [], hasContract: false, latestLogo: null });
+    const mixedCase = await counted.summaries([acmeId, acmeId.toUpperCase(), bare.id]);
+    expect(mixedCase.get(acmeId.toUpperCase())).toEqual(summaries.get(acmeId));
+    expect(mixedCase.get(acmeId)).toEqual(summaries.get(acmeId));
+    expect(mixedCase.get(bare.id)).toEqual(summaries.get(bare.id));
+  });
+
   it('handles each Stripe event once, separately from memberships', async () => {
     expect(await store.stripeEventSeen('evt_9')).toBe(false);
     await store.markStripeEvent('evt_9', 'invoice.paid');
     await store.markStripeEvent('evt_9', 'invoice.paid');
     expect(await store.stripeEventSeen('evt_9')).toBe(true);
     expect(pgdb.sql(`select count(*) from stripe_events where id = 'evt_9'`)).toBe('0');
+  });
+
+  it('keeps partner records with up to two logo files each, replaced by variant', async () => {
+    const partners = postgresPartners(pool);
+    const acme: NewPartner = {
+      id: 'acme',
+      name: 'Acme',
+      url: 'https://acme.ch',
+      kinds: ['sponsor', 'venue'],
+      tier: 'friend',
+      current: true,
+      delisted: false,
+      description: null,
+      blurb: null,
+      allowReferrer: false,
+      logoBackground: '#635bff',
+      logoKnockout: false,
+    };
+    expect(await partners.create(acme)).toMatchObject({ id: 'acme', kinds: ['sponsor', 'venue'], logoBackground: '#635bff' });
+    await expect(partners.create(acme)).rejects.toBeInstanceOf(DuplicatePartner);
+    expect(await partners.update('acme', { current: false, tier: null, logoBackground: null })).toMatchObject({ current: false, tier: null, logoBackground: null, name: 'Acme' });
+
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>');
+    const first = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme.svg', data: svg, ratio: 2, opaque: false });
+    const second = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme-2.svg', data: svg, ratio: 2, opaque: false });
+    await partners.setLogo('acme', 'mono', { contentType: 'image/svg+xml', filename: 'acme-black.svg', data: svg, ratio: null, opaque: false });
+    // A new upload has a new id (a new address on the site) and the old file is gone.
+    expect(second.id).not.toBe(first.id);
+    expect(await partners.logoFile(first.id)).toBeNull();
+    expect(new TextDecoder().decode((await partners.logoFile(second.id))!.data)).toContain('viewBox');
+    const got = (await partners.get('acme'))!;
+    expect(got.logos.colour).toMatchObject({ filename: 'acme-2.svg', ratio: 2, bytes: svg.length });
+    expect(got.logos.mono?.filename).toBe('acme-black.svg');
+    expect((await partners.logoFiles()).map((l) => l.variant).sort()).toEqual(['colour', 'mono']);
+    expect((await partners.list()).map((p) => p.id)).toEqual(['acme']);
+
+    await partners.removeLogo('acme', 'mono');
+    expect((await partners.get('acme'))!.logos.mono).toBeUndefined();
+    await expect(partners.setLogo('nobody', 'colour', { contentType: 'image/png', filename: 'x.png', data: svg, ratio: null, opaque: false })).rejects.toThrow('No partner');
+    expect(await partners.get('nobody')).toBeNull();
+    expect(pgdb.fails(`insert into partners (id, name) values ('Not An Id', 'x')`)).toMatch(/check/);
+    expect(pgdb.fails(`insert into partners (id, name, logo_background) values ('x', 'x', 'purple')`)).toMatch(/check/);
   });
 });

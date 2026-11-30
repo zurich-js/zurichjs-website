@@ -18,12 +18,17 @@
  */
 import {
   AGREEMENT,
+  fee,
+  isRecurring,
+  quoteFigures,
+  chfMinor,
   bundleLabel,
   canChange,
   changeTiming,
   chf,
   cycleInfo,
   feeLabel,
+  renewalReference,
   tierInfo,
   type Actor,
   type Agreement,
@@ -36,8 +41,11 @@ import {
   type SponsorMeetup,
   type SponsorStore,
   type Tier,
+  type FeeStore,
 } from '@zurichjs/sponsorship';
 import { lastDay, longDate } from './dates.ts';
+import { MembershipUnavailable } from './membership-db.ts';
+import { withdrawOffer } from './sponsor-offers.ts';
 import {
   accountUrl,
   afterLastMeetup,
@@ -46,6 +54,7 @@ import {
   meetupLabel,
   note,
   planLabel,
+  recipients,
   slackText,
   sponsorProps,
   tierBenefits,
@@ -57,7 +66,9 @@ import { emailNotice, sendNotices, slackNotice } from './sponsor-notices.ts';
 import {
   cancelAtPeriodEnd,
   cancelNow,
-  cancelPendingChange,
+  prepareCardPlan,
+  readPlanSubscription,
+  releaseSchedule,
   checkPrices,
   closeCheckout,
   closePaymentLink,
@@ -66,12 +77,34 @@ import {
   scheduleChange,
   startCardCheckout,
   upgradeNow,
+  previewFeePlan,
+  releaseFeePlan,
   type StripeDeps,
+  type CheckoutFee,
 } from './sponsor-stripe.ts';
+import { INTERVAL_OF, currentGate, feeStore } from './sponsor-fees.ts';
 
 export interface LifecycleDeps extends NotifyDeps {
   stripe: StripeDeps;
   now?: () => Date;
+  /** Payment quotes (sponsor-fees.ts); the database by default. */
+  fees?: FeeStore;
+}
+
+/** The fee store, or null where there is no database (the in-memory tests without one). */
+const feesOf = (deps: LifecycleDeps): FeeStore | null => {
+  try {
+    return deps.fees ?? feeStore(deps.env);
+  } catch (cause) {
+    if (cause instanceof MembershipUnavailable) return null;
+    throw cause;
+  }
+};
+
+/** The board's open offer no longer stands: void its quote and switch its link off. */
+async function endOffer(s: Sponsor, deps: LifecycleDeps) {
+  const fees = feesOf(deps);
+  if (fees) await withdrawOffer(s, fees, deps.store, deps.stripe);
 }
 
 /** An expected refusal, with a sentence for the person and an HTTP status for the route. */
@@ -163,7 +196,7 @@ export async function resolveSigner(
  * Sets up card payment. From `pending` (new or invited), or a running sponsorship paid outside
  * Stripe that moves to card (charged when its paid period ends). Returns Stripe Checkout's URL.
  */
-export async function startSponsorship(s: Sponsor, signer: Signer, actor: Actor, deps: LifecycleDeps): Promise<{ checkoutUrl: string; sponsor: Sponsor }> {
+export async function startSponsorship(s: Sponsor, signer: Signer, actor: Actor, deps: LifecycleDeps, fee?: CheckoutFee): Promise<{ checkoutUrl: string; sponsor: Sponsor }> {
   const switching = s.status === 'active' && s.paymentMode === 'manual';
   if (s.status !== 'pending' && !switching) throw new SponsorshipError('Payment is already set up for this sponsorship.');
   const meetups = s.cycle === 'once' ? await deps.store.meetups(s.id) : [];
@@ -189,7 +222,7 @@ export async function startSponsorship(s: Sponsor, signer: Signer, actor: Actor,
         agreementUrl: agreementUrl(deps.origin),
       }),
     ]);
-  const checkoutUrl = await startCardCheckout(sponsor, contacts, meetups, deps.store, deps.origin, deps.stripe).finally(() => deliver(sponsor, deps));
+  const checkoutUrl = await startCardCheckout(sponsor, contacts, meetups, deps.store, deps.origin, deps.stripe, fee).finally(() => deliver(sponsor, deps));
   return { checkoutUrl, sponsor };
 }
 
@@ -212,6 +245,18 @@ export async function appliesLabel(
   return { timing, text: from ? `from ${longDate(from)} (your next renewal)` : 'from your next renewal', from };
 }
 
+async function cancelQuotedRenewal(s: Sponsor, deps: LifecycleDeps, expected?: string | null) {
+  if (!s.stripeSubscriptionId) return false;
+  const fees = feesOf(deps);
+  const open = await fees?.openQuote(s.id, 'sponsorship', null);
+  if (!fees || !open?.planChange || !open.applyingBy) return false;
+  if (expected !== undefined && expected !== renewalReference({ ...open.planChange, from: new Date(open.planChange.periodEnd * 1000).toISOString().slice(0, 10) })) return false;
+  if (!open.stripeRef) throw new SponsorshipError('The plan change is being confirmed. Retry the confirmation before changing the renewal.');
+  await releaseFeePlan(open.stripeRef, open, deps.stripe);
+  await fees.retirePlanSchedule(open.id, open.stripeRef);
+  return true;
+}
+
 /**
  * Changes tier and/or how often they pay. Not started yet or paid outside Stripe: at once (an open
  * Checkout is closed so the next one has the new price). Card: by changeTiming. Choosing the
@@ -223,6 +268,7 @@ export async function changePlan(
   actor: Actor,
   deps: LifecycleDeps,
   signer: Signer | null,
+  replaces: string | null,
 ): Promise<{ sponsor: Sponsor; timing: 'none' | 'now' | 'renewal'; from: string | null; droppedChange?: string | null }> {
   if (s.cycle === 'once' || to.cycle === 'once') {
     if (s.status !== 'pending' || s.source !== 'self_serve')
@@ -232,21 +278,42 @@ export async function changePlan(
   const { timing, from } = await appliesLabel(s, to, deps);
   let sponsor = s;
 
+  const subscription = s.stripeSubscriptionId && s.status !== 'pending' ? await readPlanSubscription(s.stripeSubscriptionId, deps.stripe) : null;
+  if (subscription && renewalReference(subscription.pending) !== replaces) {
+    // Stripe may have released the signed schedule before the local transaction was saved.
+    if (timing === 'none' && !subscription.schedule && (await cancelQuotedRenewal(s, deps, replaces))) return { sponsor, timing, from };
+    throw new SponsorshipError('The renewal plan changed. Reload the page and check it before confirming.');
+  }
   if (timing === 'none') {
-    if (s.stripeSubscriptionId && (await cancelPendingChange(s.stripeSubscriptionId, deps.stripe)))
+    if (subscription?.schedule && subscription.pending) {
+      if (!(await cancelQuotedRenewal(s, deps, replaces))) await releaseSchedule(subscription.schedule, deps.stripe);
       await note(`:leftwards_arrow_with_hook: ${who(s)} keeps ${previous}; the change waiting for the renewal is cancelled.`, deps);
+    }
     return { sponsor, timing, from };
   }
+  // A fee-bearing plan change needs the board's frozen plan quote and an explicit confirmation.
+  if (s.cycle !== 'once' && (await feesOf(deps)?.acceptedQuote(s.id))?.feeChoice === 'pass_through')
+    throw new SponsorshipError(`This sponsorship includes a processing fee worked out for its current plan. To change the plan, write to us first.`);
+  // An offer not paid yet was for the old plan: it no longer applies, the board sends a new one.
+  if (s.status === 'pending') {
+    const open = await feesOf(deps)?.openQuote(s.id, 'sponsorship', null);
+    if (open?.interval) {
+      await feesOf(deps)?.voidQuote(open.id);
+      await note(`:receipt: ${who(s)} changed the plan before paying; the processing-fee offer no longer applies. Send a new one if needed.`, deps);
+    }
+  }
+  const card = subscription ? await prepareCardPlan(subscription, to, deps.stripe) : null;
+  if (timing === 'renewal' && !card) throw new SponsorshipError('There is no subscription to change.');
   if (signer && s.status !== 'pending') await sign(s, signer, 'change', actor, deps, `${summary({ ...s, ...to })} (from ${previous})`);
 
   // An upgrade now replaces a change that was waiting for the renewal: the sponsor is told.
   let dropped: { tier: Tier; cycle: Cycle } | null = null;
   if (timing === 'now') {
     if (s.status === 'pending') await closeCheckout(s, deps.store, deps.stripe);
-    else if (s.stripeSubscriptionId) ({ droppedChange: dropped } = await upgradeNow(s.stripeSubscriptionId, to, deps.stripe));
+    else if (card) dropped = await upgradeNow(card, deps.stripe);
     sponsor = await deps.store.update(s.id, { tier: to.tier, cycle: to.cycle }, actor);
-  } else {
-    await scheduleChange(s.stripeSubscriptionId!, to, deps.stripe);
+  } else if (card) {
+    await scheduleChange(card, deps.stripe);
   }
 
   if (s.status !== 'pending') {
@@ -270,7 +337,7 @@ export async function changePlan(
       slackNotice(
         `${key}:slack`,
         timing === 'now'
-          ? `:arrows_counterclockwise: ${who(s)} is now ${planLabel(to)}.${manual}${dropped ? ` The change to ${planLabel(dropped)} waiting for the renewal is cancelled.` : ''} Update the tier in Sanity if the logo size changes.`
+          ? `:arrows_counterclockwise: ${who(s)} is now ${planLabel(to)}.${manual}${dropped ? ` The change to ${planLabel(dropped)} waiting for the renewal is cancelled.` : ''} The site shows the new tier from the next build.`
           : `:arrows_counterclockwise: ${who(s)} moves to ${planLabel(to)} on ${from ? longDate(from) : 'the renewal'}.`,
       ),
     ]);
@@ -292,9 +359,13 @@ export async function endSponsorship(s: Sponsor, actor: Actor, deps: LifecycleDe
   if (s.status !== 'active' && s.status !== 'past_due') throw new SponsorshipError('Only a running sponsorship can be ended.');
   let endsAt: string | null;
   let dropped = false;
-  if (s.stripeSubscriptionId) ({ endsAt, droppedChange: dropped } = await cancelAtPeriodEnd(s.stripeSubscriptionId, nowIso(deps), deps.stripe));
-  else endsAt = s.paidUntil && s.paidUntil > today(deps) ? s.paidUntil : today(deps);
-  if (signer) await sign(s, signer, 'change', actor, deps, `End of the sponsorship (${planLabel(s)})${endsAt ? `, last day ${lastDay(endsAt)}` : ''}`);
+  if (s.stripeSubscriptionId) {
+    const quoted = await cancelQuotedRenewal(s, deps);
+    const cancelled = await cancelAtPeriodEnd(s.stripeSubscriptionId, nowIso(deps), deps.stripe);
+    endsAt = cancelled.endsAt;
+    dropped = quoted || cancelled.droppedChange;
+  } else endsAt = s.paidUntil && s.paidUntil > today(deps) ? s.paidUntil : today(deps);
+  if (signer) await sign(s, signer, 'change', actor, deps, `End of the sponsorship (${planLabel(s)})${endsAt ? `, last day ${longDate(lastDay(endsAt))}` : ''}`);
   const last = endsAt ? longDate(lastDay(endsAt)) : 'the end of the paid period';
   const key = `sponsor-ending:${s.id}:${nowIso(deps)}`;
   const ending = await deps.store.transition(s.id, {
@@ -334,6 +405,7 @@ export async function closeStripe(s: Sponsor, deps: LifecycleDeps): Promise<void
   if (s.stripeSubscriptionId) await cancelNow(s.stripeSubscriptionId, deps.stripe);
   await closeCheckout(s, deps.store, deps.stripe);
   await closePaymentLink(s, deps.store, deps.stripe);
+  await endOffer(s, deps);
   if (s.stripeSubscriptionId)
     await deps.store.linkStripeIf(s.id, { subscriptionId: s.stripeSubscriptionId }, { subscriptionId: null }, { kind: 'stripe', id: s.stripeSubscriptionId });
 }
@@ -356,7 +428,7 @@ export async function boardEnd(s: Sponsor, reason: Extract<EndedReason, 'termina
       `${key}:slack`,
       reason === 'withdrawn'
         ? `:no_entry: Invitation to ${who(s)} withdrawn.`
-        : `:no_entry: ${who(s)} ended by ZurichJS. Stripe stopped, but nothing was refunded: refund the unused part in Stripe unless it was a code of conduct breach. Mark them as a past sponsor in Sanity.`,
+        : `:no_entry: ${who(s)} ended by ZurichJS. Stripe stopped, but nothing was refunded: refund the unused part in Stripe unless it was a code of conduct breach. The site lists them as a past sponsor from the next build.`,
       afterStripe,
     ),
   ];
@@ -391,7 +463,13 @@ export function parseChange(v: string | null): Suggestion | null {
  * Emails a change agreed in conversation (owner, 18th November 2026): the link opens the
  * sponsorship page with it filled in, and their confirmation there is the approval.
  */
-export async function suggestChange(s: Sponsor, c: Suggestion, message: string | null, actor: Actor, deps: LifecycleDeps): Promise<{ url: string; emailed: number }> {
+export async function suggestChange(
+  s: Sponsor,
+  c: Suggestion,
+  message: string | null,
+  actor: Actor,
+  deps: LifecycleDeps,
+): Promise<{ url: string; emailed: number } | { url: string; invitationQueued: true }> {
   if (s.cycle === 'once') throw new SponsorshipError('A one-time sponsorship is changed by editing its meetups and price.');
   if (c.kind === 'end' && s.status !== 'active' && s.status !== 'past_due') throw new SponsorshipError('Only a running sponsorship can be ended.');
   if (c.kind === 'plan') {
@@ -401,6 +479,33 @@ export async function suggestChange(s: Sponsor, c: Suggestion, message: string |
   }
   const url = changeUrl(deps.origin, c);
   const applies = c.kind === 'plan' ? await appliesLabel(s, c, deps) : null;
+  const fees = feesOf(deps);
+  const prior = c.kind === 'plan' ? await fees?.acceptedQuote(s.id) : null;
+  if (fees && prior?.feeChoice === 'pass_through' && c.kind === 'plan') {
+    if (!s.stripeSubscriptionId || !isRecurring(c.cycle) || !applies || applies.timing === 'none') throw new SponsorshipError('Choose a different recurring plan.');
+    const figures = quoteFigures(fee(c.tier, c.cycle) * 100, prior.feeChoice, await currentGate(fees, deps.env));
+    const plan = await previewFeePlan(s.stripeSubscriptionId, prior.id, { tier: c.tier, cycle: c.cycle }, figures.baseMinor, figures.surchargeMinor, applies.timing, deps.stripe);
+    const purpose = planLabel(c) + ', ' + chfMinor(figures.totalMinor) + ' per payment';
+    const notice = emailNotice('', 'sponsor-change-request', {
+      kind: 'plan',
+      newPlan: {
+        tierName: tierInfo(c.tier).name,
+        feeLabel: chfMinor(figures.totalMinor),
+        applies: plan.charge.timing === 'now' ? chfMinor(plan.charge.dueMinor) + ' due on confirmation' : 'at renewal',
+        benefits: tierBenefits(c.tier),
+      },
+      lastDay: null,
+      message,
+      url,
+    });
+    const { quote } = await fees.createQuote(
+      { ...figures, subject: 'sponsorship', subjectId: null, sponsorId: s.id, interval: INTERVAL_OF[c.cycle], purpose, createdBy: actor.id, planChange: plan },
+      { invitation: notice.body },
+    );
+    await deps.store.queueNotices(s.id, [{ ...notice, key: 'fee-invitation:' + quote.id }]);
+    await sendNotices(deps, { sponsorId: s.id });
+    return { url, invitationQueued: true };
+  }
   const last = c.kind === 'end' ? (s.stripeSubscriptionId ? await periodEnd(s.stripeSubscriptionId, deps.stripe).catch(() => null) : s.paidUntil) : null;
   const emailed = await emailSponsor(
     s,
@@ -436,7 +541,12 @@ export interface RecordedPayment {
  * sponsorships paid that way or not started yet; card sponsorships are paid in Stripe. Moves paid
  * through on, starts a sponsorship that had not started, emails the sponsor a confirmation.
  */
-export async function recordPayment(s: Sponsor, p: RecordedPayment, actor: Actor, deps: LifecycleDeps): Promise<{ sponsor: Sponsor; alreadyRecorded: boolean }> {
+export async function recordPayment(
+  s: Sponsor,
+  p: RecordedPayment,
+  actor: Actor,
+  deps: LifecycleDeps,
+): Promise<{ sponsor: Sponsor; alreadyRecorded: boolean; confirmationTo: string[] }> {
   const events = await deps.store.events(s.id);
   const offerStart = events.findLastIndex((e) => e.fromStatus === 'ended' && e.toStatus === 'pending');
   const onDate = events.slice(offerStart + 1).filter((e) => e.payload.paidUntil === p.paidUntil);
@@ -444,7 +554,7 @@ export async function recordPayment(s: Sponsor, p: RecordedPayment, actor: Actor
   const sameTransfer = (payload: Record<string, unknown>) => (payload.amount ?? null) === p.amount && (payload.reference ?? null) === p.reference;
   if (completed) {
     if (!sameTransfer(completed.payload)) throw new SponsorshipError('A transfer with different details was recorded for this date. Check the payment history.', 409, 'paidUntil');
-    return { sponsor: s, alreadyRecorded: true };
+    return { sponsor: s, alreadyRecorded: true, confirmationTo: [] };
   }
   if (s.status === 'ended' || s.status === 'ending') throw new SponsorshipError('This sponsorship has ended or is ending; record nothing more.', 409, 'paidUntil');
   if (s.stripeSubscriptionId) throw new SponsorshipError('This sponsorship pays by card in Stripe. See the payment there.', 409, 'paidUntil');
@@ -458,23 +568,26 @@ export async function recordPayment(s: Sponsor, p: RecordedPayment, actor: Actor
   }
   await closeCheckout(s, deps.store, deps.stripe);
   await closePaymentLink(s, deps.store, deps.stripe);
+  await endOffer(s, deps);
   if (!resume) await deps.store.log(s.id, 'payment_recording', actor, { ...p });
   let updated = resume ? s : await deps.store.update(s.id, { paidUntil: p.paidUntil, paymentMode: 'manual', ...(s.startedAt ? {} : { startedAt: today(deps) }) }, actor);
   if (updated.status === 'pending' || updated.status === 'past_due')
     updated = await deps.store.transition(s.id, { from: updated.status, to: 'active', actor, payload: { recorded: true } });
   await closeCheckout(updated, deps.store, deps.stripe);
   await closePaymentLink(updated, deps.store, deps.stripe);
+  await endOffer(updated, deps);
   const paidThrough = longDate(lastDay(p.paidUntil));
   const key = `sponsor-payment-recorded:${s.id}:${p.paidUntil}`;
+  const to = (await recipients(deps.store, s.id, 'billing')).map((c) => c.email);
   // The receipt and the note are written with the mark that the payment is recorded: a failure
   // before or in this write is resumed by the same form again, and nothing after it can lose them.
   await deps.store.queueNotices(
     s.id,
     [
-      emailNotice(key, 'sponsor-payment-recorded', { amount: p.amount ? chf(p.amount) : null, paidThrough, reference: p.reference }, 'billing'),
+      ...(to.length ? [emailNotice(key, 'sponsor-payment-recorded', { amount: p.amount ? chf(p.amount) : null, paidThrough, reference: p.reference }, 'billing')] : []),
       slackNotice(
         `${key}:slack`,
-        `:moneybag: Payment recorded for ${who(updated)}${p.amount ? `: ${chf(p.amount)}` : ''}, paid through ${paidThrough}. They were emailed a confirmation.`,
+        `:moneybag: Payment recorded for ${who(updated)}${p.amount ? `: ${chf(p.amount)}` : ''}, paid through ${paidThrough}. ${to.length ? 'They are emailed a confirmation.' : 'No confirmation: they have no billing or primary contact.'}`,
       ),
     ],
     {
@@ -484,7 +597,7 @@ export async function recordPayment(s: Sponsor, p: RecordedPayment, actor: Actor
     },
   );
   await deliver(s, deps);
-  return { sponsor: updated, alreadyRecorded: false };
+  return { sponsor: updated, alreadyRecorded: false, confirmationTo: to };
 }
 
 /* ------------------------------------------------------------------ one-time bundles */
@@ -506,6 +619,8 @@ export async function setBundle(s: Sponsor, meetups: SponsorMeetup[], pricePerMe
   if (s.status === 'pending') {
     await closeCheckout(s, deps.store, deps.stripe);
     await closePaymentLink(s, deps.store, deps.stripe);
+    // The offer was for the old bundle: withdrawn, so the sponsor is never sent to a link that is off.
+    await endOffer(s, deps);
   }
   await deps.store.setMeetups(s.id, meetups, actor);
   const updated = await deps.store.update(

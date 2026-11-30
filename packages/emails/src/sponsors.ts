@@ -64,9 +64,24 @@ export interface SponsorInviteProps extends SponsorProps {
   existingPaidThrough?: string | null;
   /** A contract signed outside the site is on file: no online signature is needed. */
   contractOnFile?: boolean;
+  /** The sponsorship already runs: this only gives the contact access to its page. */
+  access?: boolean;
 }
 
 function sponsorInvite(p: SponsorInviteProps): EmailContent {
+  if (p.access)
+    return {
+      subject: `You can now manage ${p.companyName}’s ZurichJS sponsorship`,
+      preheader: `Sign in on zurichjs.com with this email address to see ${p.companyName}’s sponsorship.`,
+      heading: `Hi ${firstName(p.contactName)}`,
+      blocks: [
+        { kind: 'p', text: `You have access to ${p.companyName}’s ZurichJS sponsorship page.` },
+        ...say(p.message),
+        plan(p, []),
+        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and add colleagues.' },
+        { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
+      ],
+    };
   if (p.existingPaidThrough)
     return {
       subject: 'Your ZurichJS sponsorship is now online',
@@ -196,7 +211,7 @@ function sponsorPaymentProblem(p: SponsorPaymentProblemProps): EmailContent {
 }
 
 export interface SponsorChangeRequestProps extends SponsorProps {
-  kind: 'plan' | 'end';
+  kind: 'plan' | 'end' | 'fees';
   /** For a plan change: the new tier, fee, when it applies and what it includes. */
   newPlan: { tierName: string; feeLabel: string; applies: string; benefits: string[] } | null;
   /** For an end: the last day. */
@@ -208,6 +223,13 @@ export interface SponsorChangeRequestProps extends SponsorProps {
 
 /** We agreed a change in conversation; the sponsor confirms it on their page (owner, 18th November 2026). */
 function sponsorChangeRequest(p: SponsorChangeRequestProps): EmailContent {
+  if (p.kind === 'fees')
+    return {
+      subject: `Review the card processing fees for ${p.companyName}`,
+      preheader: 'Your current terms continue until you confirm the offer.',
+      heading: `Hi ${firstName(p.contactName)}`,
+      blocks: [...say(p.message), { kind: 'button', label: 'Review the fee offer', url: p.url }],
+    };
   const plan = p.kind === 'plan' && p.newPlan;
   return {
     subject: plan ? `Please confirm: ${p.companyName} moves to ${p.newPlan!.tierName}` : `Please confirm: ending ${p.companyName}’s ZurichJS sponsorship`,

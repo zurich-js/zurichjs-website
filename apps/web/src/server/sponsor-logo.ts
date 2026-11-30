@@ -6,8 +6,7 @@
  *   contracts   a contract signed outside the site, attached by the board (PDF, up to 10 MB)
  *
  * Files are recognised by their content, not the name or the browser's type. SVGs are checked
- * strictly, because the board copies approved logos into Sanity, which serves them without our
- * sandbox: no scripts, animation, embedded or external content (in attributes or CSS),
+ * strictly, because the board puts them on the public site as partner logos (partner-admin.ts): no scripts, animation, embedded or external content (in attributes or CSS),
  * namespaced elements, event handlers or doctypes, after decoding character references. Styles
  * and internal references (`url(#gradient)`, `<use href="#shape">`) are fine. Anything unusual is refused
  * with a request for a plain SVG or a PNG. Files are only ever served with a sandboxing CSP.
@@ -55,6 +54,10 @@ export function svgProblem(raw: string): string | null {
   if (/[\s/"']on[a-z]+\s*=/i.test(svg)) return 'event handlers';
   if (/javascript:|vbscript:|data:|@import|expression\s*\(/i.test(svg)) return 'scripts or embedded data';
   if (/url\(\s*["']?\s*(?!#)/i.test(svg)) return 'external references';
+  // CSS can load a file without a literal url(: an escaped one (\75 rl), image-set("…") or an escaped
+  // @import. A logo needs none of it, so CSS with an escape, image-set or an @import is refused.
+  const css = [...svg.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>|\bstyle\s*=\s*("[^"]*"|'[^']*')/gi)].map((m) => m[1] ?? m[2] ?? '').join('\n');
+  if (/\\|image-set\s*\(|@\s*(import|font-face)/i.test(css)) return 'escaped or external CSS';
   if (/(?:xlink:)?href\s*=\s*["']?\s*(?!#)[^"'\s>]/i.test(svg)) return 'links to other files';
   return null;
 }

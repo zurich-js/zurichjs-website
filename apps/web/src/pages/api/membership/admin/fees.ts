@@ -2,7 +2,7 @@
  * Processing-fee settings for the board: the fee gate and the card tariffs.
  *   GET → { ok, gate: { open, reason? , policyVersion?, tariff? }, tariffs: [...] }
  *   POST { version, ratePercent ("2.9"), fixedChf ("0.30"), note? } → 200 { ok, gate, tariffs } · 400 · 409 (version exists)
- * A tariff is never changed: a new one is a new version. The surcharge policy is approved by the
+ * A tariff is never changed: a new one is a new version. The fee policy is approved by the
  * owner in sponsor-policy.ts, never here.
  */
 import { DuplicateTariff, MAX_FIXED_MINOR, MAX_RATE_PPM, francsToMinor, percentToPpm } from '@zurichjs/sponsorship';

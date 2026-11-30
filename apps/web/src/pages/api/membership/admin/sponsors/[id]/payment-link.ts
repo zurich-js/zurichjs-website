@@ -5,7 +5,7 @@
  *
  * Every link belongs to a frozen quote (docs/domains/sponsorship/fees.md): base, surcharge and total
  * in rappen, who covers the fees, and the tariff and policy versions. "Sponsor covers the fees"
- * needs the fee gate open (a tariff and an approved surcharge policy). The board previews the figures
+ * needs the fee gate open (a tariff and an approved fee policy). The board previews the figures
  * first and confirms the total it saw; a new link switches every earlier one off first, and is
  * published only while its quote still owns the offer (sponsor-offers.ts).
  *   GET ?feeChoice=absorb|pass_through → 200 { ok, preview: { purpose, base, surcharge, total, totalMinor, feeChoice, tariffVersion, policyVersion, estimate } }

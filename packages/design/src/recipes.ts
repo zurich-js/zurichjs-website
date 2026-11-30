@@ -163,6 +163,40 @@ const noticeTones: Record<NoticeTone, string> = {
 /** A notice fades in when it appears (a form's result, a state change), so it is noticed without a jump. */
 export const noticeClass = (tone: NoticeTone = 'note', extra?: string) => cx('flex gap-4 rounded-card text-black p-card-md', noticeTones[tone], motion.enter, extra);
 
+/**
+ * The state of an account and the one thing to do, at the top of its page (StatusBanner). Each tone has its own
+ * icon, so the colour never says it alone. Green for "in order" is for account status only (owner, 30th November 2026).
+ *   danger   something failed and needs the reader.
+ *   action   the next step is theirs: black, with the page's one yellow button.
+ *   waiting  we are doing something; nothing for them to do.
+ *   good     in order.
+ *   neutral  no state yet, or an ended one.
+ */
+export type StatusTone = 'danger' | 'action' | 'waiting' | 'good' | 'neutral';
+const statusTones: Record<StatusTone, { box: string; title: string; icon: string; path: string; button: ButtonLook }> = {
+  danger: { box: 'bg-danger-soft text-black', title: 'text-danger', icon: 'bg-danger text-white', path: 'M12 6v7.5M12 18v.01', button: { variant: 'primary' } },
+  action: { box: 'on-black bg-black text-white', title: 'text-white', icon: 'bg-white text-black', path: 'M5 12h14M13 6l6 6-6 6', button: { variant: 'cta' } },
+  waiting: { box: 'bg-grey-soft text-black', title: 'text-black', icon: 'bg-ink-3 text-white', path: 'M12 6v6l4 2.5', button: { variant: 'primary' } },
+  good: { box: 'bg-success-soft text-black', title: 'text-success', icon: 'bg-success text-white', path: 'M5.5 12.5l4.5 4.5L18.5 7.5', button: { variant: 'secondary' } },
+  neutral: { box: 'bg-grey-soft text-black', title: 'text-black', icon: 'bg-ink-3 text-white', path: 'M12 11v7M12 6v.01', button: { variant: 'primary' } },
+};
+export const statusClass = (tone: StatusTone, extra?: string) =>
+  cx('flex flex-col gap-5 rounded-card p-card-lg md:flex-row md:items-center md:justify-between md:gap-8', statusTones[tone].box, extra);
+export const statusTitle = (tone: StatusTone) => cx('m-0 text-subsection font-bold text-balance outline-hidden', statusTones[tone].title);
+export const statusIcon = (tone: StatusTone) => ({
+  class: cx('flex size-11 flex-none items-center justify-center rounded-full', statusTones[tone].icon),
+  path: statusTones[tone].path,
+});
+/** The look of the one button of a status. */
+export const statusButton = (tone: StatusTone): ButtonLook => statusTones[tone].button;
+
+/** A link in the contents of a long page (Contents): 44px, filled when it is the section being read. */
+export const contentsLinkClass = (current: boolean) =>
+  cx(
+    'flex min-h-chip items-center justify-between gap-3 rounded-field px-4 py-2 text-compact text-black no-underline transition-colors',
+    current ? 'bg-grey font-bold' : 'hover:bg-grey-soft',
+  );
+
 /* ------------------------------------------------------------------------------------------------ Type */
 
 export type HeadingSize = 'display' | 'title' | 'section' | 'subsection' | 'card';

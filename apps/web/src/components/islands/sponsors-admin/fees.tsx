@@ -1,23 +1,20 @@
 /**
  * Processing fees in the board's views: who covers them on an offer, and the fee settings (the
- * gate and the card tariffs). The server computes every amount; these only show it.
+ * gate and the card tariff). The server computes every amount; these only show it.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Loading, LoadFailed } from '@zurichjs/design/islands/Loading';
+import { Loading } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
 import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
 import { FEE_CHOICE_LABEL, type FeeChoice } from '@zurichjs/sponsorship';
-import { longDate } from '../../../server/dates.ts';
 import type { paymentView } from '../../../pages/api/membership/admin/sponsors/[id]/payments.ts';
 import type { PaymentLinkPreview } from '../../../pages/api/membership/admin/sponsors/[id]/payment-link.ts';
-import type { gateView, quoteView, tariffView } from '../../../server/sponsor-fees.ts';
+import type { gateView, quoteView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
-import { SubmitButton, optional } from '../forms/shared.tsx';
-import { Block, Notice, inputValue, type FieldError } from './shared.tsx';
+import { Block, Notice, inputValue } from './shared.tsx';
 
 export type QuoteView = ReturnType<typeof quoteView>;
 type Gate = ReturnType<typeof gateView>;
-type TariffView = ReturnType<typeof tariffView>;
 
 const FEES = '/api/membership/admin/fees';
 
@@ -113,132 +110,23 @@ export function FeeChoiceField({ gate, value, onChange }: { gate: Gate | null; v
       <ChipGroup label="Processing fees" value={value} onChange={onChange} options={(['absorb', 'pass_through'] as const).map((c) => ({ value: c, label: FEE_CHOICE_LABEL[c] }))} />
       {value === 'pass_through' && (
         <p class="m-0 text-compact text-ink-2">
-          Stripe’s fee is passed on to the sponsor, worked out from tariff {gate.tariff.version} ({gate.tariff.rateLabel} plus {gate.tariff.fixedLabel} per payment), under policy{' '}
-          {gate.policyVersion}. It is its own line on the payment page and the receipt.
+          Stripe’s fee is passed on to the sponsor: {gate.tariff.rateLabel} plus {gate.tariff.fixedLabel} per payment. It is its own line on the payment page and the receipt.
         </p>
       )}
     </div>
   );
 }
 
-/** The board's fee settings: whether "Sponsor covers the fees" is available, and the card tariffs. */
+/** The fee the board can pass on, and at which card tariff (set in a migration). */
 export function FeeSettings({ onSignedOut }: { onSignedOut: () => void }) {
-  const [data, setData] = useState<{ gate: Gate; tariffs: TariffView[] } | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ version: '', ratePercent: '', fixedChf: '', note: '' });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<FieldError>(null);
-  const [done, setDone] = useState('');
-  const err = (field: string) => (error?.field === field ? error.message : undefined);
-
-  const signedOut = useLatest(onSignedOut);
-  useEffect(() => {
-    let current = true;
-    setLoadError('');
-    void api<{ gate: Gate; tariffs: TariffView[] }>(FEES).then(({ status, body }) => {
-      if (!current) return;
-      if (status === 401) return signedOut.current();
-      if (status !== 200) return setLoadError(body.error ?? 'Could not load the fee settings.');
-      setData(body);
-    });
-    return () => {
-      current = false;
-    };
-  }, [signedOut, attempt]);
-
-  const save = async (e: Event) => {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    const { status, body } = await post<{ gate: Gate; tariffs: TariffView[] }>(FEES, f);
-    setBusy(false);
-    if (status === 401) return onSignedOut();
-    if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not save the tariff.' });
-    setData(body);
-    setAdding(false);
-    setDone(`Tariff ${f.version} saved.`);
-    setF({ version: '', ratePercent: '', fixedChf: '', note: '' });
-  };
-
+  const gate = useFeeGate(onSignedOut);
   return (
-    <Block
-      id="h-fees"
-      title="Processing fees"
-      intro="Each offer says who pays Stripe’s fee. ZurichJS absorbs it, or it is passed on to the sponsor. Passing it on needs a card tariff here."
-    >
-      {!data && !loadError && <Loading size="compact">Loading the fee settings…</Loading>}
-      {loadError && <LoadFailed title={loadError} onRetry={() => setAttempt((n) => n + 1)} />}
-      {data && (
-        <>
-          <p class="m-0 text-body">
-            {data.gate.open
-              ? `“Sponsor covers the fees” is available: tariff ${data.gate.tariff.version}, policy ${data.gate.policyVersion}.`
-              : `“Sponsor covers the fees” is off. ${data.gate.reason}`}
-          </p>
-          {data.tariffs.length > 0 && (
-            <ul class="m-0 flex list-none flex-col gap-2 p-0">
-              {data.tariffs.map((t) => (
-                <li key={t.version} class="text-compact">
-                  <strong>{t.version}</strong>: {t.rateLabel} plus {t.fixedLabel} per card payment, entered {longDate(t.enteredAt.slice(0, 10))}
-                  {t.note ? `. ${t.note}` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-          {done && <Notice kind="done">{done}</Notice>}
-          {!adding ? (
-            <div>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setAdding(true);
-                  setDone('');
-                }}
-              >
-                Add a tariff
-              </Button>
-            </div>
-          ) : (
-            <form class="flex flex-col gap-4" noValidate onSubmit={save}>
-              <p class="m-0 text-compact text-ink-2">Copy the rates from the Stripe account’s pricing page. A tariff is never changed; a new rate is a new version.</p>
-              <TextField
-                label="Version"
-                hint="For example stripe-ch-2026-12"
-                value={f.version}
-                error={err('version')}
-                invalid={!!err('version')}
-                onInput={(e) => setF({ ...f, version: inputValue(e) })}
-              />
-              <TextField
-                label="Rate per card payment (%)"
-                inputMode="decimal"
-                value={f.ratePercent}
-                error={err('ratePercent')}
-                invalid={!!err('ratePercent')}
-                onInput={(e) => setF({ ...f, ratePercent: inputValue(e) })}
-              />
-              <TextField
-                label="Fixed fee per card payment (CHF)"
-                inputMode="decimal"
-                value={f.fixedChf}
-                error={err('fixedChf')}
-                invalid={!!err('fixedChf')}
-                onInput={(e) => setF({ ...f, fixedChf: inputValue(e) })}
-              />
-              <TextField label={optional('Where the rate comes from')} value={f.note} onInput={(e) => setF({ ...f, note: inputValue(e) })} />
-              {error && !['version', 'ratePercent', 'fixedChf'].includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
-              <div class="flex flex-wrap gap-3">
-                <SubmitButton busy={busy}>{busy ? 'Saving…' : 'Save the tariff'}</SubmitButton>
-                <Button variant="secondary" onClick={() => setAdding(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          )}
-        </>
+    <Block id="h-fees" title="Processing fees" intro="Each offer says who pays Stripe’s fee. ZurichJS absorbs it, or it is passed on to the sponsor.">
+      {!gate && <Loading size="compact">Loading the fee settings…</Loading>}
+      {gate && (
+        <p class="m-0 text-body">
+          {gate.open ? `A fee passed on is Stripe’s rate for international cards: ${gate.tariff.rateLabel} plus ${gate.tariff.fixedLabel} per payment.` : gate.reason}
+        </p>
       )}
     </Block>
   );

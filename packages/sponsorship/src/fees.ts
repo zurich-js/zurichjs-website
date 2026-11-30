@@ -119,7 +119,7 @@ export const chfMinor = (minor: number) => {
   return `${sign}CHF ${francs}.${String(abs % 100).padStart(2, '0')}`;
 };
 
-/** "2.9" → 29'000 ppm; "0.30" → 30 rappen. Decimal strings only, no floats. Null when not a valid number. */
+/** "0.30" → 30 rappen with two places. Decimal strings only, no floats. Null when not a valid number. */
 export function parseDecimal(text: string, places: number): number | null {
   const m = /^(\d{1,6})(?:[.,](\d{0,6}))?$/.exec(text.trim());
   if (!m) return null;
@@ -127,8 +127,6 @@ export function parseDecimal(text: string, places: number): number | null {
   if (frac.length > places && /[1-9]/.test(frac.slice(places))) return null;
   return Number(m[1]) * 10 ** places + Number((frac + '0'.repeat(places)).slice(0, places));
 }
-/** Percent text to ppm: "2.9" → 29'000. */
-export const percentToPpm = (text: string) => parseDecimal(text, 4);
 /** Francs text to rappen: "0.30" → 30. */
 export const francsToMinor = (text: string) => parseDecimal(text, 2);
 /** 29'000 ppm → "2.9%". */

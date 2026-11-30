@@ -758,6 +758,171 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     expect(recorded).toBe(true);
   });
 
+  /* ---- adding a sponsor */
+
+  const partner = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    url: 'https://partner.example/',
+    kinds: ['sponsor'],
+    delisted: false,
+    logos: { colour: { id: 'l', src: '/l.svg' }, mono: null },
+    ...over,
+  });
+  const PARTNERS = [partner('fin', 'FIN', { logos: { colour: null, mono: null }, url: null }), partner('gyg', 'GetYourGuide'), partner('old', 'Old Co', { delisted: true })];
+
+  /** The add form: what it posts is recorded, and `answer` says what each send gets. */
+  async function mockAdd(page: Page, answer: (n: number, route: Route) => unknown, partners: unknown[] | 'failed' = PARTNERS) {
+    const sent: Record<string, unknown>[] = [];
+    await mockAdmin(page);
+    await page.route('**/api/membership/admin/partners', (r) => (partners === 'failed' ? r.abort('connectionrefused') : r.fulfill({ json: { ok: true, partners } })));
+    await page.route(`**${ADMIN_API}/meetups`, (r) =>
+      r.fulfill({
+        json: {
+          ok: true,
+          meetups: [
+            { id: 'dec', title: 'December meetup', date: '2026-12-10' },
+            { id: 'jan', title: 'January meetup', date: '2027-01-13' },
+          ],
+        },
+      }),
+    );
+    await page.route(`**${ADMIN_API}`, async (r) => {
+      if (r.request().method() !== 'POST') return r.fallback();
+      sent.push(r.request().postDataJSON());
+      await answer(sent.length, r);
+    });
+    return sent;
+  }
+  const saved = (r: Route) => r.fulfill({ json: { ok: true, sponsor: { ...BOLT, companyName: 'Get Your Guide AG' }, emailed: 1 } });
+  const fill = async (page: Page, company: string) => {
+    await page.getByLabel('Company').fill(company);
+    await page.getByLabel('Contact name').fill('Ana Muster');
+    await page.getByLabel('Contact email').fill(EMAIL);
+  };
+  const next = (page: Page) => page.getByText('What happens next').locator('xpath=following-sibling::p');
+
+  test('inviting: the first question, the partner found by name, the summary, and one send for a double click', async ({ page }) => {
+    const sent = await mockAdd(page, async (_, r) => {
+      await new Promise((done) => setTimeout(done, 300));
+      await saved(r);
+    });
+    await page.goto(ADMIN);
+    await page.getByRole('link', { name: 'Add a sponsor' }).click();
+    await expect(page.getByRole('heading', { name: 'Add a sponsor' })).toBeFocused();
+    await expect(page.getByLabel('Company')).toHaveCount(0);
+    await page.getByRole('radio', { name: 'They will pay online' }).check();
+    await expect(page).toHaveURL(/add=invite$/);
+    await expect(page.getByLabel('Started on')).toHaveCount(0);
+    await expect(next(page)).toHaveText('Still needed: company, contact name, contact email.');
+
+    await fill(page, 'Get Your Guide AG');
+    await expect(page.getByText('We’ll use GetYourGuide’s logo and link.')).toBeVisible();
+    await expect(next(page)).toHaveText(
+      `Ana Muster gets an email at ${EMAIL}. Get Your Guide AG signs online and pays ${feeLabel('supporter', 'yearly')} by card. Then they are a Community Supporter. The site shows them as GetYourGuide.`,
+    );
+    expect(await axe(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Send invitation to Ana' }).dblclick();
+    await expect(page).toHaveURL(new RegExp(`id=${BOLT.id}$`));
+    await expect(page.getByText('Get Your Guide AG invited. Ana Muster was emailed.')).toBeVisible();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ mode: 'invite', partnerId: 'gyg', sendEmail: true });
+    expect(sent[0]).not.toHaveProperty('newPartner');
+  });
+
+  test('inviting: a new partner by default, choosing another, and choosing later when the partners fail or there are none', async ({ page }) => {
+    const sent = await mockAdd(page, (_, r) => r.fulfill({ status: 400, json: { ok: false, error: 'Stop here.' } }));
+    await page.goto(`${ADMIN}?add=invite`);
+    await fill(page, 'Initech');
+    await expect(page.getByText('We’ll add them as a new partner.')).toBeVisible();
+    await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
+    await expect(page.getByRole('alert')).toHaveText('Stop here.');
+    expect(sent.at(-1)).toMatchObject({ newPartner: true });
+    expect(sent.at(-1)).not.toHaveProperty('partnerId');
+
+    await page.getByRole('button', { name: 'Choose another' }).click();
+    const select = page.getByLabel('Partner', { exact: true });
+    await expect(select).toBeFocused();
+    await expect(select.locator('option')).toHaveText(['New partner: Initech', 'FIN', 'GetYourGuide', 'Old Co (hidden)']);
+    await select.selectOption('old');
+    await expect(page.getByText('Old Co is hidden, so this sponsorship will not show on the site.')).toBeVisible();
+    await select.selectOption('fin');
+    await expect(page.getByText('We’ll use FIN. You can add their logo and link under Partners.')).toBeVisible();
+    await page.getByLabel('Email the contact now').uncheck();
+    await page.getByRole('button', { name: 'Add without email' }).click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent.at(-1)).toMatchObject({ partnerId: 'fin', sendEmail: false });
+
+    for (const [list, text] of [
+      ['failed', 'The partners did not load. You can choose one later.'],
+      [[], 'You can choose their partner later.'],
+    ] as const) {
+      await page.unrouteAll();
+      const again = await mockAdd(page, (_, r) => saved(r), list as 'failed' | []);
+      await page.goto(`${ADMIN}?add=invite`);
+      await fill(page, 'Initech');
+      await expect(page.getByText(text)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Choose another' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
+      await expect(page).toHaveURL(/id=/);
+      expect(again[0]).not.toHaveProperty('newPartner');
+      expect(again[0]).not.toHaveProperty('partnerId');
+    }
+  });
+
+  test('adding a sponsor who paid: impossible dates are refused as they are typed, and the last paid day is stored as the day after', async ({ page }) => {
+    const sent = await mockAdd(page, (_, r) => saved(r));
+    await page.goto(`${ADMIN}?add=import`);
+    await fill(page, 'Initech');
+    await page.getByLabel('Started on').fill('2026-10-01');
+    await page.getByLabel('Last day they paid for').fill('2026-09-30');
+    await expect(page.getByText('The last paid day is before the start.')).toBeVisible();
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByLabel('Last day they paid for')).toBeFocused();
+    expect(sent).toHaveLength(0);
+    await page.getByLabel('Last day they paid for').fill('2026-12-31');
+    await expect(next(page)).toContainText('paid through 31st December 2026.');
+
+    // Once: the start cannot be after the last meetup.
+    await page.getByRole('radio', { name: 'Once, for chosen meetups' }).check();
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByRole('checkbox', { name: /December meetup/ })).toBeFocused();
+    await page.getByRole('checkbox', { name: /December meetup/ }).check();
+    await page.getByLabel('Started on').fill('2026-12-11');
+    await expect(page.getByText('The start is after the last meetup.')).toBeVisible();
+    await page.getByRole('checkbox', { name: /January meetup/ }).check();
+    await expect(page.getByText('The start is after the last meetup.')).toHaveCount(0);
+    await expect(next(page)).toContainText('CHF 500 for 2 meetups (CHF 250 each), paid through 13th January 2027.');
+
+    await page.getByRole('radio', { name: 'Yearly' }).check();
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page).toHaveURL(/id=/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ mode: 'import', startedAt: '2026-12-11', paidUntil: '2027-01-01', newPartner: true });
+  });
+
+  test('adding a sponsor: the first empty field is focused, a failed send keeps the form, and a used contact can be opened', async ({ page }) => {
+    const sent = await mockAdd(page, (n, r) =>
+      n === 1
+        ? r.abort('connectionreset')
+        : r.fulfill({ status: 409, json: { ok: false, error: `${EMAIL} already belongs to a sponsorship.`, field: 'contactEmail', sponsorId: BOLT.id } }),
+    );
+    await page.goto(`${ADMIN}?add=invite`);
+    await page.getByRole('button', { name: 'Send invitation' }).click();
+    await expect(page.getByLabel('Company')).toBeFocused();
+    expect(sent).toHaveLength(0);
+    await fill(page, 'Initech');
+    await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
+    await expect(page.getByRole('alert')).toHaveText('We don’t know if this worked. Try again: nobody is added twice.');
+    await expect(page.getByLabel('Company')).toHaveValue('Initech');
+    await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
+    await expect(page.getByLabel('Contact email')).toBeFocused();
+    await expect(page.getByText(`${EMAIL} already belongs to a sponsorship.`)).toBeVisible();
+    expect(await axe(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Open that sponsorship' }).click();
+    await expect(page).toHaveURL(new RegExp(`id=${BOLT.id}$`));
+  });
+
   test('the sponsor list has no axe violations', async ({ page, isMobile }) => {
     await mockAdmin(page);
     await page.goto(ADMIN);

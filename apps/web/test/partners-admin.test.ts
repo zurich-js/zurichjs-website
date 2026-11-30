@@ -216,7 +216,17 @@ describe('partner records', () => {
     expect(await partners.get('acme')).toMatchObject({ name: 'Acme', kinds: [], current: false });
     // Trying again after a failure uses the record made the first time; another company's id is refused.
     expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'd@acme.ch' }))).sponsor.partnerId).toBe('acme');
-    expect(await body(invite({ newPartner: true, companyName: 'FIN', contactEmail: 'e@acme.ch' }))).toMatchObject({ ok: false, field: 'partnerId' });
+    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, companyName: 'ACME AG', contactEmail: 'g@acme.ch' }))).sponsor.partnerId).toBe('acme');
+    // A company that is a partner already never gets a second record, and nothing is saved.
+    for (const companyName of ['FIN', 'Fin GmbH', 'fin.']) {
+      expect(await body(invite({ newPartner: true, companyName, contactEmail: 'e@acme.ch' }))).toMatchObject({
+        ok: false,
+        field: 'partnerId',
+        error: 'FIN is already a partner. Choose it from the list.',
+      });
+    }
+    expect((await partners.list()).map((p) => p.id)).toEqual(['acme', 'fin']);
+    expect(await store.contactByEmail('e@acme.ch')).toBeNull();
   });
 
   it('gives the site a partner with the addresses of its logo files', async () => {

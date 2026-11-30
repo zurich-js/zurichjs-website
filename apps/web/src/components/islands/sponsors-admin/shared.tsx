@@ -7,8 +7,9 @@ import { TextField } from '@zurichjs/design/islands/Field';
 import { Notice as Result } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { optionClass, optionInput, type TagTone } from '@zurichjs/design/recipes';
-import { fee, type Cycle, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
+import { fee, partnerIdFor, samePartnerName, type Cycle, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
 import { longDate } from '../../../server/dates.ts';
+import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView, agreementView, contactView, documentView, logoView } from '../../../server/sponsor.ts';
 import type { Attention } from '../../../server/sponsor-admin.ts';
 import { api } from '../admin-api.ts';
@@ -45,6 +46,7 @@ export type FieldError = { field?: string; message: string } | null;
 
 export const BASE = '/api/membership/admin/sponsors';
 export const PAGE = '/admin/sponsors';
+export const PARTNERS = '/api/membership/admin/partners';
 
 export const STATUS_LABEL: Record<Status, string> = {
   pending: 'Waiting for payment',
@@ -163,6 +165,41 @@ export function CopyLink({ label, url }: { label: string; url: string }) {
   );
 }
 
+/** The partners a sponsorship can use: null while they load. `retry` asks again after a failure. */
+export function usePartners(enabled: boolean, onSignedOut: () => void) {
+  const [partners, setPartners] = useState<PartnerView[] | null | 'failed'>(null);
+  const load = async () => {
+    const { status, body } = await api<{ partners: PartnerView[] }>(PARTNERS);
+    if (status === 401) return onSignedOut();
+    setPartners((had) => (status === 200 ? body.partners : Array.isArray(had) ? had : 'failed'));
+  };
+  useEffect(() => {
+    if (enabled && !partners) void load();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- load once, the first time they are needed
+  }, [enabled]);
+  return {
+    partners,
+    retry: () => {
+      // A list already there stays while it is read again.
+      if (!Array.isArray(partners)) setPartners(null);
+      void load();
+    },
+  };
+}
+
+/** The partners a company name means. One whose id the name makes counts too: the name cannot make a second one. */
+export const partnersNamed = (partners: PartnerView[], company: string) => {
+  const same = partners.filter((p) => samePartnerName(p.name, company));
+  return same.length ? same : partners.filter((p) => p.id === partnerIdFor(company));
+};
+
+export const partnerOption = (p: PartnerView) => (
+  <option key={p.id} value={p.id}>
+    {p.name}
+    {p.delisted ? ' (hidden)' : ''}
+  </option>
+);
+
 /** Upcoming meetups, loaded once per view. */
 export function useMeetups(enabled: boolean, onSignedOut: () => void) {
   const [meetups, setMeetups] = useState<Meetup[] | null>(null);
@@ -208,6 +245,7 @@ export function MeetupPicker({
             type="checkbox"
             value={m.id}
             checked={value.includes(m.id)}
+            aria-invalid={!!error || undefined}
             onChange={() => onChange(value.includes(m.id) ? value.filter((x) => x !== m.id) : [...value, m.id])}
             class={optionInput}
           />

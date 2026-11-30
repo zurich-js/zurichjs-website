@@ -23,6 +23,7 @@ import {
   isRunning,
   isTier,
   partnerIdFor,
+  samePartnerName,
   type FeeStore,
   type Contact,
   type NewSponsor,
@@ -40,7 +41,7 @@ import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { afterLastMeetup, emailSponsor, meetupLabel, note, planLabel, slackText, sponsorFee, sponsorStore, who, zurichDay } from './sponsor.ts';
-import { isDate, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, STARTS_AFTER_MEETUPS, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
@@ -122,7 +123,7 @@ export interface NewSponsorInput {
 
 export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponsorInput> {
   const mode = body.mode === 'import' ? 'import' : body.mode === 'invite' || body.mode === undefined ? 'invite' : null;
-  if (!mode) return no('Choose invite or import.', 'mode');
+  if (!mode) return no('Say how they pay.', 'mode');
   const details = parseDetails(body, true);
   if (!details.ok) return details;
   const name = text(body.contactName, 200);
@@ -137,19 +138,19 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
   const price = parsePrice(body.pricePerMeetup);
   if (!price.ok) return price;
   if (!once && price.value !== null) return no('A custom price is only for one-time sponsorships.', 'pricePerMeetup');
-  const startedAt = body.startedAt ? (isDate(body.startedAt) ? body.startedAt : null) : null;
-  const paidUntil = body.paidUntil ? (isDate(body.paidUntil) ? body.paidUntil : null) : null;
-  if (body.startedAt && !startedAt) return no('Give the date as YYYY-MM-DD.', 'startedAt');
-  if (body.paidUntil && !paidUntil) return no('Give the date as YYYY-MM-DD.', 'paidUntil');
-  if (mode === 'import' && !startedAt) return no('Say when the sponsorship started.', 'startedAt');
-  if (mode === 'import' && !once && !paidUntil) return no('Say until when it is paid (the first day not paid for).', 'paidUntil');
-  if (startedAt && paidUntil && paidUntil <= startedAt) return no('Paid until must be after the start.', 'paidUntil');
+  const startedAt = isRealDay(body.startedAt) ? body.startedAt : null;
+  const paidUntil = isRealDay(body.paidUntil) ? body.paidUntil : null;
+  if (body.startedAt && !startedAt) return no(CHECK_DAY, 'startedAt');
+  if (body.paidUntil && !paidUntil) return no(CHECK_DAY, 'paidUntil');
+  if (mode === 'import' && !startedAt) return no('Add the day it started.', 'startedAt');
+  if (mode === 'import' && !once && !paidUntil) return no('Add the last day they paid for.', 'paidUntil');
+  if (startedAt && paidUntil && paidUntil <= startedAt) return no(PAID_BEFORE_START, 'paidUntil');
   const notes = text(body.notes, 4000);
   if (notes === false) return no('Keep the notes under 4000 characters, without < or >.', 'notes');
   const message = text(body.message, 2000);
   if (message === false) return no('Keep the message under 2000 characters, without < or >.', 'message');
   const partnerId = typeof body.partnerId === 'string' ? body.partnerId.trim() : '';
-  if (body.newPartner !== true && body.partnerId && !PARTNER_ID.test(partnerId)) return no('Choose a partner record.', 'partnerId');
+  if (body.newPartner !== true && body.partnerId && !PARTNER_ID.test(partnerId)) return no('Choose a partner.', 'partnerId');
   return {
     ok: true,
     value: {
@@ -211,19 +212,24 @@ export async function sendInvitation(
 
 /**
  * The partner record a new sponsorship links to. A record made here has no kind, so the site does
- * not list it until a sponsorship linked to it runs. A retry after a failure uses the same record.
+ * not list it until a sponsorship linked to it runs. A retry after a failure uses the same record,
+ * and a company that already has another record is refused, so it never gets a second one.
  */
 async function linkedPartner(input: NewSponsorInput, partners: () => PartnerStore): Promise<string | null> {
   if (!input.partner) return null;
   if (input.partner !== 'new') {
-    if (!(await partners().get(input.partner.id))) throw new SponsorshipError('There is no partner record with that id. Choose one from the list.', 400, 'partnerId');
+    if (!(await partners().get(input.partner.id))) throw new SponsorshipError('This partner does not exist. Choose another.', 400, 'partnerId');
     return input.partner.id;
   }
   // An id taken now would make the seed skip that partner's logo and details.
-  if ((await partners().list()).length === 0)
-    throw new SponsorshipError('The partner records are not in the database yet. Invite without one and link it later.', 400, 'partnerId');
+  const known = await partners().list();
+  if (known.length === 0) throw new SponsorshipError('There are no partners to add to yet. Choose their partner later, under Details.', 400, 'partnerId');
+  const same = known.filter((p) => samePartnerName(p.name, input.details.companyName));
+  const made = same.find((p) => p.kinds.length === 0);
+  if (same.length === 1 && made) return made.id;
+  if (same.length) throw new SponsorshipError(`${same[0]!.name} is already a partner. Choose it from the list.`, 400, 'partnerId');
   const id = partnerIdFor(input.details.companyName);
-  if (!PARTNER_ID.test(id)) throw new SponsorshipError('Add the partner record under Partners first: no id can be made from this company name.', 400, 'partnerId');
+  if (!PARTNER_ID.test(id)) throw new SponsorshipError('Add this company under Partners first: its name needs letters from A to Z or numbers.', 400, 'partnerId');
   try {
     await partners().create({
       id,
@@ -244,8 +250,8 @@ async function linkedPartner(input: NewSponsorInput, partners: () => PartnerStor
   } catch (cause) {
     if (!(cause instanceof DuplicatePartner)) throw cause;
     const had = await partners().get(id);
-    if (had?.kinds.length !== 0 || had.name !== input.details.companyName)
-      throw new SponsorshipError(`There is already a partner record with the id ${id}. Choose it from the list.`, 400, 'partnerId');
+    if (had?.kinds.length !== 0 || !samePartnerName(had.name, input.details.companyName))
+      throw new SponsorshipError(`${had?.name ?? input.details.companyName} is already a partner with a name like this. Choose it from the list.`, 400, 'partnerId');
   }
   return id;
 }
@@ -268,6 +274,11 @@ export async function createSponsor(
   if (existing && !claimable) return { result: 'exists', contact: existing };
   const meetups = input.cycle === 'once' ? await resolveMeetups(input.eventIds, upcoming) : [];
   const imported = input.mode === 'import';
+  const lastMeetup = meetups
+    .map((m) => m.date)
+    .toSorted()
+    .at(-1);
+  if (imported && input.startedAt && lastMeetup && input.startedAt > lastMeetup) throw new SponsorshipError(STARTS_AFTER_MEETUPS, 400, 'startedAt');
   const partnerId = await linkedPartner(input, partners);
   let created: { sponsor: Sponsor; contact: Contact };
   try {

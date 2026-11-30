@@ -53,7 +53,7 @@ export const handleAddSponsor = (request: Request, deps: PartnerDeps = {}) =>
       const parsed = parseNewSponsor(body);
       if (!parsed.ok) return fail(400, parsed.error, { field: parsed.field });
       const r = await createSponsor(parsed.value, lifecycle, deps.meetups ?? (() => upcomingMeetups(env, lifecycle.fetch)), () => deps.partners ?? partnerStore(env));
-      if (r.result === 'exists') return fail(409, `${r.contact.email} is already a contact of a sponsorship.`, { field: 'contactEmail', sponsorId: r.contact.sponsorId });
+      if (r.result === 'exists') return fail(409, `${r.contact.email} already belongs to a sponsorship.`, { field: 'contactEmail', sponsorId: r.contact.sponsorId });
       return json(200, { ok: true, sponsor: adminSponsorView(r.sponsor, await store.meetups(r.sponsor.id)), emailed: r.emailed });
     },
     'add the sponsor',

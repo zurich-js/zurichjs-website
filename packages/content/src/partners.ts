@@ -30,6 +30,7 @@
  *                   ImageKit and Storyblok (2025 meetups), Platformatic (the June 2025 workshop), Digitec Galaxus (the anniversary)
  */
 import type { Event, Partner, SponsorTier } from '@zurichjs/events';
+import { venueHost } from './venue.ts';
 
 type Sourced<T> = T & { source: string };
 
@@ -357,17 +358,6 @@ export const isDelisted = (p: Pick<Partner, 'id' | 'name' | 'delisted'>) =>
 
 /** The partner list without the source notes. */
 export const PARTNERS: Partner[] = PARTNER_RECORDS.map(({ source: _source, ...p }) => p);
-
-const escapeRegExp = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** The partner an event's location names, if any. */
-export function venueHost(venueName: string | undefined, partners: Partner[]): string | undefined {
-  if (!venueName) return undefined;
-  return partners.find(
-    (p) =>
-      p.kinds.includes('venue') && p.venueNames?.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(n).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu').test(venueName)),
-  )?.id;
-}
 
 const TIER_ORDER: (Partner['tier'] | undefined)[] = ['champion', 'builder', 'friend', 'supporter', undefined];
 

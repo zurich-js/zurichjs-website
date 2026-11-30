@@ -23,6 +23,8 @@ export interface PublishedMeetup {
   slug: string;
   title: string;
   date: string | null;
+  /** Where it is, as the site reads it to find the host. */
+  location: string | null;
 }
 
 /** Every published meetup, newest first. */
@@ -30,8 +32,8 @@ export async function publishedMeetups(env: Env, fetchImpl?: typeof fetch): Prom
   const rows = await groqQuery(
     env,
     fetchImpl,
-  )<{ slug: string; title: string; datetime: string | null }[]>(
-    `*[_type == "events" && defined(id.current) && defined(title)] | order(datetime desc){"slug": id.current, title, datetime}`,
+  )<{ slug: string; title: string; datetime: string | null; venue?: string | null; location?: string | null }[]>(
+    `*[_type == "events" && defined(id.current) && defined(title)] | order(datetime desc){"slug": id.current, title, datetime, "venue": venue.name, location}`,
   );
-  return rows.map((r) => ({ slug: r.slug, title: r.title, date: r.datetime ? zurichDay(r.datetime) : null }));
+  return rows.map((r) => ({ slug: r.slug, title: r.title, date: r.datetime ? zurichDay(r.datetime) : null, location: r.venue || r.location || null }));
 }

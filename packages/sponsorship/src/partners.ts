@@ -100,7 +100,7 @@ export const partnerIdFor = (name: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 63);
 
-const LEGAL_FORMS = new Set(['ag', 'gmbh', 'sa']);
+const LEGAL_FORMS = new Set(['ag', 'gmbh', 'sa', 'sarl', 'inc', 'ltd', 'llc']);
 const companyKey = (name: string) => {
   const words = name
     .normalize('NFKD')

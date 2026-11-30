@@ -7,11 +7,13 @@
 import { createHmac } from 'node:crypto';
 import { memoryStore as memoryMembers } from '@zurichjs/membership';
 import { memoryRaffleStore, type RaffleStore } from '@zurichjs/raffle';
-import { memoryFeeStore, memoryStore, type FeeStore, type NewSponsor, type SponsorStore } from '@zurichjs/sponsorship';
+import { memoryFeeStore, memoryStore, type FeeStore, type NewContact, type NewSponsor, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAdminRaffle } from '../src/pages/api/membership/admin/raffles/[id]/index.ts';
+import { handleUpdateSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
 import { handleAdminRaffles } from '../src/pages/api/membership/admin/raffles/index.ts';
 import { holdIneligibleRaffles } from '../src/server/raffle.ts';
+import { handleSponsorMe } from '../src/pages/api/sponsorship/me.ts';
 import { handleRaffleAnswer } from '../src/pages/api/sponsorship/raffles/[id]/index.ts';
 import { handleRaffles } from '../src/pages/api/sponsorship/raffles/index.ts';
 import { handleStripeWebhook } from '../src/pages/api/stripe/webhook.ts';
@@ -136,6 +138,13 @@ describe('raffle add-ons', () => {
       now: NOW.getTime(),
     });
 
+  /** A sponsor the board set up for raffles. */
+  const setUp = async (row: NewSponsor, contact: NewContact) => {
+    const created = await sponsors.create(row, contact, board);
+    await sponsors.update(created.sponsor.id, { rafflesEnabled: true }, board);
+    return created;
+  };
+
   beforeEach(async () => {
     sponsors = memoryStore({ now: () => NOW });
     raffles = memoryRaffleStore({ now: () => NOW });
@@ -158,16 +167,16 @@ describe('raffle add-ons', () => {
       expect((await list(gated, user)).eligible).toBe(false);
       expect(await raffles.bySponsor(s.id)).toEqual([]);
     }
-    const { sponsor: ended } = await sponsors.create(sponsorRow(), { email: 'ended@x.ch', name: 'E', role: 'primary' }, board);
+    const { sponsor: ended } = await setUp(sponsorRow(), { email: 'ended@x.ch', name: 'E', role: 'primary' });
     await sponsors.transition(ended.id, { to: 'ended', actor: board, reason: 'terminated' });
     expect((await propose({}, gated, { id: 'u-e', email: 'ended@x.ch' })).status).toBe(409);
-    const { sponsor: ending } = await sponsors.create(sponsorRow(), { email: 'ending@x.ch', name: 'G', role: 'primary' }, board);
+    const { sponsor: ending } = await setUp(sponsorRow(), { email: 'ending@x.ch', name: 'G', role: 'primary' });
     await sponsors.transition(ending.id, { to: 'ending', actor: board, endsAt: '2026-12-31' });
     expect((await propose({}, gated, { id: 'u-g', email: 'ending@x.ch' })).status).toBe(200);
   });
 
   it('proposes, offers with a frozen quote under approved terms, accepts, pays apart from the sponsorship, and accounts for the gift', async () => {
-    const { sponsor: s } = await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
+    const { sponsor: s } = await setUp(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' });
     // A proposal waits as a draft even before the raffle terms are approved.
     const proposed = (await (await propose({}, OFF)).json()) as Record<string, any>;
     expect(proposed.raffle).toMatchObject({ stage: 'proposed', budget: 'CHF 500.00', payUrl: null });
@@ -208,7 +217,7 @@ describe('raffle add-ons', () => {
     expect(link.params.get('line_items[1][quantity]')).toBe('1');
     expect(link.params.get('restrictions[completed_sessions][limit]')).toBe('1');
     // Another sponsor cannot see or answer it.
-    const { sponsor: other } = await sponsors.create(sponsorRow({ companyName: 'Bolt' }), { email: 'bea@bolt.ch', name: 'Bea', role: 'primary' }, board);
+    const { sponsor: other } = await setUp(sponsorRow({ companyName: 'Bolt' }), { email: 'bea@bolt.ch', name: 'Bea', role: 'primary' });
     expect((await answer({ action: 'accept', termsVersion: 'raffle-2026-12', confirm: true }, { id: 'u-bea', email: 'bea@bolt.ch' })).status).toBe(404);
     expect((await list(gated, { id: 'u-bea', email: 'bea@bolt.ch' })).raffles).toEqual([]);
     expect(other.id).not.toBe(s.id);
@@ -267,7 +276,7 @@ describe('raffle add-ons', () => {
   });
 
   it('records a late or mismatched payment and flags it, and a raffle payment link never starts a sponsorship', async () => {
-    const { sponsor: s } = await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
+    const { sponsor: s } = await setUp(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' });
     const id = ((await (await propose()).json()) as Record<string, any>).raffle.id as string;
     const offered = ((await (await act(id, { action: 'offer', amountChf: '300' })).json()) as Record<string, any>).raffle;
     expect(offered.quote).toMatchObject({ feeChoice: 'absorb', total: 'CHF 300.00' });
@@ -285,7 +294,7 @@ describe('raffle add-ons', () => {
   });
 
   it('holds outstanding funding when the confirmed host is cancelled', async () => {
-    const { sponsor: s } = await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
+    const { sponsor: s } = await setUp(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' });
     const id = (await (await propose()).json()).raffle.id;
     const offer = (await (await act(id, { action: 'offer', amountChf: '300' })).json()).raffle;
     await raffles.setFunding(id, { from: 'unpaid', to: 'paid', actor: board });
@@ -297,7 +306,7 @@ describe('raffle add-ons', () => {
   });
 
   it('runs an in-kind prize without any payment', async () => {
-    await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
+    await setUp(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' });
     const id = ((await (await propose({ fulfilment: 'in_kind', budgetChf: undefined })).json()) as Record<string, any>).raffle.id as string;
     const offered = ((await (await act(id, { action: 'offer' })).json()) as Record<string, any>).raffle;
     expect(offered).toMatchObject({ stage: 'offered', quote: null, amount: null });
@@ -312,5 +321,72 @@ describe('raffle add-ons', () => {
     await act(id, { action: 'in_kind', note: 'Two keyboards arrived by post', reference: 'DN-88' });
     const ready = ((await (await act(id, { action: 'ready' })).json()) as Record<string, any>).raffle;
     expect(ready).toMatchObject({ stage: 'ready', funding: 'in_kind', settlement: { state: 'in_kind' } });
+  });
+
+  describe('set up by the board', () => {
+    const shown = async () => ((await (await handleSponsorMe(new Request('https://zurichjs.com/x'), sponsorDeps())).json()) as Record<string, any>).rafflesShown as boolean;
+    const offerRaffles = async (id: string, rafflesEnabled: unknown) => {
+      const r = await handleUpdateSponsor(post({ rafflesEnabled }, true), id, adminDeps());
+      return { status: r.status, body: (await r.json()) as Record<string, any> };
+    };
+
+    it('shows nothing and takes no proposal until the board switches it on; each change is logged once', async () => {
+      const { sponsor: s } = await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
+      expect(await shown()).toBe(false);
+      expect(await list()).toMatchObject({ eligible: false, reason: expect.stringMatching(/not set up for your sponsorship/) });
+      const refused = await propose();
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error).toMatch(/not set up for your sponsorship/);
+      expect(await raffles.bySponsor(s.id)).toEqual([]);
+
+      expect((await offerRaffles(s.id, 'yes')).status).toBe(400);
+      expect(await offerRaffles(s.id, true)).toMatchObject({ status: 200, body: { sponsor: { rafflesEnabled: true } } });
+      await offerRaffles(s.id, true);
+      const switched = async () => (await sponsors.events(s.id)).filter((e) => e.type === 'updated').map((e) => [e.actor.kind, e.payload]);
+      expect(await switched()).toEqual([['board', { fields: ['rafflesEnabled'], rafflesEnabled: true }]]);
+      expect(await shown()).toBe(true);
+      expect(await list()).toMatchObject({ eligible: true, reason: null });
+      expect((await propose()).status).toBe(200);
+
+      expect((await offerRaffles(s.id, false)).body.sponsor).toMatchObject({ rafflesEnabled: false });
+      expect((await switched()).at(-1)).toEqual(['board', { fields: ['rafflesEnabled'], rafflesEnabled: false }]);
+      expect((await propose()).status).toBe(409);
+      // Their page keeps showing the one they proposed; once it is declined there is nothing left to show.
+      expect(await shown()).toBe(true);
+      const [r] = await raffles.bySponsor(s.id);
+      await raffles.moveStage(r!.id, { from: 'proposed', to: 'declined', actor: board, reason: 'Not this time' });
+      expect(await shown()).toBe(false);
+    });
+
+    it('switching it off stops nothing in progress, and never hides a raffle that was paid or sent in kind', async () => {
+      const { sponsor: s } = await setUp(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' });
+      const id = ((await (await propose()).json()) as Record<string, any>).raffle.id as string;
+      await offerRaffles(s.id, false);
+      const offered = ((await (await act(id, { action: 'offer', amountChf: '300' })).json()) as Record<string, any>).raffle;
+      const accepted = await handleRaffleAnswer(post({ action: 'accept', quoteId: offered.quote.id, termsVersion: 'raffle-2026-12', confirm: true }), id, sponsorDeps());
+      expect(accepted.status).toBe(200);
+      const paid = {
+        id: 'cs_off',
+        mode: 'payment',
+        payment_status: 'paid',
+        currency: 'chf',
+        amount_total: 30_000,
+        payment_link: 'plink_r1',
+        metadata: { source: 'zurichjs.com/partners/raffle', raffleId: id, sponsorId: s.id, quoteId: offered.quote.id },
+      };
+      expect((await webhook(stripeEvent('evt_off', paid))).status).toBe(200);
+      expect(await raffles.get(id)).toMatchObject({ funding: 'paid', flags: [] });
+      await act(id, { action: 'ledger', kind: 'prize_purchase', amountChf: '300', note: 'Keyboard', reference: '1' });
+      expect((await act(id, { action: 'ready' })).status).toBe(200);
+      expect((await list()).raffles).toHaveLength(1);
+
+      await act(id, { action: 'cancel', reason: 'Meetup cancelled' });
+      expect(await raffles.get(id)).toMatchObject({ stage: 'cancelled', funding: 'paid' });
+      expect(await shown()).toBe(true);
+      await act(id, { action: 'refund', decision: 'refund' });
+      await act(id, { action: 'refunded', amountChf: '300', reference: 're_1' });
+      expect(await raffles.get(id)).toMatchObject({ stage: 'cancelled', funding: 'refunded' });
+      expect(await shown()).toBe(true);
+    });
   });
 });

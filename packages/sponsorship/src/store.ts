@@ -291,6 +291,14 @@ export function transitionFields(s: Sponsor, to: Status, endedReason: EndedReaso
   };
 }
 
+/** The audit row of a field change: which fields, and the value of one whose history is a yes or no. */
+export const updatePayload = (patch: SponsorPatch) => ({
+  fields: Object.entries(patch)
+    .filter(([, v]) => v !== undefined)
+    .map(([k]) => k),
+  ...(patch.rafflesEnabled === undefined ? {} : { rafflesEnabled: patch.rafflesEnabled }),
+});
+
 const plain = ({ eventId, title, date }: SponsorMeetup): SponsorMeetup => ({ eventId, title, date });
 
 const STRIPE_FIELD = {
@@ -409,6 +417,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
         stripeCustomerId: null,
         stripeSubscriptionId: null,
         meetupRebuildId: null,
+        rafflesEnabled: false,
         checkoutSessionId: null,
         paymentLinkId: null,
         paymentLinkUrl: null,
@@ -435,7 +444,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
     async update(sid, patch, actor) {
       const s = must(sid);
       if (!Object.keys(patch).length) return { ...s };
-      record(sid, 'updated', actor, { payload: { fields: Object.keys(patch) } });
+      record(sid, 'updated', actor, { payload: updatePayload(patch) });
       return save({ ...s, ...patch });
     },
     linkStripe: async (sid, links, actor) => linkStripe(must(sid), links, actor),

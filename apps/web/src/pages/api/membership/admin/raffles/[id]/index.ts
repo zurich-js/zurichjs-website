@@ -4,8 +4,10 @@
  * settles, never automatic. No Stripe refund is made here: refunds are done in Stripe and recorded.
  *
  * POST { action, ... } → 200 { ok, raffle: AdminRaffleView } · 400 · 404 · 409
- *   offer        { amountChf?, feeChoice? }  proposed or on hold → offered (needs the raffle terms gate;
- *                the sponsorship must be eligible; a ZurichJS-bought prize freezes a quote)
+ *   offer        { amountChf?, feeChoice? }  draft, proposed or on hold → offered (needs the raffle terms gate;
+ *                the sponsorship must be eligible; a ZurichJS-bought prize freezes a quote). With
+ *                expectTotalMinor (required for a draft): 409 when the total is another one now
+ *   discard      draft → discarded; the sponsor never saw it
  *   decline      { reason }                  proposed → declined
  *   in_kind      { note, reference? }        the sponsor's prize arrived: funding in kind
  *   ledger       { kind: prize_purchase | delivery, amountChf, note, reference? }
@@ -25,8 +27,8 @@
  *   fulfil       { note }                    drawn → prize delivered
  * The winner is emailed privately; the public page shows the claim code only. Slack gets counts.
  */
-import { RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
-import { francsToMinor, isFeeChoice, quoteFigures } from '@zurichjs/sponsorship';
+import { BOARD_ONLY_STAGES, RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
+import { quoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../../server/http.ts';
 import {
@@ -43,6 +45,7 @@ import {
 import { deliverRaffleMail } from '../../../../../../server/raffle-mail.ts';
 import { note, slackText } from '../../../../../../server/sponsor.ts';
 import { reconcileFee } from '../../../../../../server/sponsor-offers.ts';
+import { checkTotal, money, offerRaffle, parseAmount } from '../../../../../../server/raffle-offer.ts';
 import { raffleTransaction } from '../../../../../../server/raffle-transaction.ts';
 import { BOARD, sponsorAdminRoute, type SponsorAdminDeps } from '../../../../../../server/sponsor-admin.ts';
 import { currentGate, feeStore } from '../../../../../../server/sponsor-fees.ts';
@@ -51,7 +54,6 @@ export const prerender = false;
 
 const FLAGS: Flag[] = ['late_payment', 'amount_mismatch', 'meetup_changed', 'refund_review'];
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-const money = (v: unknown) => (typeof v === 'string' ? francsToMinor(v) : typeof v === 'number' && Number.isInteger(v * 100) ? Math.round(v * 100) : null);
 
 export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdminDeps = {}) =>
   sponsorAdminRoute(
@@ -78,6 +80,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
         return answer(out);
       };
 
+      if (BOARD_ONLY_STAGES.includes(r.stage) && body.action !== 'offer' && body.action !== 'discard') throw new RaffleRuleError('Offer the draft first.');
       if ((body.action === 'ready' || body.action === 'resume') && r.flags.length) throw new RaffleRuleError('Resolve the outstanding raffle review before continuing.');
       switch (body.action) {
         case 'reconcile': {
@@ -91,32 +94,20 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           const s = await store.get(r.sponsorId);
           if (!s) return fail(404, 'No such sponsor.');
           assertEligible(s, now);
-          if (!['proposed', 'on_hold'].includes(r.stage) || r.funding !== 'unpaid') throw new RaffleRuleError('Only an unpaid proposal or held offer may be offered.');
+          if (!['draft', 'proposed', 'on_hold'].includes(r.stage) || r.funding !== 'unpaid')
+            throw new RaffleRuleError('Only a draft, an unpaid proposal or a held offer may be offered.');
           await requireHost(r.eventId, env, { ...deps, fetch: lifecycle.fetch }, now);
           if (r.fulfilment === 'in_kind') return answer(await raffles.offer(r.id, { from: r.stage, amountMinor: null, quoteId: null, termsVersion: gate.version, actor: BOARD }));
-          const amount = money(body.amountChf);
-          if (amount === null || amount < 100 || amount > 1_000_000) return fail(400, 'Enter the amount in francs, from 1 to 10’000.', { field: 'amountChf' });
-          const choice = body.feeChoice ?? 'absorb';
-          if (!isFeeChoice(choice)) return fail(400, 'Choose who covers the fees.', { field: 'feeChoice' });
-          const figures = quoteFigures(amount, choice, await currentGate(fees, policy));
+          const amount = parseAmount(body.amountChf, body.feeChoice);
+          if (!amount.ok) return fail(400, amount.error, { field: amount.field });
+          const figures = quoteFigures(amount.value.amountMinor, amount.value.feeChoice, await currentGate(fees, policy));
+          if (r.stage === 'draft' || body.expectTotalMinor !== undefined) checkTotal(figures, body.expectTotalMinor);
           await closeRafflePaymentLink(r, lifecycle.stripe);
           if (r.paymentLinkId) await raffles.linkPayment(r.id, null, BOARD);
-          return answer(
-            await raffleTransaction(env, r.id, deps, async ({ raffles, fees }) => {
-              const latest = await raffles.get(r.id);
-              if (latest?.stage !== r.stage || latest.funding !== 'unpaid') throw new RaffleRuleError('This offer has changed.');
-              const { quote } = await fees.createQuote({
-                ...figures,
-                sponsorId: r.sponsorId,
-                subject: 'raffle',
-                subjectId: r.id,
-                purpose: `Raffle add-on: ${r.prize}, ${r.eventTitle}`.slice(0, 300),
-                createdBy: 'board',
-              });
-              return raffles.offer(r.id, { from: r.stage, amountMinor: amount, quoteId: quote.id, termsVersion: gate.version, actor: BOARD });
-            }),
-          );
+          return answer(await raffleTransaction(env, r.id, deps, (stores) => offerRaffle(r, figures, gate.version, stores)));
         }
+        case 'discard':
+          return answer(await raffles.moveStage(r.id, { from: 'draft', to: 'discarded', actor: BOARD }));
         case 'decline': {
           const reason = text(body.reason, 1000);
           if (!reason) return fail(400, 'Give a reason; the sponsor sees it.', { field: 'reason' });

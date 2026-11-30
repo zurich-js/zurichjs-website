@@ -24,10 +24,11 @@ import {
 } from '@zurichjs/raffle';
 import type { FeeStore } from '@zurichjs/sponsorship';
 import { chfMinor, type Quote, type QuotePayment, type SponsorStore, type Sponsor } from '@zurichjs/sponsorship';
+import type { Parsed } from './sponsor-input.ts';
 import { deactivateLink } from './sponsor-stripe.ts';
 import { sanityMeetups, type LiveLookup } from './sponsor-coverage.ts';
 import { longDate } from './dates.ts';
-import type { Env } from './http.ts';
+import { CONTACT_EMAIL, type Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
 import { stripeApi, stripeForm } from './stripe.ts';
 import { SURCHARGE_NAME, quoteView } from './sponsor-fees.ts';
@@ -129,13 +130,42 @@ export type PublicRaffleView = ReturnType<typeof publicRaffleView>;
 /** Stages the public entry page shows; earlier ones are not public. */
 export const PUBLIC_STAGES: readonly Raffle['stage'][] = ['open', 'closed', 'drawn', 'fulfilled', 'cancelled', 'on_hold'];
 
+/** Why a sponsor the board did not set up cannot propose a raffle. */
+export const RAFFLES_OFF = `Raffles are not set up for your sponsorship. Write to ${CONTACT_EMAIL} if you would like one.`;
+
+/**
+ * Whether the sponsor sees raffle add-ons: the board set them up, or they have one that is still
+ * on, was paid for (or the prize sent), or has entrant data a contact still has to delete. Switching
+ * the board's setting off never hides something paid or owed.
+ */
+export async function rafflesShown(s: Pick<Sponsor, 'id' | 'rafflesEnabled'>, raffles: Pick<RaffleStore, 'bySponsor' | 'deletionTasks'>): Promise<boolean> {
+  if (s.rafflesEnabled) return true;
+  const list = await raffles.bySponsor(s.id);
+  if (list.some((r) => (r.stage !== 'declined' && r.stage !== 'cancelled') || r.funding !== 'unpaid')) return true;
+  const tasks = await Promise.all(list.map((r) => raffles.deletionTasks(r.id)));
+  return tasks.flat().some((t) => !t.acknowledged);
+}
+
 /** Throws when the sponsorship may not buy a raffle today. */
 export function assertEligible(s: Sponsor, now: Date = new Date()): void {
   const e = eligibility(s, zurichDay(now));
   if (!e.ok) throw new RaffleRuleError(e.reason, 'not_eligible');
 }
 
+/** The prize as the sponsor proposes it or the board adds it. */
+export function parsePrize(body: Record<string, unknown>): Parsed<Pick<Raffle, 'prize' | 'quantity' | 'fulfilment'>> {
+  const prize = typeof body.prize === 'string' ? body.prize.replace(/\s+/g, ' ').trim() : '';
+  if (prize.length < 2 || prize.length > 200) return { ok: false, error: 'Say what the prize is, in up to 200 characters.', field: 'prize' };
+  const quantity = typeof body.quantity === 'number' ? body.quantity : Number(body.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) return { ok: false, error: 'Choose how many prizes, from 1 to 50.', field: 'quantity' };
+  const fulfilment = body.fulfilment;
+  if (fulfilment !== 'in_kind' && fulfilment !== 'zurichjs') return { ok: false, error: 'Say who gets the prize.', field: 'fulfilment' };
+  return { ok: true, value: { prize, quantity, fulfilment } };
+}
+
 export const STAGE_LABEL: Record<Raffle['stage'], string> = {
+  draft: 'Draft',
+  discarded: 'Draft discarded',
   proposed: 'Proposed, waiting for the board',
   offered: 'Offered, waiting for you',
   ready: 'Ready',
@@ -223,6 +253,8 @@ export const adminRaffleView = (
       review: p.reason,
     })),
   sponsorId: r.sponsorId,
+  /** Added by the board, with the amount and who pays Stripe's fee as it chose them; null for a sponsor's proposal. */
+  added: r.requestId ? { amountChf: (r.budgetMinor / 100).toFixed(r.budgetMinor % 100 ? 2 : 0), feeChoice: r.feeChoice } : null,
   flags: r.flags,
   amount: r.amountMinor === null ? null : chfMinor(r.amountMinor),
   acceptedAt: r.acceptedAt,

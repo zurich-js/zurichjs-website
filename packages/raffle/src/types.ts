@@ -6,6 +6,8 @@
  */
 
 /**
+ * draft      the board prepared it and has not offered it; the sponsor never sees it
+ * discarded  a draft the board dropped; the sponsor never sees it
  * proposed   the sponsor proposed it (a draft: allowed before the raffle terms are approved)
  * offered    the board set the amount and who covers fees, under an approved raffle terms version
  * ready      funded (paid or in kind), the sponsor accepted the terms, and the prize is ready
@@ -17,7 +19,7 @@
  * declined   the board said no to a proposal
  * cancelled  stopped; any money in waits for the board's refund decision
  */
-export type Stage = 'proposed' | 'offered' | 'ready' | 'open' | 'closed' | 'drawn' | 'fulfilled' | 'on_hold' | 'declined' | 'cancelled';
+export type Stage = 'draft' | 'discarded' | 'proposed' | 'offered' | 'ready' | 'open' | 'closed' | 'drawn' | 'fulfilled' | 'on_hold' | 'declined' | 'cancelled';
 
 /** `in_kind`: the sponsor sends the prize; nothing is paid. */
 export type Funding = 'unpaid' | 'paid' | 'refund_pending' | 'refunded' | 'in_kind';
@@ -51,9 +53,13 @@ export interface Raffle {
   /** What is raffled, as the sponsor proposed it ("Mechanical keyboard"). */
   prize: string;
   quantity: number;
-  /** What the sponsor proposed to spend (rappen); the board's offer sets the amount. */
+  /** What the sponsor proposed to spend, or the board's draft amount (rappen); the offer sets the amount. */
   budgetMinor: number;
   fulfilment: Fulfilment;
+  /** The use of the board's form that added it; null when the sponsor proposed it. */
+  requestId: string | null;
+  /** Who the board said pays Stripe's fee when it added the raffle; null for a proposal or a prize the sponsor sends. */
+  feeChoice: 'absorb' | 'pass_through' | null;
   stage: Stage;
   heldFrom: Stage | null;
   funding: Funding;
@@ -163,6 +169,7 @@ export interface Draw {
 }
 
 export type NewRaffle = Pick<Raffle, 'sponsorId' | 'eventId' | 'eventTitle' | 'eventDate' | 'prize' | 'quantity' | 'budgetMinor' | 'fulfilment'>;
+export type NewDraft = NewRaffle & { requestId: string; feeChoice: Raffle['feeChoice'] };
 
 /** Gift accounting: money in and out of one raffle, kept apart from the sponsorship. Amounts in rappen, always positive. */
 export type LedgerKind = 'payment' | 'prize_purchase' | 'delivery' | 'refund' | 'in_kind_received';

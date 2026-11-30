@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- **Update**: the board adds a raffle for a sponsor in `/admin/sponsors`, offered at once or kept as a draft the sponsor never sees; a sponsor that has not paid yet can have a draft (owner, 30th November 2026; [Raffle add-ons](/domains/sponsorship/raffles.md)).
+- **Update**: raffle add-ons show, and can be proposed, only for sponsors the board set up with a switch on the sponsor's page in `/admin/sponsors`; switching it off never touches or hides a raffle that is on, paid or owed (owner, 30th November 2026; [Raffle add-ons](/domains/sponsorship/raffles.md)).
 - **Update**: the card tariff for a fee passed on is fixed, Stripe's rate for international cards (3.25% plus CHF 0.30), set in a migration; the board no longer enters it ([Processing fees](/domains/sponsorship/fees.md)).
 - **Update**: [raffle add-ons](/domains/sponsorship/raffles.md) can be offered and opened, under the published raffle terms (`/partners/raffle-terms`) and raffle rules (`/raffle/rules`), version 2026-11-30. The privacy policy covers raffle entries. Winners are normally drawn in person at the meetup (owner, 30th November 2026).
 - **Update**: the approved raffle and fee policies ([Raffle add-ons](/domains/sponsorship/raffles.md), [Processing fees](/domains/sponsorship/fees.md)) are reviewed code in `apps/web/src/server/sponsor-policy.ts`, not environment variables (owner, 30th November 2026). Entries are kept 90 days after a raffle is fulfilled or cancelled. Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it.

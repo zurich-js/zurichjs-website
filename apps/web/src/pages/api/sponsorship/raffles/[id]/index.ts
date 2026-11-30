@@ -6,7 +6,7 @@
  *     → 200 { ok, raffle (with payUrl) } · 400 · 404 · 409 (not offered, terms changed, not eligible)
  *   POST { action: 'withdraw' }  a proposal or an unpaid offer → cancelled
  */
-import { RaffleRuleError } from '@zurichjs/raffle';
+import { BOARD_ONLY_STAGES, RaffleRuleError } from '@zurichjs/raffle';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../server/http.ts';
 import { raffleTransaction } from '../../../../../server/raffle-transaction.ts';
@@ -26,7 +26,7 @@ export const handleRaffleAnswer = (request: Request, id: string, deps: SponsorRo
       const raffles = deps.raffles ?? raffleStore(env);
       const fees = deps.fees ?? feeStore(env);
       const r = await raffles.get(id);
-      if (!r || r.sponsorId !== s.id) return fail(404, 'No such raffle.');
+      if (!r || r.sponsorId !== s.id || BOARD_ONLY_STAGES.includes(r.stage)) return fail(404, 'No such raffle.');
       const actor = { kind: 'sponsor', id: user.id } as const;
       const body = (await readJsonObject(request)) ?? {};
 

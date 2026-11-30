@@ -255,7 +255,7 @@ export function SponsorDetail({
 
       {s.cycle === 'once' && <SponsorPayments {...ctx} />}
       {s.cycle !== 'once' && <Coverage sponsor={s} {...ctx} />}
-      <Raffles id={id} onSignedOut={onSignedOut} />
+      <Raffles enabled={s.rafflesEnabled} {...ctx} />
       {s.cycle !== 'once' && s.status !== 'ended' && <SponsorFees id={id} pending={s.status === 'pending'} onSignedOut={onSignedOut} />}
       <Contacts contacts={d.contacts} sponsor={s} {...ctx} />
       <Logos logos={d.logos} ended={s.status === 'ended'} site={site} {...ctx} />
@@ -861,6 +861,7 @@ function eventText(e: SponsorEvent): string {
       return `Status changed${e.fromStatus ? ` from ${status(e.fromStatus)}` : ''} to ${status(e.toStatus)}${reason}${ends}.`;
     }
     case 'updated': {
+      if (typeof p.rafflesEnabled === 'boolean') return p.rafflesEnabled ? 'Raffles offered to this sponsor.' : 'Raffles no longer offered to this sponsor.';
       const fields = Array.isArray(p.fields) ? (p.fields as unknown[]).filter((x): x is string => typeof x === 'string' && !INTERNAL_FIELDS.has(x)) : [];
       return fields.length ? `Changed: ${fields.map(fieldLabel).join(', ')}.` : 'Details updated.';
     }

@@ -79,6 +79,8 @@ export interface Sponsor {
   paymentLinkUrl: string | null;
   /** Queue acknowledgement clears only this version of the public meetup coverage. */
   meetupRebuildId: string | null;
+  /** The board set them up for raffle add-ons: they see them and can propose one. */
+  rafflesEnabled: boolean;
   /** Board-only notes. */
   notes: string | null;
   /** While `ending`: when it was agreed, and the day it ends (first day without it). */
@@ -110,7 +112,20 @@ export type NewSponsor = Pick<
 export type SponsorPatch = Partial<
   Pick<
     Sponsor,
-    'companyName' | 'legalName' | 'billingAddress' | 'vatId' | 'website' | 'tier' | 'cycle' | 'paymentMode' | 'startedAt' | 'paidUntil' | 'pricePerMeetup' | 'partnerId' | 'notes'
+    | 'companyName'
+    | 'legalName'
+    | 'billingAddress'
+    | 'vatId'
+    | 'website'
+    | 'tier'
+    | 'cycle'
+    | 'paymentMode'
+    | 'startedAt'
+    | 'paidUntil'
+    | 'pricePerMeetup'
+    | 'partnerId'
+    | 'notes'
+    | 'rafflesEnabled'
   >
 >;
 

@@ -171,6 +171,7 @@ export const adminSponsorView = (s: Sponsor, meetups: SponsorMeetup[] = [], hasC
   stripeSubscriptionId: s.stripeSubscriptionId,
   paymentLinkUrl: s.paymentLinkUrl,
   partnerId: s.partnerId,
+  rafflesEnabled: s.rafflesEnabled,
   notes: s.notes,
   endRequestedAt: s.endRequestedAt,
   createdAt: s.createdAt,

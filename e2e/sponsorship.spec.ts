@@ -93,6 +93,7 @@ const adminSponsor = (over: Record<string, unknown> = {}) => ({
   stripeSubscriptionId: null,
   paymentLinkUrl: null,
   partnerId: null,
+  rafflesEnabled: false,
   notes: null,
   endRequestedAt: null,
   createdAt: '2026-11-02T09:00:00.000Z',
@@ -1069,6 +1070,244 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(page.locator('summary', { hasText: 'Agreements and history' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'History' })).toContainText('Meetup confirmed as covered.');
+  });
+
+  test('raffles are offered to a sponsor with one switch, saved at once; a failed save goes back and says so', async ({ page }) => {
+    await mockAdmin(page);
+    let saved = false;
+    let fail = true;
+    const sent: unknown[] = [];
+    await page.route('**/api/membership/admin/raffles?*', (r) =>
+      r.fulfill({
+        json: {
+          ok: true,
+          raffles: [],
+          terms: { open: false, reason: 'The raffle terms are not approved yet.' },
+          rules: { open: false, reason: '' },
+          fees: { open: false, reason: '' },
+          add: { draft: null, offer: 'The sponsorship has an overdue payment. Settle it first.' },
+        },
+      }),
+    );
+    await page.route(`**${ADMIN_API}/${BOLT.id}`, (r) => {
+      const { attention, ...row } = { ...BOLT, rafflesEnabled: saved };
+      if (r.request().method() === 'POST') {
+        sent.push(r.request().postDataJSON());
+        if (fail) return r.fulfill({ status: 502, json: { ok: false, error: 'The site could not confirm whether it saved this change.', outcome: 'unknown' } });
+        saved = (r.request().postDataJSON() as { rafflesEnabled: boolean }).rafflesEnabled;
+        return r.fulfill({ json: { ok: true, sponsor: { ...row, rafflesEnabled: saved } } });
+      }
+      return r.fulfill({ json: { ok: true, sponsor: row, attention, contacts: [], agreements: [], logos: [], contracts: [], events: [], pendingChange: null } });
+    });
+    await page.goto(ADMIN + '?id=' + BOLT.id);
+    const panel = page.getByRole('region', { name: 'Raffle add-ons' });
+    const offer = panel.getByRole('switch', { name: 'Offer raffles to this sponsor' });
+    await expect(offer).not.toBeChecked();
+    await expect(panel.getByText('While this is on, they see raffle add-ons on their page and can propose one')).toBeVisible();
+    await offer.focus();
+    await page.keyboard.press('Space');
+    await expect(panel.getByRole('alert')).toContainText('could not confirm');
+    await expect(offer).not.toBeChecked();
+    fail = false;
+    await page.keyboard.press('Space');
+    await expect(offer).toBeChecked();
+    await expect(offer).toBeFocused();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await offer.uncheck();
+    await expect(offer).not.toBeChecked();
+    await expect.poll(() => sent).toEqual([{ rafflesEnabled: true }, { rafflesEnabled: true }, { rafflesEnabled: false }]);
+    await page.reload();
+    await expect(offer).not.toBeChecked();
+    expect(await axe(page)).toEqual([]);
+  });
+
+  /** The raffle API of one sponsor, as the server keeps it: what it was asked, and the raffles it has. */
+  const mockRaffles = async (page: Page, over: { add?: object; status?: string } = {}) => {
+    await mockAdmin(page);
+    let enabled = false;
+    const raffles: Record<string, unknown>[] = [];
+    const sent: Record<string, unknown>[] = [];
+    let lose = false;
+    const money = (v: string) => `CHF ${Number(v).toFixed(2)}`;
+    await page.route(`**${ADMIN_API}/${BOLT.id}`, (r) => {
+      const { attention, ...row } = { ...BOLT, status: over.status ?? 'active', statusLabel: over.status ?? 'active', rafflesEnabled: enabled };
+      return r.fulfill({ json: { ok: true, sponsor: row, attention, contacts: [], agreements: [], logos: [], contracts: [], events: [], pendingChange: null } });
+    });
+    await page.route(`**${ADMIN_API}/meetups`, (r) => r.fulfill({ json: { ok: true, meetups: [{ id: 'event-dec', title: 'December meetup', date: '2026-12-09' }] } }));
+    await page.route('**/api/membership/admin/raffles/preview?*', (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      const passed = q.get('feeChoice') === 'pass_through';
+      const base = Number(q.get('amountChf'));
+      if (!(base >= 1)) return r.fulfill({ status: 400, json: { ok: false, error: 'Enter the amount in francs, from 1 to 10’000.', field: 'amountChf' } });
+      return r.fulfill({
+        json: {
+          ok: true,
+          preview: {
+            purpose: 'Raffle add-on',
+            base: money(String(base)),
+            surcharge: passed ? 'CHF 12.26' : null,
+            total: money(String(passed ? base + 12.26 : base)),
+            totalMinor: Math.round((passed ? base + 12.26 : base) * 100),
+            estimate: { tariffVersion: 'stripe-ch-2026-12', fee: 'CHF 12.26', net: 'CHF 400.00' },
+          },
+        },
+      });
+    });
+    await page.route(/\/api\/membership\/admin\/raffles(\?.*)?$/, (r) => {
+      if (r.request().method() === 'POST') {
+        const b = r.request().postDataJSON() as Record<string, unknown>;
+        sent.push(b);
+        if (!raffles.some((x) => x.requestId === b.requestId)) {
+          enabled = true;
+          const draft = b.action === 'draft';
+          raffles.unshift({
+            requestId: b.requestId,
+            id: 'raffle-1',
+            prize: b.prize,
+            quantity: b.quantity,
+            eventTitle: 'December meetup',
+            eventDateLabel: '9 December 2026',
+            budget: 'CHF 400.00',
+            fulfilment: b.fulfilment,
+            stage: draft ? 'draft' : 'offered',
+            stageLabel: draft ? 'Draft' : 'Offered, waiting for you',
+            funding: 'unpaid',
+            fundingLabel: 'Not paid',
+            added: { amountChf: b.amountChf, feeChoice: b.feeChoice },
+            termsVersion: draft ? null : '2026-11-30',
+            accepted: false,
+            quote: null,
+            flags: [],
+            payments: [],
+            ledger: [],
+            draws: [],
+            entries: null,
+            settlement: { state: 'nothing_yet' },
+          });
+        }
+        if (lose) return r.fulfill({ status: 502, json: { ok: false, error: 'The site could not confirm whether it saved this change.', outcome: 'unknown' } });
+        return r.fulfill({ json: { ok: true, raffle: raffles[0] } });
+      }
+      return r.fulfill({
+        json: {
+          ok: true,
+          raffles,
+          terms: { open: true, version: '2026-11-30' },
+          rules: { open: true, version: '2026-11-30' },
+          fees: { open: true, policyVersion: '2026-11-30', tariff: { version: 'stripe-ch-2026-12', rateLabel: '2.9%', fixedLabel: 'CHF 0.30' } },
+          add: over.add ?? { draft: null, offer: null },
+        },
+      });
+    });
+    await page.route('**/api/membership/admin/raffles/raffle-1', (r) => {
+      const b = r.request().postDataJSON() as Record<string, unknown>;
+      sent.push(b);
+      Object.assign(raffles[0]!, b.action === 'discard' ? { stage: 'discarded', stageLabel: 'Draft discarded' } : { stage: 'offered', stageLabel: 'Offered, waiting for you' });
+      return r.fulfill({ json: { ok: true, raffle: raffles[0] } });
+    });
+    await page.goto(ADMIN + '?id=' + BOLT.id);
+    return { panel: page.getByRole('region', { name: 'Raffle add-ons' }), sent, lose: (v: boolean) => (lose = v) };
+  };
+
+  test('the board adds a raffle and offers it: the price, fee and total first, and once after a lost answer', async ({ page }) => {
+    const { panel, sent, lose } = await mockRaffles(page);
+    await expect(panel.getByText('No raffle yet.')).toBeVisible();
+    await expect(panel).not.toContainText('proposed yet');
+    await panel.getByRole('button', { name: 'Add a raffle' }).click();
+    const form = panel.getByRole('form', { name: 'Add a raffle' });
+    const offer = form.getByRole('button', { name: 'Add and offer' });
+    await expect(offer).toBeDisabled();
+    await expect(form).toContainText('Enter the amount and check the total first.');
+    await expect(form).toContainText('Saving or offering turns on “Offer raffles to this sponsor”. A draft stays hidden from them.');
+    await form.getByLabel('Amount (CHF)').fill('400');
+    await expect(form.getByText('Total the sponsor pays').locator('..')).toContainText('CHF 400.00');
+    await form.getByText('Sponsor covers the fees', { exact: true }).click();
+    await expect(form.getByText('Processing fee the sponsor pays').locator('..')).toContainText('CHF 12.26');
+    await expect(form.getByText('Total the sponsor pays').locator('..')).toContainText('CHF 412.26');
+    await offer.click();
+    await expect(form).toContainText('Choose an upcoming meetup.');
+    expect(sent).toEqual([]);
+    await form.getByLabel('Meetup', { exact: true }).selectOption('event-dec');
+    await form.getByLabel('Prize', { exact: true }).fill('Mechanical keyboard');
+    await form.getByLabel('How many').fill('2');
+    expect(await axe(page)).toEqual([]);
+    lose(true);
+    await offer.click();
+    await expect(form.getByRole('alert')).toContainText('We don’t know if this was saved. Try again: the raffle is added once.');
+    lose(false);
+    await offer.click();
+    await expect(panel.getByRole('status').filter({ hasText: 'Raffle added and offered. The sponsor sees it on their sponsorship page.' })).toBeFocused();
+    await expect(panel.getByRole('article')).toHaveCount(1);
+    await expect(panel.getByRole('article')).toContainText('2 × Mechanical keyboard');
+    await expect(panel.getByRole('switch', { name: 'Offer raffles to this sponsor' })).toBeChecked();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]).toMatchObject({
+      sponsorId: BOLT.id,
+      action: 'offer',
+      eventId: 'event-dec',
+      prize: 'Mechanical keyboard',
+      quantity: 2,
+      fulfilment: 'zurichjs',
+      amountChf: '400',
+      feeChoice: 'pass_through',
+      expectTotalMinor: 41_226,
+    });
+  });
+
+  test('a sponsor that has not paid can have a draft prepared, and the offer says why it is off', async ({ page }) => {
+    const why = 'You can offer it once their sponsorship is paid.';
+    const { panel, sent } = await mockRaffles(page, { status: 'pending', add: { draft: null, offer: why } });
+    await panel.getByRole('button', { name: 'Add a raffle' }).click();
+    const form = panel.getByRole('form', { name: 'Add a raffle' });
+    await form.getByLabel('Meetup', { exact: true }).selectOption('event-dec');
+    await form.getByLabel('Prize', { exact: true }).fill('Mechanical keyboard');
+    await form.getByLabel('Amount (CHF)').fill('400');
+    await expect(form.getByText('Total the sponsor pays')).toBeVisible();
+    await expect(form.getByRole('button', { name: 'Add and offer' })).toBeDisabled();
+    await expect(form.getByRole('button', { name: 'Add and offer' })).toHaveAccessibleDescription(why);
+    await form.getByText('The sponsor sends it', { exact: true }).click();
+    await expect(form).toContainText('The sponsor sends the prize, so the offer has no payment.');
+    await expect(form.getByLabel('Amount (CHF)')).toHaveCount(0);
+    await form.getByText('ZurichJS buys it', { exact: true }).click();
+    await form.getByRole('button', { name: 'Save as draft' }).click();
+    await expect(panel.getByRole('status').filter({ hasText: 'Draft saved. Only the board sees it.' })).toBeFocused();
+    const card = panel.getByRole('article');
+    await expect(card).toContainText('Only the board sees this draft. ZurichJS covers the fees.');
+    await expect(card.getByRole('button', { name: 'Offer to the sponsor' })).toBeDisabled();
+    await expect(card.getByRole('button', { name: 'Offer to the sponsor' })).toHaveAccessibleDescription(why);
+    expect(await axe(page)).toEqual([]);
+    await card.getByRole('button', { name: 'Discard draft' }).click();
+    await card.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(card).toContainText('Draft discarded');
+    await expect(card.getByRole('button')).toHaveCount(0);
+    expect(sent.map((b) => b.action)).toEqual(['draft', 'discard']);
+  });
+
+  test('a draft is offered with its amount and fee choice filled in, for the total shown', async ({ page }) => {
+    const { panel, sent } = await mockRaffles(page);
+    await panel.getByRole('button', { name: 'Add a raffle' }).click();
+    const form = panel.getByRole('form', { name: 'Add a raffle' });
+    await form.getByLabel('Meetup', { exact: true }).selectOption('event-dec');
+    await form.getByLabel('Prize', { exact: true }).fill('Mechanical keyboard');
+    await form.getByLabel('Amount (CHF)').fill('400');
+    await form.getByText('Sponsor covers the fees', { exact: true }).click();
+    await form.getByRole('button', { name: 'Save as draft' }).click();
+    const card = panel.getByRole('article');
+    await card.getByRole('button', { name: 'Offer to the sponsor' }).click();
+    await expect(card.getByLabel('Amount (CHF)')).toHaveValue('400');
+    await expect(card.getByRole('radio', { name: 'Sponsor covers the fees' })).toBeChecked();
+    await expect(card.getByText('Total the sponsor pays').locator('..')).toContainText('CHF 412.26');
+    await card.getByRole('button', { name: 'Send offer' }).click();
+    await expect(card).toContainText('Offer sent. The sponsor sees it on their sponsorship page.');
+    expect(sent.at(-1)).toEqual({ action: 'offer', amountChf: '400', feeChoice: 'pass_through', expectTotalMinor: 41_226 });
+  });
+
+  test('a raffle cannot be added for an ended sponsorship, and the button says so', async ({ page }) => {
+    const { panel } = await mockRaffles(page, { status: 'ended', add: { draft: 'The sponsorship has ended.', offer: 'The sponsorship has ended.' } });
+    const add = panel.getByRole('button', { name: 'Add a raffle' });
+    await expect(add).toBeDisabled();
+    await expect(add).toHaveAccessibleDescription('The sponsorship has ended.');
   });
 
   test('the list shows each sponsor’s plan and status, filters by status, and opens one sponsor', async ({ page, isMobile }) => {

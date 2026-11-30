@@ -5,8 +5,8 @@
  * webhook).
  */
 import { createHash } from 'node:crypto';
-import { GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
-import type { Actor, Consent, Draw, Entry, Flag, Funding, LedgerEntry, NewEntry, NewRaffle, Raffle, RaffleEvent, Share, ShareField, Stage } from './types.ts';
+import { BOARD_ONLY_STAGES, GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
+import type { Actor, Consent, Draw, Entry, Flag, Funding, LedgerEntry, NewDraft, NewEntry, NewRaffle, Raffle, RaffleEvent, Share, ShareField, Stage } from './types.ts';
 
 export interface OfferInput {
   /** Base amount in rappen; null for a prize the sponsor sends (in kind). */
@@ -44,15 +44,18 @@ export interface RaffleStore {
   unmatchedPayments(): Promise<UnmatchedPayment[]>;
   outstanding(): Promise<Raffle[]>;
   create(r: NewRaffle, actor: Actor): Promise<Raffle>;
+  /** The board's draft. The same `requestId` again returns the raffle it added, and a conflict when the content differs. */
+  createDraft(r: NewDraft, actor: Actor): Promise<Raffle>;
+  byRequest(requestId: string): Promise<Raffle | null>;
   get(id: string): Promise<Raffle | null>;
-  /** Newest first. */
-  bySponsor(sponsorId: string): Promise<Raffle[]>;
+  /** Newest first. What the sponsor may see; the board asks for its drafts too. */
+  bySponsor(sponsorId: string, opts?: { drafts?: boolean }): Promise<Raffle[]>;
   byPaymentLink(id: string): Promise<Raffle | null>;
   /** Newest first. */
   list(filter?: { stage?: Stage; limit?: number }): Promise<Raffle[]>;
   moveStage(id: string, input: { from: Stage; to: Stage; actor: Actor; reason?: string | null }): Promise<Raffle>;
   setFunding(id: string, input: { from: Funding; to: Funding; actor: Actor; payload?: Record<string, unknown> }): Promise<Raffle>;
-  /** proposed or on_hold → offered, with the amount, the quote and the terms version. */
+  /** draft, proposed or on_hold → offered, with the amount, the quote and the terms version. */
   offer(id: string, input: OfferInput & { from: Stage }): Promise<Raffle>;
   /** The sponsor accepts the offer's terms version. */
   accept(id: string, input: { version: string; contactId: string; actor: Actor }): Promise<Raffle>;
@@ -148,6 +151,13 @@ export class RaffleNotFound extends Error {
 
 export const conflict = () => new RaffleRuleError('The raffle changed in the meantime. Look again.', 'conflict');
 
+/** The raffle an earlier use of the same form added, refused when it was added with other content. */
+export function sameDraft(r: Raffle, d: Omit<NewDraft, 'eventTitle' | 'eventDate'>): Raffle {
+  const same = (['sponsorId', 'eventId', 'prize', 'quantity', 'budgetMinor', 'fulfilment', 'feeChoice'] as const).every((k) => r[k] === d[k]);
+  if (!same) throw new RaffleRuleError('This form already added a raffle with other details. Check it in the list before you add another.', 'conflict');
+  return r;
+}
+
 /** Why a raffle cannot be marked ready yet, or null. */
 export function readyBlocker(r: Raffle): string | null {
   if (r.funding !== 'paid' && r.funding !== 'in_kind') return 'It is not paid yet (or the in-kind prize has not arrived).';
@@ -189,6 +199,43 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
     return { ...saved, flags: [...saved.flags] };
   };
   const copy = (r: Raffle | undefined) => (r ? { ...r, flags: [...r.flags] } : null);
+
+  const insert = (input: NewRaffle & Pick<Raffle, 'requestId' | 'feeChoice'>, stage: 'draft' | 'proposed', actor: Actor) => {
+    const at = now();
+    const r: Raffle = {
+      ...input,
+      id: `r_${++n}`,
+      stage,
+      heldFrom: null,
+      funding: 'unpaid',
+      flags: [],
+      amountMinor: null,
+      quoteId: null,
+      termsVersion: null,
+      acceptedVersion: null,
+      acceptedBy: null,
+      acceptedAt: null,
+      paymentLinkId: null,
+      paymentLinkUrl: null,
+      reason: null,
+      rulesVersion: null,
+      rulesUrl: null,
+      openedAt: null,
+      closesAt: null,
+      sharePurpose: null,
+      sharePrivacyUrl: null,
+      sharingVersion: null,
+      noticeUrl: null,
+      retentionDays: null,
+      eraseAfter: null,
+      erasedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    raffles.set(r.id, r);
+    record(r.id, stage === 'draft' ? 'draft_saved' : 'proposed', actor, { eventId: r.eventId, fulfilment: r.fulfilment });
+    return copy(r)!;
+  };
 
   return {
     claimMail: async (lease, entryId) => {
@@ -235,46 +282,16 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
     unmatchedPayments: async () => [...unmatched.values()],
     outstanding: async () =>
       [...raffles.values()].filter((r) => ['paid', 'in_kind'].includes(r.funding) && ['offered', 'ready', 'open', 'closed', 'drawn'].includes(r.stage)).map((r) => copy(r)!),
-    async create(input, actor) {
-      const at = now();
-      const r: Raffle = {
-        ...input,
-        id: `r_${++n}`,
-        stage: 'proposed',
-        heldFrom: null,
-        funding: 'unpaid',
-        flags: [],
-        amountMinor: null,
-        quoteId: null,
-        termsVersion: null,
-        acceptedVersion: null,
-        acceptedBy: null,
-        acceptedAt: null,
-        paymentLinkId: null,
-        paymentLinkUrl: null,
-        reason: null,
-        rulesVersion: null,
-        rulesUrl: null,
-        openedAt: null,
-        closesAt: null,
-        sharePurpose: null,
-        sharePrivacyUrl: null,
-        sharingVersion: null,
-        noticeUrl: null,
-        retentionDays: null,
-        eraseAfter: null,
-        erasedAt: null,
-        createdAt: at,
-        updatedAt: at,
-      };
-      raffles.set(r.id, r);
-      record(r.id, 'proposed', actor, { eventId: r.eventId, fulfilment: r.fulfilment });
-      return copy(r)!;
+    create: async (input, actor) => insert({ ...input, requestId: null, feeChoice: null }, 'proposed', actor),
+    async createDraft(input, actor) {
+      const before = [...raffles.values()].find((r) => r.requestId === input.requestId);
+      return before ? copy(sameDraft(before, input))! : insert(input, 'draft', actor);
     },
+    byRequest: async (requestId) => copy([...raffles.values()].find((r) => r.requestId === requestId)),
     get: async (id) => copy(raffles.get(id)),
-    bySponsor: async (sid) =>
+    bySponsor: async (sid, { drafts = false } = {}) =>
       [...raffles.values()]
-        .filter((r) => r.sponsorId === sid)
+        .filter((r) => r.sponsorId === sid && (drafts || !BOARD_ONLY_STAGES.includes(r.stage)))
         .reverse()
         .map((r) => copy(r)!),
     byPaymentLink: async (pl) => copy([...raffles.values()].find((r) => r.paymentLinkId === pl)),
@@ -300,7 +317,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
     },
     async setFunding(id, { from, to, actor, payload = {} }) {
       const r = must(id);
-      if (r.funding !== from) throw conflict();
+      if (r.funding !== from || BOARD_ONLY_STAGES.includes(r.stage)) throw conflict();
       checkFunding(from, to);
       record(id, 'funding_changed', actor, { ...payload, from, to });
       return save({ ...r, funding: to });

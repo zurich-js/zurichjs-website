@@ -9,6 +9,7 @@
 import { checkTransition, TransitionError } from './state.ts';
 import {
   settleInvoice,
+  updatePayload,
   DuplicateContact,
   NotFound,
   contactRequired,
@@ -99,6 +100,7 @@ const PATCH_COLUMNS: Record<keyof SponsorPatch, string> = {
   pricePerMeetup: 'price_per_meetup',
   partnerId: 'partner_id',
   notes: 'notes',
+  rafflesEnabled: 'raffles_enabled',
 };
 
 const STRIPE_COLUMNS: Record<keyof StripeLinks, string> = {
@@ -341,9 +343,13 @@ export function postgresStore(db: Queryable): SponsorStore {
       const entries = setters(PATCH_COLUMNS, patch);
       if (!entries.length) return must(id);
       const sets = entries.map(([k], i) => `${PATCH_COLUMNS[k]} = $${i + 2}`).join(', ');
-      const rows = await audited(`update sponsors set ${sets} where id = $1 returning *, id as sponsor_ref`, [id, ...entries.map(([, v]) => v)], 'updated', actor, {
-        fields: entries.map(([k]) => k),
-      });
+      const rows = await audited(
+        `update sponsors set ${sets} where id = $1 returning *, id as sponsor_ref`,
+        [id, ...entries.map(([, v]) => v)],
+        'updated',
+        actor,
+        updatePayload(patch),
+      );
       if (!rows[0]) throw new NotFound('sponsor');
       return sponsorOf(rows[0]);
     },

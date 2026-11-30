@@ -7,17 +7,18 @@
 import { useEffect, useState, useRef, useCallback } from 'preact/hooks';
 import { Loading, LoadFailed } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
-import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
+import { Checkbox, ChipGroup, TextField } from '@zurichjs/design/islands/Field';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
 import type { FeeChoice } from '@zurichjs/sponsorship';
 import { longDate, shortDateTime } from '../../../server/dates.ts';
 import type { AdminRaffleView } from '../../../server/raffle.ts';
+import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
 import { FeeChoiceField } from './fees.tsx';
 import { RaffleSharing } from './RaffleSharing.tsx';
-import { Block, CopyLink, Notice, inputValue } from './shared.tsx';
+import { BASE, Block, CopyLink, Notice, inputChecked, inputValue } from './shared.tsx';
 
 type Gate = ReturnType<typeof gateView>;
 type Terms = { open: true; version: string } | { open: false; reason: string };
@@ -39,7 +40,53 @@ const SETTLEMENT: Record<AdminRaffleView['settlement']['state'], (s: AdminRaffle
 
 type Form = 'offer' | 'decline' | 'ledger' | 'in_kind' | 'hold' | 'cancel' | 'refunded' | 'open' | 'draw' | 'redraw' | 'fulfil';
 
-export function Raffles({ id, onSignedOut }: { id: string; onSignedOut: () => void }) {
+/**
+ * Whether this sponsor is offered raffles (owner, 30th November 2026), saved at once. The sponsor is
+ * loaded again after every answer, so one that was lost shows what was saved.
+ */
+function OfferSwitch({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
+  const [on, setOn] = useState(enabled);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => setOn(enabled), [enabled]);
+  const save = async (next: boolean) => {
+    setOn(next);
+    setBusy(true);
+    setError('');
+    const { status, body } = await post<{ sponsor: AdminSponsorView }>(`${BASE}/${encodeURIComponent(id)}`, { rafflesEnabled: next });
+    setBusy(false);
+    if (status === 401) return onSignedOut();
+    if (status !== 200) {
+      setOn(enabled);
+      setError(body.error ?? 'Could not save.');
+    }
+    onChanged();
+  };
+  return (
+    <div class="flex flex-col gap-2">
+      <Checkbox
+        role="switch"
+        label="Offer raffles to this sponsor"
+        checked={on}
+        aria-checked={on}
+        aria-busy={busy}
+        onChange={(e) => (busy ? (e.currentTarget.checked = on) : void save(inputChecked(e)))}
+      />
+      <p class="m-0 text-compact text-ink-2">While this is on, they see raffle add-ons on their page and can propose one; a raffle they already have goes on either way.</p>
+      {error && <Notice kind="error">{error}</Notice>}
+    </div>
+  );
+}
+
+interface RafflesProps {
+  id: string;
+  enabled: boolean;
+  onSignedOut: () => void;
+  /** Reload the sponsor. */
+  onChanged: () => void;
+}
+
+export function Raffles({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
   const [data, setData] = useState<{ raffles: AdminRaffleView[]; terms: Terms; rules: Terms; fees: Gate } | null>(null);
   const [error, setError] = useState('');
   const signedOut = useRef(onSignedOut);
@@ -68,6 +115,7 @@ export function Raffles({ id, onSignedOut }: { id: string; onSignedOut: () => vo
       title="Raffle add-ons"
       intro="Paid apart from the sponsorship. ZurichJS runs the raffle. Entrant names and emails show here only where the board needs them (the winner, a release), never in Slack."
     >
+      <OfferSwitch id={id} enabled={enabled} onSignedOut={onSignedOut} onChanged={onChanged} />
       {!data && !error && <Loading size="compact">Loading the raffles…</Loading>}
       {error && <LoadFailed title={error} onRetry={() => void load()} />}
       {data && !data.terms.open && <p class="m-0 text-compact text-ink-2">{data.terms.reason}</p>}

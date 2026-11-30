@@ -4,13 +4,13 @@
  *
  * GET  → 200 { ok, raffles: RaffleView[], eligible, reason?, terms: { open, version?, url? } }
  * POST { eventId, prize, quantity, budgetChf, fulfilment: 'zurichjs' | 'in_kind' }
- *      → 200 { ok, raffle } · 400 · 401 · 404 (no sponsorship) · 409 (not eligible)
- *   Proposing works before the raffle terms are approved: it waits as a draft for the board.
+ *      → 200 { ok, raffle } · 400 · 401 · 404 (no sponsorship) · 409 (not set up by the board, or not eligible)
+ *   Only a sponsor the board set up can propose; raffles they already have go on either way. Proposing works before the raffle terms are approved: it waits as a draft for the board.
  */
 import { RaffleRuleError, eligibility } from '@zurichjs/raffle';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../server/http.ts';
-import { assertEligible, raffleStore, raffleView, termsGate } from '../../../../server/raffle.ts';
+import { RAFFLES_OFF, assertEligible, raffleStore, raffleView, termsGate } from '../../../../server/raffle.ts';
 import { note, slackText, zurichDay } from '../../../../server/sponsor.ts';
 import { feeStore } from '../../../../server/sponsor-fees.ts';
 import { upcomingMeetups } from '../../../../server/sponsor-meetups.ts';
@@ -48,7 +48,7 @@ export const handleRaffles = (request: Request, deps: SponsorRouteDeps = {}) =>
           ),
         );
         const tasks = await Promise.all(list.map((r) => raffles.deletionTasks(r.id, contact.id)));
-        const e = eligibility(s, zurichDay(now));
+        const e = s.rafflesEnabled ? eligibility(s, zurichDay(now)) : { ok: false as const, reason: RAFFLES_OFF };
         const gate = termsGate(policy);
         return json(200, {
           ok: true,
@@ -60,6 +60,7 @@ export const handleRaffles = (request: Request, deps: SponsorRouteDeps = {}) =>
       }
 
       if (rateLimited('raffle-propose', user.id, 5, 60 * 60_000)) return fail(429, 'Too many proposals. Try again in an hour.');
+      if (!s.rafflesEnabled) throw new RaffleRuleError(RAFFLES_OFF, 'not_eligible');
       assertEligible(s, now);
       const body = (await readJsonObject(request)) ?? {};
       const prize = typeof body.prize === 'string' ? body.prize.replace(/\s+/g, ' ').trim() : '';

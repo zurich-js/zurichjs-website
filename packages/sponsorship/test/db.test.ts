@@ -461,4 +461,14 @@ d('sponsorship database', () => {
     expect(pgdb.fails(`insert into partners (id, name) values ('Not An Id', 'x')`)).toMatch(/check/);
     expect(pgdb.fails(`insert into partners (id, name, logo_background) values ('x', 'x', 'purple')`)).toMatch(/check/);
   });
+
+  it('offers raffles to nobody by default; the board’s switch is saved with its history', async () => {
+    const { sponsor: s } = await store.create({ ...acme, companyName: 'Raffle GmbH' }, { email: 'r@raffle.example', name: 'R', role: 'primary' }, board);
+    expect(s.rafflesEnabled).toBe(false);
+    expect(await store.update(s.id, { rafflesEnabled: true }, board)).toMatchObject({ rafflesEnabled: true });
+    expect(await store.get(s.id)).toMatchObject({ rafflesEnabled: true });
+    expect((await store.events(s.id)).at(-1)).toMatchObject({ type: 'updated', actor: board, payload: { fields: ['rafflesEnabled'], rafflesEnabled: true } });
+    await store.update(s.id, { rafflesEnabled: false }, board);
+    expect((await store.events(s.id)).at(-1)).toMatchObject({ payload: { rafflesEnabled: false } });
+  });
 });

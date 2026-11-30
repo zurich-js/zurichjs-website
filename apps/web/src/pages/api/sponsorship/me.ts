@@ -12,6 +12,7 @@
  *     offer: { quote, payUrl, preparing } | null (pending: the board's open offer, with base, fee and total;
  *       payUrl only once its link is published, `preparing` while it is not)
  *     fees: { inForce, toConfirm } (recurring: the processing fee in force, and one the board offered to confirm)
+ *     rafflesShown (the board set them up for raffle add-ons, or one they have is still on, paid for or owed)
  *   }
  *   401 · 503 · 502
  *
@@ -20,6 +21,7 @@
 import { AGREEMENT, type Sponsor } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { json, methodNotAllowed } from '../../../server/http.ts';
+import { raffleStore, rafflesShown } from '../../../server/raffle.ts';
 import { agreementView, contactView, documentView, logoView, sponsorView } from '../../../server/sponsor.ts';
 import { offerCover } from '../../../server/sponsor-lifecycle.ts';
 import { signedInSponsor, type SponsorRouteDeps } from '../../../server/sponsor-route.ts';
@@ -63,7 +65,11 @@ export const handleSponsorMe = (request: Request, deps: SponsorRouteDeps = {}) =
       ]);
       // Waiting for payment: the offer the board froze (fees.ts), so they see base, fee and total first.
       const fees = deps.fees ?? feeStore(env);
-      const [quote, inForce] = await Promise.all([fees.openQuote(s.id, 'sponsorship', null), s.cycle === 'once' ? null : fees.acceptedQuote(s.id)]);
+      const [quote, inForce, showRaffles] = await Promise.all([
+        fees.openQuote(s.id, 'sponsorship', null),
+        s.cycle === 'once' ? null : fees.acceptedQuote(s.id),
+        rafflesShown(s, deps.raffles ?? raffleStore(env)),
+      ]);
       const toConfirm = s.status !== 'pending' && quote?.interval ? quote : null;
       const mine = agreements.find((a) => a.signerEmail === user.email);
       return json(200, {
@@ -85,6 +91,7 @@ export const handleSponsorMe = (request: Request, deps: SponsorRouteDeps = {}) =
             ? { quote: quoteView(quote), payUrl: quote.linkState === 'live' ? quote.linkUrl : null, preparing: !quote.interval && quote.linkState !== 'live' }
             : null,
         fees: { inForce: inForce ? quoteView(inForce) : null, toConfirm: toConfirm ? quoteView(toConfirm) : null },
+        rafflesShown: showRaffles,
       });
     },
     'load your sponsorship',

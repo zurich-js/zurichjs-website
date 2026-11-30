@@ -1,8 +1,8 @@
 /**
  * One sponsor for the admin area.
  *   GET → { ok, sponsor, attention, contacts, agreements, logos, contracts, events, pendingChange }
- *   POST { companyName?, legalName?, billingAddress?, vatId?, website?, notes?, partnerId? } → { ok, sponsor } (details; synced to Stripe).
- *        `partnerId` is the id of a partner (/admin/partners), or null to unlink.
+ *   POST { companyName?, legalName?, billingAddress?, vatId?, website?, notes?, partnerId?, rafflesEnabled? } → { ok, sponsor } (details; synced to Stripe).
+ *        `partnerId` is the id of a partner (/admin/partners), or null to unlink. `rafflesEnabled` offers them raffle add-ons.
  */
 import type { SponsorPatch } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
@@ -74,6 +74,10 @@ export const handleUpdateSponsor = (request: Request, id: string, deps: PartnerD
         if (pid && pid !== s.partnerId && !(await (deps.partners ?? partnerStore(env)).get(pid)))
           return fail(400, 'This partner does not exist. Choose another.', { field: 'partnerId' });
         patch.partnerId = pid;
+      }
+      if ('rafflesEnabled' in body) {
+        if (typeof body.rafflesEnabled !== 'boolean') return fail(400, 'Say whether to offer raffles.', { field: 'rafflesEnabled' });
+        patch.rafflesEnabled = body.rafflesEnabled;
       }
       // The form sends every field: save and log only the ones that changed.
       const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => s[k as keyof SponsorPatch] !== v)) as SponsorPatch;

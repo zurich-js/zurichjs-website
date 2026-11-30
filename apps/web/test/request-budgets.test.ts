@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { memoryRaffleStore } from '@zurichjs/raffle';
 import { memoryFeeStore, memoryStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { handleSponsorMe } from '../src/pages/api/sponsorship/me.ts';
@@ -86,6 +87,7 @@ describe('sponsorship route callbacks', () => {
     const stripe = vi.fn(async () => Response.json({}));
     const res = await handleSponsorMe(new Request(`${SITE}/api/sponsorship/me`), {
       fees: memoryFeeStore(),
+      raffles: memoryRaffleStore(),
       store,
       env: { STRIPE_SECRET_KEY: 'sk_test_x' },
       fetch: stripe as unknown as typeof fetch,

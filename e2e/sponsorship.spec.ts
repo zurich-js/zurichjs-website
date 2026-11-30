@@ -92,6 +92,7 @@ const adminSponsor = (over: Record<string, unknown> = {}) => ({
   stripeSubscriptionId: null,
   paymentLinkUrl: null,
   partnerId: null,
+  rafflesEnabled: false,
   notes: null,
   endRequestedAt: null,
   createdAt: '2026-11-02T09:00:00.000Z',
@@ -677,6 +678,54 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(page.locator('summary', { hasText: 'Agreements and history' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'History' })).toContainText('Meetup confirmed as covered.');
+  });
+
+  test('raffles are offered to a sponsor with one switch, saved at once; a failed save goes back and says so', async ({ page }) => {
+    await mockAdmin(page);
+    let saved = false;
+    let fail = true;
+    const sent: unknown[] = [];
+    await page.route('**/api/membership/admin/raffles?*', (r) =>
+      r.fulfill({
+        json: {
+          ok: true,
+          raffles: [],
+          terms: { open: false, reason: 'The raffle terms are not approved yet.' },
+          rules: { open: false, reason: '' },
+          fees: { open: false, reason: '' },
+        },
+      }),
+    );
+    await page.route(`**${ADMIN_API}/${BOLT.id}`, (r) => {
+      const { attention, ...row } = { ...BOLT, rafflesEnabled: saved };
+      if (r.request().method() === 'POST') {
+        sent.push(r.request().postDataJSON());
+        if (fail) return r.fulfill({ status: 502, json: { ok: false, error: 'The site could not confirm whether it saved this change.', outcome: 'unknown' } });
+        saved = (r.request().postDataJSON() as { rafflesEnabled: boolean }).rafflesEnabled;
+        return r.fulfill({ json: { ok: true, sponsor: { ...row, rafflesEnabled: saved } } });
+      }
+      return r.fulfill({ json: { ok: true, sponsor: row, attention, contacts: [], agreements: [], logos: [], contracts: [], events: [], pendingChange: null } });
+    });
+    await page.goto(ADMIN + '?id=' + BOLT.id);
+    const panel = page.getByRole('region', { name: 'Raffle add-ons' });
+    const offer = panel.getByRole('switch', { name: 'Offer raffles to this sponsor' });
+    await expect(offer).not.toBeChecked();
+    await expect(panel.getByText('While this is on, they see raffle add-ons on their page and can propose one')).toBeVisible();
+    await offer.focus();
+    await page.keyboard.press('Space');
+    await expect(panel.getByRole('alert')).toContainText('could not confirm');
+    await expect(offer).not.toBeChecked();
+    fail = false;
+    await page.keyboard.press('Space');
+    await expect(offer).toBeChecked();
+    await expect(offer).toBeFocused();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await offer.uncheck();
+    await expect(offer).not.toBeChecked();
+    await expect.poll(() => sent).toEqual([{ rafflesEnabled: true }, { rafflesEnabled: true }, { rafflesEnabled: false }]);
+    await page.reload();
+    await expect(offer).not.toBeChecked();
+    expect(await axe(page)).toEqual([]);
   });
 
   test('the list shows each sponsor’s plan and status, filters by status, and opens one sponsor', async ({ page, isMobile }) => {

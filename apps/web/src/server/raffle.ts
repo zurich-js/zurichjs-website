@@ -27,7 +27,7 @@ import { chfMinor, type Quote, type QuotePayment, type SponsorStore, type Sponso
 import { deactivateLink } from './sponsor-stripe.ts';
 import { sanityMeetups, type LiveLookup } from './sponsor-coverage.ts';
 import { longDate } from './dates.ts';
-import type { Env } from './http.ts';
+import { CONTACT_EMAIL, type Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
 import { stripeApi, stripeForm } from './stripe.ts';
 import { SURCHARGE_NAME, quoteView } from './sponsor-fees.ts';
@@ -128,6 +128,22 @@ export type PublicRaffleView = ReturnType<typeof publicRaffleView>;
 
 /** Stages the public entry page shows; earlier ones are not public. */
 export const PUBLIC_STAGES: readonly Raffle['stage'][] = ['open', 'closed', 'drawn', 'fulfilled', 'cancelled', 'on_hold'];
+
+/** Why a sponsor the board did not set up cannot propose a raffle. */
+export const RAFFLES_OFF = `Raffles are not set up for your sponsorship. Write to ${CONTACT_EMAIL} if you would like one.`;
+
+/**
+ * Whether the sponsor sees raffle add-ons: the board set them up, or they have one that is still
+ * on, was paid for (or the prize sent), or has entrant data a contact still has to delete. Switching
+ * the board's setting off never hides something paid or owed.
+ */
+export async function rafflesShown(s: Pick<Sponsor, 'id' | 'rafflesEnabled'>, raffles: Pick<RaffleStore, 'bySponsor' | 'deletionTasks'>): Promise<boolean> {
+  if (s.rafflesEnabled) return true;
+  const list = await raffles.bySponsor(s.id);
+  if (list.some((r) => (r.stage !== 'declined' && r.stage !== 'cancelled') || r.funding !== 'unpaid')) return true;
+  const tasks = await Promise.all(list.map((r) => raffles.deletionTasks(r.id)));
+  return tasks.flat().some((t) => !t.acknowledged);
+}
 
 /** Throws when the sponsorship may not buy a raffle today. */
 export function assertEligible(s: Sponsor, now: Date = new Date()): void {

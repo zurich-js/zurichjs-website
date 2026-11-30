@@ -9,6 +9,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { memoryStore as memoryMembers } from '@zurichjs/membership';
+import { memoryRaffleStore } from '@zurichjs/raffle';
 import { AGREEMENT, fee, fromLookupKey, memoryFeeStore, memoryStore, type FeeStore, type NewSponsor, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 import { startMockStripe } from '../../../tools/mock-stripe.mjs';
@@ -306,7 +307,19 @@ describe('sponsorship flow', () => {
   let store: SponsorStore;
   let fees: FeeStore;
   let w: ReturnType<typeof world>;
-  const user = (u = grace) => ({ env, policy: OFF, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => u, now: () => NOW });
+  const user = (u = grace) => ({
+    env,
+    policy: OFF,
+    store,
+    fees,
+    raffles: memoryRaffleStore(),
+    fetch: w.f,
+    slack: w.slack,
+    logos: w.logos,
+    meetups: async () => MEETUPS,
+    session: async () => u,
+    now: () => NOW,
+  });
   const adminDeps = (policy: SponsorPolicy = OFF) => ({ env, policy, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, now: NOW.getTime() });
   // Sponsor events arrive on the site's one webhook, next to memberships and donations.
   const webhook = (req: Request) =>

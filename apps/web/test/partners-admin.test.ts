@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAddPartner, handleAdminPartners } from '../src/pages/api/membership/admin/partners/index.ts';
 import { handleAdminPartner, handleUpdatePartner } from '../src/pages/api/membership/admin/partners/[id]/index.ts';
 import { handlePartnerLogoRemove, handlePartnerLogoUpload } from '../src/pages/api/membership/admin/partners/[id]/logos/[variant].ts';
+import { handleAddSponsor } from '../src/pages/api/membership/admin/sponsors/index.ts';
 import { handleAdminSponsor, handleUpdateSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
 import { handlePartnerLogo } from '../src/pages/api/partner-logo/[file].ts';
 import { logoMeta } from '../src/server/logo-meta.ts';
@@ -158,6 +159,39 @@ describe('partner records', () => {
     // Never another sponsor's file.
     expect((await handlePartnerLogoUpload(post({ sponsorId: 'someone-else', logoId: logo.id }), 'fin', 'colour', deps())).status).toBe(404);
     expect((await handleUpdateSponsor(post({ partnerId: null }), s.id, deps())).status).toBe(200);
+  });
+
+  it('keeps venue names and supported meetups, and refuses malformed ones', async () => {
+    await add({ kinds: ['venue'] });
+    const set = { venueNames: ['FIN Tower'], supportedEvents: [{ event: 'sep-2026', role: 'sponsor' }] };
+    expect((await body<{ partner: PartnerView }>(handleUpdatePartner(post(set), 'fin', deps()))).partner).toMatchObject(set);
+    expect(sitePartner((await partners.get('fin'))!, '/l')).toMatchObject(set);
+    for (const bad of [
+      { venueNames: 'FIN' },
+      { venueNames: [''] },
+      { supportedEvents: [{ event: 'sep-2026' }] },
+      { supportedEvents: [{ event: 'A B', role: 'venue' }] },
+      { supportedEvents: [null] },
+    ])
+      expect((await handleUpdatePartner(post(bad), 'fin', deps())).status).toBe(400);
+  });
+
+  it('links or makes the partner record when a sponsor is invited', async () => {
+    await add();
+    const invite = (over: Record<string, unknown>) =>
+      handleAddSponsor(post({ companyName: 'Acme', contactName: 'Ada', contactEmail: 'ada@acme.ch', tier: 'friend', cycle: 'yearly', sendEmail: false, ...over }), {
+        ...deps(),
+        slack: async () => undefined,
+      } as never);
+    expect((await body<{ sponsor: { partnerId: string } }>(invite({ partnerId: 'fin' }))).sponsor.partnerId).toBe('fin');
+    expect(await body(invite({ partnerId: 'nobody', contactEmail: 'b@acme.ch' }))).toMatchObject({ ok: false, field: 'partnerId' });
+
+    const made = await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'c@acme.ch' }));
+    expect(made.sponsor.partnerId).toBe('acme');
+    expect(await partners.get('acme')).toMatchObject({ name: 'Acme', kinds: [], current: false });
+    // Trying again after a failure uses the record made the first time; another company's id is refused.
+    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'd@acme.ch' }))).sponsor.partnerId).toBe('acme');
+    expect(await body(invite({ newPartner: true, companyName: 'FIN', contactEmail: 'e@acme.ch' }))).toMatchObject({ ok: false, field: 'partnerId' });
   });
 
   it('gives the site a partner with the addresses of its logo files', async () => {

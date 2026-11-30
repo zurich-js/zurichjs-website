@@ -17,12 +17,16 @@
  */
 import {
   DuplicateContact,
+  DuplicatePartner,
+  PARTNER_ID,
   isCycle,
   isRunning,
   isTier,
+  partnerIdFor,
   type FeeStore,
   type Contact,
   type NewSponsor,
+  type PartnerStore,
   type Sponsor,
   type SponsorMeetup,
   type SponsorStore,
@@ -109,6 +113,8 @@ export interface NewSponsorInput {
   startedAt: string | null;
   paidUntil: string | null;
   notes: string | null;
+  /** Their partner record: an existing id, 'new' (made from the company), or none. */
+  partner: { id: string } | 'new' | null;
   /** Our words in the email. */
   message: string | null;
   sendEmail: boolean;
@@ -142,10 +148,13 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
   if (notes === false) return no('Keep the notes under 4000 characters, without < or >.', 'notes');
   const message = text(body.message, 2000);
   if (message === false) return no('Keep the message under 2000 characters, without < or >.', 'message');
+  const partnerId = typeof body.partnerId === 'string' ? body.partnerId.trim() : '';
+  if (body.newPartner !== true && body.partnerId && !PARTNER_ID.test(partnerId)) return no('Choose a partner record.', 'partnerId');
   return {
     ok: true,
     value: {
       mode,
+      partner: body.newPartner === true ? 'new' : partnerId ? { id: partnerId } : null,
       details: {
         companyName: details.value.companyName!,
         legalName: details.value.legalName ?? null,
@@ -201,6 +210,44 @@ export async function sendInvitation(
 }
 
 /**
+ * The partner record a new sponsorship links to. A record made here has no kind, so the site does
+ * not list it until a sponsorship linked to it runs. A retry after a failure uses the same record.
+ */
+async function linkedPartner(input: NewSponsorInput, partners: () => PartnerStore): Promise<string | null> {
+  if (!input.partner) return null;
+  if (input.partner !== 'new') {
+    if (!(await partners().get(input.partner.id))) throw new SponsorshipError('There is no partner record with that id. Choose one from the list.', 400, 'partnerId');
+    return input.partner.id;
+  }
+  const id = partnerIdFor(input.details.companyName);
+  if (!PARTNER_ID.test(id)) throw new SponsorshipError('Add the partner record under Partners first: no id can be made from this company name.', 400, 'partnerId');
+  try {
+    await partners().create({
+      id,
+      name: input.details.companyName,
+      url: input.details.website,
+      kinds: [],
+      tier: null,
+      current: false,
+      delisted: false,
+      description: null,
+      blurb: null,
+      allowReferrer: false,
+      logoBackground: null,
+      logoKnockout: false,
+      venueNames: [],
+      supportedEvents: [],
+    });
+  } catch (cause) {
+    if (!(cause instanceof DuplicatePartner)) throw cause;
+    const had = await partners().get(id);
+    if (had?.kinds.length !== 0 || had.name !== input.details.companyName)
+      throw new SponsorshipError(`There is already a partner record with the id ${id}. Choose it from the list.`, 400, 'partnerId');
+  }
+  return id;
+}
+
+/**
  * Invites or imports a sponsor. The sponsor, its contact, its meetups and its starting status are
  * one store write, so a failure leaves nothing behind and the same form can be sent again. The
  * email and the Slack note come after it and never turn a saved sponsor into an error.
@@ -209,6 +256,7 @@ export async function createSponsor(
   input: NewSponsorInput,
   deps: LifecycleDeps,
   upcoming: () => Promise<Meetup[]>,
+  partners: () => PartnerStore,
 ): Promise<{ result: 'created'; sponsor: Sponsor; contact: Contact; emailed: number } | { result: 'exists'; contact: Contact }> {
   const { store } = deps;
   const existing = await store.contactByEmail(input.contact.email);
@@ -217,6 +265,7 @@ export async function createSponsor(
   if (existing && !claimable) return { result: 'exists', contact: existing };
   const meetups = input.cycle === 'once' ? await resolveMeetups(input.eventIds, upcoming) : [];
   const imported = input.mode === 'import';
+  const partnerId = await linkedPartner(input, partners);
   let created: { sponsor: Sponsor; contact: Contact };
   try {
     created = await store.create(
@@ -234,7 +283,7 @@ export async function createSponsor(
       },
       { email: input.contact.email, name: input.contact.name, role: 'primary', addedBy: 'board' },
       BOARD,
-      { meetups, claimUnconfirmed: claimable },
+      { meetups, claimUnconfirmed: claimable, partnerId },
     );
   } catch (cause) {
     if (cause instanceof DuplicateContact) return { result: 'exists', contact: (await store.contactByEmail(input.contact.email))! };

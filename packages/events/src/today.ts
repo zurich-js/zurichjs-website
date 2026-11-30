@@ -85,8 +85,9 @@ export const TIER_LABEL: Record<SponsorTier, string> = {
 export function groupPartners(partners: Partner[]) {
   const byTier = (a: Partner, b: Partner) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || a.name.localeCompare(b.name);
   const byName = (a: Partner, b: Partner) => a.name.localeCompare(b.name);
-  // Partners withdrawn from promotion never appear in any list, current or previous.
-  partners = partners.filter((p) => !p.delisted);
+  // Partners withdrawn from promotion never appear in any list, current or previous. Neither does a
+  // record without a kind: a sponsor invited but not paying yet.
+  partners = partners.filter((p) => !p.delisted && p.kinds.length > 0);
   const has = (p: Partner, k: Partner['kinds'][number]) => p.kinds.includes(k);
   const sponsor = (p: Partner) => has(p, 'sponsor');
   const currentSponsors = partners.filter((p) => sponsor(p) && p.current).sort(byTier);

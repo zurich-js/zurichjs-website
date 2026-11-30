@@ -476,6 +476,8 @@ interface Form {
   description: string;
   blurb: string;
   allowReferrer: boolean;
+  venueNames: string;
+  supportedEvents: string;
 }
 const formOf = (p?: PartnerView): Form => ({
   id: p?.id ?? '',
@@ -488,8 +490,23 @@ const formOf = (p?: PartnerView): Form => ({
   description: p?.description ?? '',
   blurb: p?.blurb ?? '',
   allowReferrer: p?.allowReferrer ?? false,
+  venueNames: p?.venueNames.join(', ') ?? '',
+  supportedEvents: p?.supportedEvents.map((s) => `${s.event}: ${s.role}`).join('\n') ?? '',
 });
-const payload = ({ id: _id, ...f }: Form) => ({ ...f, tier: f.tier || null });
+const split = (v: string, by: RegExp) =>
+  v
+    .split(by)
+    .map((x) => x.trim())
+    .filter(Boolean);
+const payload = ({ id: _id, ...f }: Form) => ({
+  ...f,
+  tier: f.tier || null,
+  venueNames: split(f.venueNames, /,/),
+  supportedEvents: split(f.supportedEvents, /\n/).map((line) => {
+    const [event, role] = split(line, /:/);
+    return { event, role };
+  }),
+});
 
 function Fields({
   f,
@@ -608,11 +625,31 @@ function Fields({
           />
         </>
       )}
+      {f.kinds.includes('venue') && (
+        <TextField
+          label={optional('Names in meetup locations')}
+          name="venueNames"
+          hint="Separated by commas. A meetup whose location has one of these names lists them as its host."
+          value={f.venueNames}
+          invalid={!!err('venueNames')}
+          error={err('venueNames')}
+          onInput={(e) => set({ venueNames: inputValue(e) })}
+        />
+      )}
+      <TextArea
+        label={optional('Meetups they supported')}
+        hint="One per line: the end of the meetup's address and a role (venue, food, sponsor or community). For example sep-2026: sponsor."
+        rows={3}
+        value={f.supportedEvents}
+        invalid={!!err('supportedEvents')}
+        error={err('supportedEvents')}
+        onInput={(e) => set({ supportedEvents: inputValue(e) })}
+      />
     </>
   );
 }
 
-const FIELDS = ['id', 'name', 'url', 'kinds', 'tier', 'description', 'blurb'];
+const FIELDS = ['id', 'name', 'url', 'kinds', 'tier', 'description', 'blurb', 'venueNames', 'supportedEvents'];
 
 function EditPartner({ partner: p, hasRunning, onSaved, onSignedOut }: { partner: PartnerView; hasRunning: boolean; onSaved: (p: PartnerView) => void; onSignedOut: () => void }) {
   const [f, setF] = useState(() => formOf(p));

@@ -45,6 +45,8 @@ const acme: NewSponsor = {
   notes: 'Met at the conference',
 };
 
+const SPONSOR = acme;
+
 d('sponsorship database', () => {
   const pgdb = db as Pg;
   let pool: pg.Pool;
@@ -386,6 +388,8 @@ d('sponsorship database', () => {
       allowReferrer: false,
       logoBackground: '#635bff',
       logoKnockout: false,
+      venueNames: [],
+      supportedEvents: [],
     };
     expect(await partners.create(acme)).toMatchObject({ id: 'acme', kinds: ['sponsor', 'venue'], logoBackground: '#635bff' });
     await expect(partners.create(acme)).rejects.toBeInstanceOf(DuplicatePartner);
@@ -404,6 +408,16 @@ d('sponsorship database', () => {
     expect(got.logos.mono?.filename).toBe('acme-black.svg');
     expect((await partners.logoFiles()).map((l) => l.variant).sort()).toEqual(['colour', 'mono']);
     expect((await partners.list()).map((p) => p.id)).toEqual(['acme']);
+
+    const events = [{ event: 'sep-2026', role: 'venue' as const }];
+    await partners.update('acme', { venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
+    expect(await partners.get('acme')).toMatchObject({ venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
+
+    // A sponsorship can only be linked to a partner that exists.
+    const linked = (partnerId: string, email: string) =>
+      postgresStore(pool).create({ ...SPONSOR, companyName: 'Linked' }, { email, name: 'L', role: 'primary' }, board, { partnerId });
+    expect((await linked('acme', 'linked@acme.ch')).sponsor.partnerId).toBe('acme');
+    await expect(linked('nobody', 'other@acme.ch')).rejects.toThrow('sponsors_partner_fkey');
 
     await partners.removeLogo('acme', 'mono');
     expect((await partners.get('acme'))!.logos.mono).toBeUndefined();

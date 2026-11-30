@@ -7,6 +7,7 @@
 import {
   PARTNER_ID,
   PARTNER_KINDS,
+  SUPPORTER_ROLES,
   isTier,
   partnerIdFor,
   partnerLogoFile,
@@ -17,6 +18,7 @@ import {
   type PartnerPatch,
   type PartnerStore,
   type PartnerWithLogos,
+  type SupportedEvent,
 } from '@zurichjs/sponsorship';
 import { text, type Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
@@ -117,6 +119,21 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
     if (v && !(typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v))) return no('Give the colour as six hex digits, for example #635bff.', 'logoBackground');
     out.logoBackground = (v as string) || null;
   }
+  if ('venueNames' in body) {
+    const names = Array.isArray(body.venueNames) ? body.venueNames.map((v) => text(v, 100)) : null;
+    if (!names || names.length > 20 || names.some((v) => !v)) return no('Give up to 20 names, each under 100 characters, without < or >.', 'venueNames');
+    out.venueNames = [...new Set(names as string[])];
+  }
+  if ('supportedEvents' in body) {
+    const list = Array.isArray(body.supportedEvents) ? body.supportedEvents : null;
+    const ok = (s: unknown): s is SupportedEvent => {
+      const { event, role } = (s ?? {}) as Record<string, unknown>;
+      return typeof event === 'string' && /^[a-z0-9][a-z0-9-]{0,99}$/.test(event) && (SUPPORTER_ROLES as readonly unknown[]).includes(role);
+    };
+    if (!list || list.length > 200 || !list.every(ok))
+      return no('Give one meetup per line: its address on the site and a role (venue, food, sponsor or community), for example sep-2026: sponsor.', 'supportedEvents');
+    out.supportedEvents = [...new Map(list.map(({ event, role }) => [`${event}:${role}`, { event, role }])).values()];
+  }
   return { ok: true, value: out };
 }
 
@@ -143,6 +160,8 @@ export function parseNewPartner(body: Record<string, unknown>): Parsed<NewPartne
       allowReferrer: p.allowReferrer ?? false,
       logoBackground: p.logoBackground ?? null,
       logoKnockout: p.logoKnockout ?? false,
+      venueNames: p.venueNames ?? [],
+      supportedEvents: p.supportedEvents ?? [],
     },
   };
 }

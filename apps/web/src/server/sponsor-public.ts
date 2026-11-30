@@ -89,6 +89,8 @@ export function sitePartner(p: PartnerWithLogos, logoBase: string): Partner {
     description: p.description ?? undefined,
     blurb: p.blurb ?? undefined,
     allowReferrer: p.allowReferrer,
+    venueNames: p.venueNames,
+    supportedEvents: p.supportedEvents,
   };
 }
 

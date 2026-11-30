@@ -18,7 +18,7 @@ Source: `packages/content/src/partners.ts` (the seed list, tiers, delisting, eve
 - **The list in code is the seed and the fallback.** `packages/content/src/partners.ts`, with the logo files in `apps/web/public/images/partners`, follows the old production partner list; every entry names its source ([Content sources](/reference/content-sources.md)). It is what a build shows when it has no database, cannot read it, or the table is still empty, and what tests and CI show (they never read the database). `apps/web/scripts/seed-partners.ts` copies it into a local database ("Seeding" below).
 - **Sanity `partner` documents are no longer read first.** Production has none. They are used only when there is no database table to read and Sanity has some; the `partner` type and the Studio's `seed-partners.ts` are left as they were.
 - **The sponsorships database overrides `tier` and `current`** for a partner a sponsorship is linked to, by the partner's `id` (owner, 19th November 2026). A running sponsorship makes the partner a current sponsor at its tier; an ended one makes it a past sponsor. The logos, hover colour, link and words stay the partner record's. A running sponsor with no partner record is listed by name, without a logo, and the admin area flags it ("No logo on the site"). The rules and the builds are in [Sponsorship](/domains/sponsorship/overview.md), "On the public site".
-- **Event hosts:** while Sanity has no partner documents, each event's host is the venue partner named in its own `location`, and only the supporters production stated for an evening are added (`EVENT_SUPPORTERS`). Hosts or supporters an event already has always win.
+- **Event hosts and supporters come from the partner records.** A partner's venue names ("Names in meetup locations") make it the host of every event whose `location` has one of them, and its supported meetups (event slug and role) list it on those events (`withEventPartners`). Hosts or supporters an event already has always win.
 - **The review of every partner** (tier, current, logo files, hover colour) is in [the partner review Spec](/domains/partners/specs/partner-data-review.md).
 
 ## Who counts as current
@@ -32,7 +32,7 @@ Source: `packages/content/src/partners.ts` (the seed list, tiers, delisting, eve
 
 Source: `packages/sponsorship/src/partners.ts` (the store), `apps/web/src/server/partner-admin.ts`, `apps/web/src/components/islands/PartnersAdmin.tsx`, the endpoints under `apps/web/src/pages/api/membership/admin/partners`, and the migration `apps/web/database/migrations/20261123090000_partners.sql`.
 
-- **A record has** an id (lowercase letters, numbers and hyphens; fixed once created, because sponsorships and events link to it), name, website, kinds, tier, current, "do not show" (delisted), a short description, the sponsor's own words, and whether links to them carry the referrer. There is no delete: a partner that should disappear is marked "do not show".
+- **A record has** an id (lowercase letters, numbers and hyphens; fixed once created, because sponsorships and events link to it), name, website, kinds, tier, current, "do not show" (delisted), a short description, the sponsor's own words, and whether links to them carry the referrer, its venue names and its supported meetups. There is no delete: a partner that should disappear is marked "do not show". A record without a kind is in no list; inviting a sponsor can make one, and it is listed as a sponsor once a sponsorship linked to it runs.
 - **Two logo files** (owner, 20th November 2026), SVG, PNG or WebP up to 2 MB, checked like a sponsor's upload (`apps/web/src/server/sponsor-logo.ts`):
   - **Colour logo:** the logo as the company wants it, in the sponsor and host cells and on event pages.
   - **One-colour logo** (optional): a single-colour version on a transparent background, used where logos are black (the moving rows, the wall on `/partners`) and drawn white or black on the hover colour. Without it the colour logo is drawn in one colour by a filter ([Components](/systems/design-system/components.md), "Logos").
@@ -43,7 +43,9 @@ Source: `packages/sponsorship/src/partners.ts` (the store), `apps/web/src/server
 
 ### Seeding
 
-`pnpm partners:seed` (`just seed-partners`) adds every partner of the list in code that the table does not have yet, with its logo file, and never changes one that is there. It refuses any database that is not on this machine. The local Docker stack runs it when the site starts. **No deployed database has been seeded** (owner, 20th November 2026: local only for now): until the owner seeds production, production builds find an empty table and show the list in code, as before.
+`pnpm partners:seed` (`just seed-partners`) adds every partner of the list in code that the table does not have yet, with its logo file, and never changes one that is there. The local Docker stack runs it when the site starts. On a deployed database it is a read-only dry run that prints what it would add; with `--apply --host=<the database's host name>` it writes everything in one transaction. Seeding production is the owner's decision. Until then production builds find an empty table and show the list in code.
+
+**Never add a single partner by hand before seeding:** a build shows the table as soon as it has one row, and the rest of the list would disappear.
 
 ## Where partners are thanked
 

@@ -1,7 +1,8 @@
 /**
  * Partner records for the admin area (server/partner-admin.ts).
  *   GET  → { ok, partners: [PartnerView] } (by name)
- *   POST { name, id?, url?, kinds?, tier?, current?, delisted?, description?, blurb?, allowReferrer?, logoBackground? }
+ *   POST { name, id?, url?, kinds?, tier?, current?, delisted?, description?, blurb?, allowReferrer?, logoBackground?,
+ *          venueNames?, supportedEvents?: [{ event, role }] }
  *        → 200 { ok, partner } · 400 { error, field } · 409 the id is taken
  */
 import { DuplicatePartner } from '@zurichjs/sponsorship';

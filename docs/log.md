@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-11-30
+
+- **Update**: a partner record also holds the names meetup locations use for it and the meetups it supported, which were a list in code; inviting or importing a sponsor can link or make its partner record; `partners:seed` can seed a deployed database after a dry run, in one transaction ([Partners](/domains/partners/overview.md), [Sponsorship](/domains/sponsorship/overview.md)).
+
 ## 2026-11-27
 
 - **Update**: CI has a `CI ok` job that fails unless every other job succeeded. With `dependency-review`, it is the required status check on `main`, so a pull request cannot merge while a check fails or is still running. Runs on `main` no longer cancel each other ([CI](/systems/operations/ci.md)).

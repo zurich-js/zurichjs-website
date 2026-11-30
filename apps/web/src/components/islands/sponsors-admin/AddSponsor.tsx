@@ -6,17 +6,20 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
-import { Checkbox, ChipGroup, TextArea, TextField } from '@zurichjs/design/islands/Field';
+import { Checkbox, ChipGroup, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
 import { CYCLES, TIERS, bundleLabel, chf, fee, feeLabel, type Cycle, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate } from '../../../server/dates.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
-import { post } from '../admin-api.ts';
+import type { PartnerView } from '../../../server/partner-admin.ts';
+import { api, post } from '../admin-api.ts';
 import { SubmitButton, TextButton, optional, useFocusFirstError } from '../forms/shared.tsx';
 import { BASE, DATE, MeetupPicker, Notice, focusHeading, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
 
 type Mode = 'invite' | 'import';
+/** Not a possible partner id: those are lowercase letters, numbers and hyphens. */
+const NEW_PARTNER = '+new';
 
 const cycleOption = (tier: Tier, c: Cycle) => (c === 'once' ? 'One-time (meetups)' : `${CYCLES.find((x) => x.key === c)!.label}, ${feeLabel(tier, c)}`);
 
@@ -45,6 +48,7 @@ export function AddSponsor({
     cycle: 'yearly' as Cycle,
     eventIds: [] as string[],
     price: '',
+    partner: '',
     startedAt: '',
     paidUntil: '',
     sendEmail: true,
@@ -62,6 +66,15 @@ export function AddSponsor({
   const once = f.cycle === 'once';
   const { meetups, error: meetupsError } = useMeetups(once, onSignedOut);
 
+  const [partners, setPartners] = useState<PartnerView[] | null | 'failed'>(null);
+  useEffect(() => {
+    void api<{ partners: PartnerView[] }>('/api/membership/admin/partners').then(({ status, body }) => {
+      if (status === 401) return onSignedOut();
+      setPartners(status === 200 ? body.partners : 'failed');
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
+  }, []);
+
   useEffect(() => {
     if (focus) focusHeading(heading.current);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
@@ -70,7 +83,7 @@ export function AddSponsor({
   const price = francs(f.price);
   const priceOk = price === null || (Number.isInteger(price) && price >= 1);
   const paidUntilPast = imported && !once && DATE.test(f.paidUntil) && f.paidUntil <= today();
-  const shown = ['companyName', 'contactName', 'contactEmail', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'message', 'notes'];
+  const shown = ['companyName', 'contactName', 'contactEmail', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'partnerId', 'message', 'notes'];
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -93,6 +106,7 @@ export function AddSponsor({
       startedAt: imported ? f.startedAt : undefined,
       paidUntil: imported && !once ? f.paidUntil : undefined,
       message: f.sendEmail && f.message ? f.message : undefined,
+      ...(f.partner === NEW_PARTNER ? { newPartner: true } : f.partner ? { partnerId: f.partner } : {}),
       notes: f.notes || undefined,
       sendEmail: f.sendEmail,
     });
@@ -164,6 +178,29 @@ export function AddSponsor({
             Open the sponsor that has this contact
           </TextButton>
         )}
+        <SelectField
+          label={optional('Partner record')}
+          name="partnerId"
+          hint={
+            partners === 'failed'
+              ? 'The partner records did not load. You can link one later under Details.'
+              : 'Their record gives them their logo and link on the site. A new one is listed once the sponsorship runs; add the logo under Partners.'
+          }
+          value={f.partner}
+          invalid={!!err('partnerId')}
+          error={err('partnerId')}
+          class="max-w-form"
+          onChange={(e) => set('partner', inputValue(e))}
+        >
+          <option value="">Not linked</option>
+          <option value={NEW_PARTNER}>Make a new record for this company</option>
+          {Array.isArray(partners) &&
+            partners.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.id})
+              </option>
+            ))}
+        </SelectField>
         <ChipGroup label="Tier" value={f.tier} onChange={(v) => set('tier', v)} options={TIERS.map((t) => ({ value: t.key, label: t.name }))} />
         <ChipGroup label="Billing" value={f.cycle} onChange={(v) => set('cycle', v)} options={CYCLES.map((c) => ({ value: c.key, label: cycleOption(f.tier, c.key) }))} />
         {once && (

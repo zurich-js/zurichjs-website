@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { eventSupporters, eventThanks, groupPartners, type Event, type Partner } from '@zurichjs/events';
-import { EVENT_SUPPORTERS, PARTNERS, PARTNER_RECORDS, REACH_STATS, SPONSORSHIP_TIERS, isDelisted, venueHost, withPartnerFallback } from '../src/index.ts';
+import { PARTNERS, PARTNER_RECORDS, REACH_STATS, SPONSORSHIP_TIERS, applySponsorships, isDelisted, venueHost, withEventPartners, withPartnerFallback } from '../src/index.ts';
 
 const ev = (slug: string, venue?: string, extra: Partial<Event> = {}): Event => ({
   id: slug,
@@ -28,10 +28,9 @@ describe('production partner record', () => {
       expect(p.logo && existsSync(`${pub}${p.logo}`), `${p.id} logo ${p.logo}`).toBe(true);
     }
   });
-  it('ids are unique and event supporters only name listed partners', () => {
+  it('ids are unique', () => {
     const ids = PARTNERS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const list of Object.values(EVENT_SUPPORTERS)) for (const s of list) expect(ids).toContain(s.partnerId);
   });
   it('has no em dashes in copy', () => {
     const text = JSON.stringify([PARTNER_RECORDS, SPONSORSHIP_TIERS]);
@@ -50,49 +49,43 @@ describe('production partner record', () => {
 describe('withPartnerFallback', () => {
   it('uses Sanity partners whenever there are any, untouched', () => {
     const sanity: Partner[] = [{ id: 'acme', name: 'Acme', kinds: ['venue'], current: false }];
-    const events = [ev('sep-2026', 'GetYourGuide')];
-    const r = withPartnerFallback(sanity, events);
-    expect(r.source).toBe('sanity');
-    expect(r.partners).toEqual(sanity);
-    expect(r.events).toBe(events);
+    expect(withPartnerFallback(sanity)).toEqual(sanity);
   });
-
   it('withdraws Ginetta and Code Blossom even when Sanity marks them current', () => {
-    const sanity: Partner[] = [
+    const partners = withPartnerFallback([
       { id: 'abc123', name: 'Code Blossom', kinds: ['community'], current: true },
       { id: 'stripe', name: 'Stripe', kinds: ['sponsor'], tier: 'builder', current: true },
-    ];
-    const r = withPartnerFallback(sanity, []);
-    expect(r.partners.map((p) => [p.name, p.current, !!p.delisted])).toEqual([
+    ]);
+    expect(partners.map((p) => [p.name, p.current, !!p.delisted])).toEqual([
       ['Code Blossom', false, true],
       ['Stripe', true, false],
     ]);
-    expect(groupPartners(r.partners).currentSponsors.map((p) => p.name)).toEqual(['Stripe']);
+    expect(groupPartners(partners).currentSponsors.map((p) => p.name)).toEqual(['Stripe']);
   });
-
   it('falls back to the production record when Sanity has no partners', () => {
-    const r = withPartnerFallback([], [ev('sep-2026', 'GetYourGuide'), ev('july-2026', 'Smallpdf AG'), ev('zurichjs-2nd-anniversary', 'SAE Institute Zurich')]);
-    expect(r.source).toBe('code');
-    expect(r.partners).toBe(PARTNERS);
-    const [sep, july, nov] = r.events;
+    expect(withPartnerFallback([])).toBe(PARTNERS);
+  });
+});
+
+describe('withEventPartners', () => {
+  it('gives an event its host from its location and the supporters the records state', () => {
+    const [sep, july, nov] = withEventPartners([ev('sep-2026', 'GetYourGuide'), ev('july-2026', 'Smallpdf AG'), ev('zurichjs-2nd-anniversary', 'SAE Institute Zurich')], PARTNERS);
     expect(sep!.hosts).toEqual(['getyourguide']);
-    expect(sep!.supporters?.map((s) => `${s.partnerId}:${s.role}`)).toEqual(['getyourguide:venue', 'gyff:sponsor', 'fin:sponsor']);
+    expect(eventSupporters(sep!, PARTNERS).map((s) => s.partner.name)).toEqual(['GetYourGuide', 'GYFF', 'FIN']);
     expect(july!.hosts).toEqual(['smallpdf']);
     expect(july!.supporters).toEqual([]);
     // A venue that is not a partner gets no host: nothing is guessed.
     expect(nov!.hosts).toEqual([]);
   });
-
   it('never overrides hosts or supporters an event already has', () => {
     const own = ev('sep-2026', 'GetYourGuide', { hosts: ['novu'], supporters: [{ partnerId: 'stripe', role: 'food' }] });
-    const [e] = withPartnerFallback([], [own]).events;
+    const [e] = withEventPartners([own], PARTNERS);
     expect(e!.hosts).toEqual(['novu']);
     expect(e!.supporters).toEqual([{ partnerId: 'stripe', role: 'food' }]);
   });
-
-  it('feeds the event page and Tonight page supporter lists', () => {
-    const r = withPartnerFallback([], [ev('sep-2026', 'GetYourGuide')]);
-    expect(eventSupporters(r.events[0]!, r.partners).map((s) => s.partner.name)).toEqual(['GetYourGuide', 'GYFF', 'FIN']);
+  it('does not depend on the order of the records', () => {
+    const [e] = withEventPartners([ev('sep-2026', 'GetYourGuide')], [...PARTNERS].reverse());
+    expect(eventSupporters(e!, PARTNERS).map((s) => s.partner.name)).toEqual(['GetYourGuide', 'GYFF', 'FIN']);
   });
 });
 
@@ -101,9 +94,24 @@ describe('venueHost', () => {
     expect(venueHost('novu ag – Webagentur Zürich', PARTNERS)).toBe('novu');
     expect(venueHost('ORBIZ Josef, Zürich', PARTNERS)).toBe('orbiz-josef');
     expect(venueHost('GetYourGuide Zurich', PARTNERS)).toBe('getyourguide');
+    expect(venueHost('get your guide', PARTNERS)).toBe('getyourguide');
+    expect(venueHost('Renovus', PARTNERS)).toBeUndefined();
     expect(venueHost('Ginetta, Zurich', PARTNERS)).toBe('ginetta');
     expect(venueHost('Josefwiese Park', PARTNERS)).toBeUndefined();
     expect(venueHost(undefined, PARTNERS)).toBeUndefined();
+  });
+});
+
+describe('a partner record without a kind (invited, not paying yet)', () => {
+  const p: Partner = { id: 'acme', name: 'Acme', kinds: [], current: false };
+  it('is in no list until its sponsorship runs', () => {
+    expect(Object.values(groupPartners([p])).flat()).toEqual([]);
+  });
+  it('is a current sponsor while it runs and a past one afterwards', () => {
+    const row = { id: 's', companyName: 'Acme', website: null, tier: 'friend', partnerId: 'acme' };
+    const after = (status: string) => groupPartners(applySponsorships([p], [{ ...row, status }]).partners);
+    expect(after('active').currentSponsors.map((x) => x.name)).toEqual(['Acme']);
+    expect(after('ended').pastSponsors.map((x) => x.name)).toEqual(['Acme']);
   });
 });
 
@@ -164,14 +172,16 @@ describe('owner decision of 2nd November 2026: Ginetta and Code Blossom are not 
     for (const name of WITHDRAWN) expect(all.map((p) => p.name)).not.toContain(name);
   });
   it('a past event they hosted still names them; an upcoming one does not', () => {
-    const { events, partners } = withPartnerFallback([], [ev('early', 'Ginetta, Zurich'), ev('soon', 'Ginetta, Zurich')]);
+    const partners = PARTNERS;
+    const events = withEventPartners([ev('early', 'Ginetta, Zurich'), ev('soon', 'Ginetta, Zurich')], partners);
     expect(eventThanks(events[0]!, partners, { past: true }).own.map((s) => s.partner.name)).toEqual(['Ginetta']);
     expect(eventThanks(events[1]!, partners, { past: false }).own).toEqual([]);
   });
 });
 
 describe('eventThanks', () => {
-  const { events, partners } = withPartnerFallback([], [ev('sep-2026', 'GetYourGuide'), ev('july-2026', 'Smallpdf AG')]);
+  const partners = PARTNERS;
+  const events = withEventPartners([ev('sep-2026', 'GetYourGuide'), ev('july-2026', 'Smallpdf AG')], partners);
   it('an upcoming event adds this season’s sponsors after its own supporters, once each', () => {
     const t = eventThanks(events[0]!, partners, { past: false });
     expect(t.own.map((s) => s.partner.name)).toEqual(['GetYourGuide', 'GYFF', 'FIN']);

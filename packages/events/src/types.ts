@@ -210,6 +210,10 @@ export interface Partner {
   blurb?: string;
   /** Sponsors who asked to see referrals: links omit `noreferrer`. */
   allowReferrer?: boolean;
+  /** How an event's location names them: it makes them that event's host. */
+  venueNames?: string[];
+  /** The meetups they supported, by event slug. */
+  supportedEvents?: { event: string; role: SupporterRole }[];
 }
 
 /**

@@ -102,7 +102,7 @@ export function applySponsorships(partners: Partner[], rows: SponsorshipRow[], e
     if (!mine.some((r) => r.status === 'ended')) return p;
     // Ended: no tier any more. A partner who is also a host or another kind keeps its own current flag.
     const { tier: _tier, ...rest } = p;
-    return p.kinds.every((k) => k === 'sponsor') ? { ...rest, current: false } : rest;
+    return p.kinds.every((k) => k === 'sponsor') ? { ...rest, kinds: ['sponsor'], current: false } : rest;
   });
 
   // Running sponsorships without a partner record: the company name, no logo.

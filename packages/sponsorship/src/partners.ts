@@ -20,6 +20,13 @@ export const isLogoVariant = (v: unknown): v is LogoVariant => (LOGO_VARIANTS as
 /** Lowercase letters, numbers and hyphens: it is part of addresses and what a sponsorship links to. */
 export const PARTNER_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+export const SUPPORTER_ROLES = ['venue', 'food', 'sponsor', 'community'] as const;
+export interface SupportedEvent {
+  /** The event's slug. */
+  event: string;
+  role: (typeof SUPPORTER_ROLES)[number];
+}
+
 export interface PartnerRecord {
   id: string;
   name: string;
@@ -34,6 +41,9 @@ export interface PartnerRecord {
   /** The hover colour, `#rrggbb` in lowercase. */
   logoBackground: string | null;
   logoKnockout: boolean;
+  /** How an event's location names them: it makes them that event's host. */
+  venueNames: string[];
+  supportedEvents: SupportedEvent[];
   createdAt: string;
   updatedAt: string;
 }
@@ -112,6 +122,8 @@ const partnerOf = (r: Row): PartnerRecord => ({
   allowReferrer: r.allow_referrer === true,
   logoBackground: (r.logo_background as string | null) ?? null,
   logoKnockout: r.logo_knockout === true,
+  venueNames: (r.venue_names as string[] | undefined) ?? [],
+  supportedEvents: (r.supported_events as SupportedEvent[] | undefined) ?? [],
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -141,7 +153,11 @@ const COLUMNS: Record<keyof Omit<NewPartner, 'id'>, string> = {
   allowReferrer: 'allow_referrer',
   logoBackground: 'logo_background',
   logoKnockout: 'logo_knockout',
+  venueNames: 'venue_names',
+  supportedEvents: 'supported_events',
 };
+/** An array for a jsonb column has to be sent as JSON: the driver sends arrays as Postgres arrays. */
+const param = (k: keyof typeof COLUMNS, v: unknown) => (k === 'supportedEvents' ? JSON.stringify(v) : v);
 const LOGO_META = 'id, partner_id, variant, content_type, filename, bytes, ratio, opaque, uploaded_at';
 
 const withLogos = (partners: PartnerRecord[], logos: PartnerLogo[]): PartnerWithLogos[] =>
@@ -163,7 +179,7 @@ export function postgresPartners(db: Queryable): PartnerStore {
       const rows = await q(
         `insert into partners (id, ${keys.map((k) => COLUMNS[k]).join(', ')}) values ($1, ${keys.map((_, i) => `$${i + 2}`).join(', ')})
          on conflict (id) do nothing returning *`,
-        [p.id, ...keys.map((k) => p[k])],
+        [p.id, ...keys.map((k) => param(k, p[k]))],
       );
       if (!rows[0]) throw new DuplicatePartner(p.id);
       return partnerOf(rows[0]);
@@ -171,7 +187,7 @@ export function postgresPartners(db: Queryable): PartnerStore {
     async update(id, patch) {
       const entries = (Object.entries(patch) as [keyof typeof COLUMNS, unknown][]).filter(([k, v]) => v !== undefined && Object.hasOwn(COLUMNS, k));
       const sets = ['updated_at = now()', ...entries.map(([k], i) => `${COLUMNS[k]} = $${i + 2}`)].join(', ');
-      const rows = await q(`update partners set ${sets} where id = $1 returning *`, [id, ...entries.map(([, v]) => v)]);
+      const rows = await q(`update partners set ${sets} where id = $1 returning *`, [id, ...entries.map(([k, v]) => param(k, v))]);
       if (!rows[0]) throw new NotFound('partner');
       return partnerOf(rows[0]);
     },

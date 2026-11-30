@@ -52,7 +52,7 @@ Nobody has a `logoBlack` file. Where logos are black (the moving rows, the wall 
 **Moving the list into the database** (owner, 20th November 2026: partners are records in the database, edited in `/admin/partners`, not in Sanity and not in code):
 
 - Built: the `partners` and `partner_logos` tables, the admin section with two logo files and a hover colour per partner, the build reading them, and a seed for local databases ([Partners and sponsorship](/domains/partners/overview.md)).
-- Left: seeding the production database. `apps/web/scripts/seed-partners.ts` refuses any database that is not on this machine; how production is seeded (the same list through the admin area, or the script with an explicit switch) is the owner's call. Until then production builds find an empty table and show the list in code.
+- Left: seeding the production database. `apps/web/scripts/seed-partners.ts` does it with an explicit switch, after a dry run; running it on production is the owner's call. Until then production builds find an empty table and show the list in code.
 - Left: once production reads the table, the logo files in `apps/web/public/images/partners` and the list in code are only the seed and what tests show; the Sanity `partner` type and the Studio's `seed-partners.ts` can then go.
 - After seeding, the home page, `/partners`, an upcoming event page and Tonight show the same partners as before, apart from the logo addresses.
 

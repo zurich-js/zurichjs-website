@@ -50,6 +50,8 @@ export interface CreateOptions {
    * contact here instead of refusing (the board inviting someone). Any other holder is a DuplicateContact.
    */
   claimUnconfirmed?: boolean;
+  /** The partner record it is linked to; it must exist. */
+  partnerId?: string | null;
 }
 
 /** Compare-and-set for `linkStripe`: the value the caller expects in the column now. */
@@ -401,7 +403,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
         ...input,
         id: id('s'),
         endedReason: null,
-        partnerId: null,
+        partnerId: opts.partnerId ?? null,
         stripeCustomerId: null,
         stripeSubscriptionId: null,
         meetupRebuildId: null,

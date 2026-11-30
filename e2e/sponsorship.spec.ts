@@ -950,8 +950,11 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(next(page)).toHaveText('Their paid time is over. Add them as a past sponsor: no sponsorship, and nobody is emailed.');
     expect(await axe(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await page.getByRole('button', { name: 'Add and email Ana' }).click();
-    await expect(page.getByLabel('Last day they paid for')).toBeFocused();
+    // The only thing left to do; nothing here offers to send an email.
+    await expect(page.getByRole('button', { name: 'Add and email Ana' })).toHaveCount(0);
+    await expect(page.getByLabel('Email the contact now')).toHaveCount(0);
+    await page.getByLabel('Last day they paid for').press('Enter');
+    expect(sent).toEqual([]);
 
     // One-time: over once its meetups are, so there is none left to choose.
     await page.getByRole('radio', { name: 'Once, for chosen meetups' }).check();

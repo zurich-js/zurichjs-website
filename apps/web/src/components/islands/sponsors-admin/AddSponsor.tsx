@@ -486,29 +486,33 @@ export function AddSponsor({
                 )}
               </div>
             )}
-            <details open={extra} onToggle={(e) => setExtra(e.currentTarget.open)}>
-              <summary class="cursor-pointer py-2.5 text-compact font-bold">{f.sendEmail ? 'Add a note or message' : 'Add a note'}</summary>
-              <div class="flex flex-col gap-4 pt-2">
-                <TextArea label={optional('Note for the board')} {...field('notes')} rows={2} maxLength={4000} value={f.notes} onInput={(e) => set('notes', inputValue(e))} />
-                {f.sendEmail && (
-                  <TextArea
-                    label={optional('Message in the email')}
-                    {...field('message')}
-                    rows={3}
-                    maxLength={2000}
-                    value={f.message}
-                    onInput={(e) => set('message', inputValue(e))}
-                  />
-                )}
-              </div>
-            </details>
-            <Checkbox label="Email the contact now" checked={f.sendEmail} onChange={(e) => set('sendEmail', inputChecked(e))} />
+            {!isOver && (
+              <>
+                <details open={extra} onToggle={(e) => setExtra(e.currentTarget.open)}>
+                  <summary class="cursor-pointer py-2.5 text-compact font-bold">{f.sendEmail ? 'Add a note or message' : 'Add a note'}</summary>
+                  <div class="flex flex-col gap-4 pt-2">
+                    <TextArea label={optional('Note for the board')} {...field('notes')} rows={2} maxLength={4000} value={f.notes} onInput={(e) => set('notes', inputValue(e))} />
+                    {f.sendEmail && (
+                      <TextArea
+                        label={optional('Message in the email')}
+                        {...field('message')}
+                        rows={3}
+                        maxLength={2000}
+                        value={f.message}
+                        onInput={(e) => set('message', inputValue(e))}
+                      />
+                    )}
+                  </div>
+                </details>
+                <Checkbox label="Email the contact now" checked={f.sendEmail} onChange={(e) => set('sendEmail', inputChecked(e))} />
+              </>
+            )}
             <div class={cardClass('filled', 'md')}>
               <p class="m-0 text-compact font-bold">What happens next</p>
               <p class="m-0 text-compact break-words" aria-live="polite" aria-atomic="true">
                 {summary()}
               </p>
-              {offerPast && (
+              {offerPast && !isOver && (
                 <div class="flex flex-wrap">
                   <Button variant="secondary" grow disabled={busy} onClick={() => void addPast()}>
                     Add as a past sponsor
@@ -518,9 +522,17 @@ export function AddSponsor({
             </div>
             {failure && <Notice kind="error">{failure}</Notice>}
             <div class="flex flex-wrap">
-              <SubmitButton busy={busy} grow>
-                {busy ? 'Saving…' : button()}
-              </SubmitButton>
+              {!isOver ? (
+                <SubmitButton busy={busy} grow>
+                  {busy ? 'Saving…' : button()}
+                </SubmitButton>
+              ) : (
+                offerPast && (
+                  <Button grow disabled={busy} onClick={() => void addPast()}>
+                    {busy ? 'Saving…' : 'Add as a past sponsor'}
+                  </Button>
+                )
+              )}
             </div>
           </>
         )}

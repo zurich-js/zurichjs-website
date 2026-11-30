@@ -95,6 +95,12 @@ export function parseContact(body: Record<string, unknown>): Parsed<{ name: stri
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const isDate = (v: unknown): v is string => typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
 
+/** A day that exists, in a year a sponsorship can have: a half-typed year (0026) is not one. */
+export const isRealDay = (v: unknown): v is string => isDate(v) && v >= '2000' && v < '2100' && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v);
+export const CHECK_DAY = 'Check this date.';
+export const PAID_BEFORE_START = 'The last paid day is before the start.';
+export const STARTS_AFTER_MEETUPS = 'The start is after the last meetup.';
+
 /** A price per meetup in whole CHF (1 to 100’000), or null for the list price. */
 export function parsePrice(v: unknown): Parsed<number | null> {
   if (v === undefined || v === null || v === '') return { ok: true, value: null };

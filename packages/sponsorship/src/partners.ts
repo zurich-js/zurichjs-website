@@ -100,6 +100,25 @@ export const partnerIdFor = (name: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 63);
 
+const LEGAL_FORMS = new Set(['ag', 'gmbh', 'sa']);
+const companyKey = (name: string) => {
+  const words = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[.'’]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  while (words.length > 1 && LEGAL_FORMS.has(words.at(-1)!)) words.pop();
+  return words.join('');
+};
+
+/** Whether two names are one company's: case, accents, spaces, punctuation and a closing AG, GmbH or SA do not count. */
+export const samePartnerName = (a: string, b: string) => {
+  const key = companyKey(a);
+  return key !== '' && key === companyKey(b);
+};
+
 const EXT: Record<string, string> = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/webp': 'webp' };
 /** The file name a logo has on the site: its id (new with every upload) and its type's extension. */
 export const partnerLogoFile = (l: Pick<PartnerLogo, 'id' | 'contentType'>) => `${l.id}.${EXT[l.contentType] ?? 'png'}`;

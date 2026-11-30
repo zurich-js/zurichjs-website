@@ -14,7 +14,6 @@ import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
 import { RECURRING, TIERS, chf, cycleInfo, tierInfo, type EndedReason, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate, shortDateTime } from '../../../server/dates.ts';
-import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import { api, post } from '../admin-api.ts';
 import { SubmitButton, TextButton, optional } from '../forms/shared.tsx';
@@ -29,11 +28,15 @@ import {
   Block,
   CopyLink,
   Notice,
+  PARTNERS,
   ROLE_LABEL,
   STATUS_LABEL,
   StatusBadge,
   focusHeading,
   inputValue,
+  partnerOption,
+  partnersNamed,
+  usePartners,
   type Attention,
   type Contact,
   type Contract,
@@ -56,7 +59,6 @@ const SOURCE_LABEL: Record<AdminSponsorView['source'], string> = {
   imported: 'Imported (paid by bank transfer)',
 };
 const stripeCustomer = (id: string) => `https://dashboard.stripe.com/customers/${encodeURIComponent(id)}`;
-const PARTNERS = '/api/membership/admin/partners';
 const partnerPage = (id: string) => `/admin/partners?id=${encodeURIComponent(id)}`;
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
@@ -308,10 +310,10 @@ function ActionNeeded({
         return { text: `Started online on ${longDate(s.createdAt)} and not paid yet. They can finish on their sponsorship page; nothing to send.`, action: null };
       case 'no_partner':
         return {
-          text: 'Their sponsorship is running, but it is not linked to a partner record. The site lists them by name only, without a logo. Choose their partner record under Details.',
+          text: 'Their sponsorship is running without a partner. The site shows their name only, without a logo. Choose their partner under Details.',
           action: (
             <Button variant="primary" grow onClick={toDetails}>
-              Choose the partner record
+              Choose the partner
             </Button>
           ),
         };
@@ -405,13 +407,13 @@ function Summary({ d }: { d: Detail }) {
       ),
     ],
     [
-      'Partner record',
+      'Partner',
       s.partnerId ? (
         <TextButton key="partner" size="body" href={partnerPage(s.partnerId)} external={false}>
           {s.partnerId}
         </TextButton>
       ) : (
-        'Not linked: listed by name only, without a logo'
+        'None: shown by name only'
       ),
     ],
     ['Source', SOURCE_LABEL[s.source]],
@@ -680,7 +682,7 @@ function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { 
           The logos and hover colour on the site
         </TextButton>
       ) : (
-        <p class="m-0 text-compact text-ink-2">Choose their partner record under Details to put a logo on the site.</p>
+        <p class="m-0 text-compact text-ink-2">Choose their partner under Details to put a logo on the site.</p>
       )}
       {useError && <Notice kind="error">{useError}</Notice>}
       {logos.length === 0 && <p class="m-0 text-compact text-ink-2">None uploaded yet.</p>}
@@ -937,15 +939,10 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const [done, setDone] = useState<{ text: string; kind: 'done' | 'note' } | null>(null);
-  const [partners, setPartners] = useState<PartnerView[] | null>(null);
-  useEffect(() => {
-    if (!open || partners) return;
-    void api<{ partners: PartnerView[] }>(PARTNERS).then(({ status, body }) => {
-      if (status === 401) return onSignedOut();
-      setPartners(status === 200 ? body.partners : []);
-    });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- load once, the first time the form opens
-  }, [open]);
+  const { partners, retry } = usePartners(open, onSignedOut);
+  const list = Array.isArray(partners) ? partners : [];
+  const named = partnersNamed(list, f.companyName);
+  const found = named.length === 1 ? named[0] : undefined;
   const set = <K extends keyof typeof f>(k: K, v: string) => setF((x) => ({ ...x, [k]: v }));
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const text = (k: 'companyName' | 'legalName' | 'vatId' | 'website', label: ComponentChildren, hint?: string) => (
@@ -1006,23 +1003,33 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
             onInput={(e) => set('billingAddress', inputValue(e))}
           />
           <SelectField
-            label={optional('Partner record')}
+            label={optional('Partner')}
             name="partnerId"
-            hint="Their record under Partners gives them their logo, hover colour and link on the site, at this sponsorship's tier. Not linked, a running sponsor is listed by name only. Add the record under Partners first if it is missing."
+            hint={
+              partners === 'failed' ? 'The partners did not load. You can still save the rest.' : 'The site shows this partner’s logo and link. Without one it shows only the name.'
+            }
             value={f.partnerId}
             invalid={!!err('partnerId')}
             error={err('partnerId')}
             onChange={(e) => set('partnerId', inputValue(e))}
           >
-            <option value="">Not linked</option>
-            {/* A link made before the record existed stays selectable, so saving other details never drops it. */}
-            {f.partnerId && !partners?.some((p) => p.id === f.partnerId) && <option value={f.partnerId}>{partners ? `${f.partnerId} (no record yet)` : f.partnerId}</option>}
-            {partners?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.id})
-              </option>
-            ))}
+            <option value="">No partner</option>
+            {/* A partner that is not in the list stays chosen, so saving other details never drops it. */}
+            {f.partnerId && !list.some((p) => p.id === f.partnerId) && (
+              <option value={f.partnerId}>{Array.isArray(partners) ? 'Their partner is missing' : 'Their current partner'}</option>
+            )}
+            {list.map(partnerOption)}
           </SelectField>
+          {partners === 'failed' && (
+            <TextButton class="self-start" onClick={retry}>
+              Load the partners again
+            </TextButton>
+          )}
+          {!f.partnerId && found && (
+            <TextButton class="self-start" onClick={() => set('partnerId', found.id)}>
+              Use {found.name}
+            </TextButton>
+          )}
           <TextArea label={optional('Notes for the board')} rows={3} value={f.notes} invalid={!!err('notes')} error={err('notes')} onInput={(e) => set('notes', inputValue(e))} />
           {error && !['companyName', 'legalName', 'vatId', 'website', 'partnerId', 'billingAddress', 'notes'].includes(error.field ?? '') && (
             <Notice kind="error">{error.message}</Notice>

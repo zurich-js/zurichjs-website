@@ -2,6 +2,7 @@
 
 ## 2026-11-30
 
+- **Update**: adding a sponsor starts with how they pay, finds their partner by the company name, refuses dates that cannot be right and says what happens before anything is sent; a company cannot get a second partner record from an invitation ([Sponsorship](/domains/sponsorship/overview.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)).
 - **Update**: a partner record also holds the names meetup locations use for it and the meetups it supported, which were a list in code; inviting or importing a sponsor can link or make its partner record; `partners:seed` can seed a deployed database after a dry run, in one transaction ([Partners](/domains/partners/overview.md), [Sponsorship](/domains/sponsorship/overview.md)).
 
 ## 2026-11-27

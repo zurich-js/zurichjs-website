@@ -1,27 +1,34 @@
 /**
- * Adding a sponsor (/admin/sponsors?add=invite|import): invite a company that agreed to sponsor
- * (they sign and pay by card online), or import a sponsorship that already runs and was paid by
- * bank transfer. One-time sponsorships cover one or more meetups, at the list price or the
- * board's price per meetup. Closes on success and opens the new sponsor.
+ * Adding a sponsor (/admin/sponsors?add=new|invite|import). The first question decides the rest:
+ * a company that will pay online is invited (they sign and pay by card), one that already paid by
+ * bank transfer is recorded as running. Their partner is found by the company name, and a summary
+ * says what happens before anything is sent. Closes on success and opens the new sponsor.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
-import { CYCLES, TIERS, bundleLabel, chf, fee, feeLabel, type Cycle, type Tier } from '@zurichjs/sponsorship';
-import { lastDay, longDate } from '../../../server/dates.ts';
+import { CYCLES, PARTNER_ID, TIERS, bundleLabel, chf, fee, feeLabel, partnerIdFor, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
+import { longDate } from '../../../server/dates.ts';
+import { isEmail } from '../../../server/http.ts';
+import { CHECK_DAY, PAID_BEFORE_START, STARTS_AFTER_MEETUPS, isRealDay } from '../../../server/sponsor-input.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { PartnerView } from '../../../server/partner-admin.ts';
-import { api, post } from '../admin-api.ts';
-import { SubmitButton, TextButton, optional, useFocusFirstError } from '../forms/shared.tsx';
-import { BASE, DATE, MeetupPicker, Notice, focusHeading, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
+import { UNKNOWN_WRITE, post } from '../admin-api.ts';
+import { SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
+import { BASE, MeetupPicker, Notice, focusHeading, francs, inputChecked, inputValue, listPrice, partnerOption, partnersNamed, today, useMeetups, usePartners } from './shared.tsx';
 
 type Mode = 'invite' | 'import';
-/** Not a possible partner id: those are lowercase letters, numbers and hyphens. */
-const NEW_PARTNER = '+new';
+/** `new` is the first question, not answered yet. */
+export type AddMode = Mode | 'new';
 
-const cycleOption = (tier: Tier, c: Cycle) => (c === 'once' ? 'One-time (meetups)' : `${CYCLES.find((x) => x.key === c)!.label}, ${feeLabel(tier, c)}`);
+/** The partner the sponsorship gets: one we have, a new one, one to choose first, or one chosen later. */
+type Partner = { kind: 'use'; partner: PartnerView } | { kind: 'new' } | { kind: 'ask' } | { kind: 'later' };
+
+const FIELDS = ['companyName', 'contactName', 'contactEmail', 'partnerId', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'notes', 'message'];
+/** The day after: what is stored is the first day not paid for, what people know is the last day paid. */
+const dayAfter = (iso: string) => new Date(Date.parse(`${iso}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const cycleOption = (tier: Tier, c: Cycle) => (c === 'once' ? 'Once, for chosen meetups' : `${CYCLES.find((x) => x.key === c)!.label}, ${feeLabel(tier, c)}`);
 
 export function AddSponsor({
   mode,
@@ -32,9 +39,9 @@ export function AddSponsor({
   onOpen,
   onSignedOut,
 }: {
-  mode: Mode;
+  mode: AddMode;
   focus: boolean;
-  onMode: (m: Mode) => void;
+  onMode: (m: AddMode) => void;
   onBack: () => void;
   onAdded: (id: string, notice: string) => void;
   onOpen: (id: string) => void;
@@ -47,77 +54,198 @@ export function AddSponsor({
     tier: 'supporter' as Tier,
     cycle: 'yearly' as Cycle,
     eventIds: [] as string[],
-    price: '',
-    partner: '',
+    pricePerMeetup: '',
+    partnerId: '',
     startedAt: '',
-    paidUntil: '',
+    paidThrough: '',
     sendEmail: true,
     message: '',
     notes: '',
   });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<(FieldError & { sponsorId?: string }) | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState('');
+  const [taken, setTaken] = useState<string>();
+  const [choosing, setChoosing] = useState(false);
+  const [extra, setExtra] = useState(false);
+  const { busy, run } = useSubmitOnce();
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const focusError = useFocusFirstError(form);
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const err = (field: string) => (error?.field === field ? error.message : undefined);
   const imported = mode === 'import';
   const once = f.cycle === 'once';
   const { meetups, error: meetupsError } = useMeetups(once, onSignedOut);
+  const { partners, retry } = usePartners(true, onSignedOut);
 
-  const [partners, setPartners] = useState<PartnerView[] | null | 'failed'>(null);
-  useEffect(() => {
-    void api<{ partners: PartnerView[] }>('/api/membership/admin/partners').then(({ status, body }) => {
-      if (status === 401) return onSignedOut();
-      setPartners(status === 200 ? body.partners : 'failed');
-    });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
-  }, []);
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
+    setF((x) => ({ ...x, [k]: v }));
+    const field = k === 'paidThrough' ? 'paidUntil' : k;
+    setErrors(({ [field]: _gone, ...rest }) => rest);
+    if (k === 'contactEmail') setTaken(undefined);
+  };
 
   useEffect(() => {
     if (focus) focusHeading(heading.current);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
   }, []);
 
-  const price = francs(f.price);
-  const priceOk = price === null || (Number.isInteger(price) && price >= 1);
-  const paidUntilPast = imported && !once && DATE.test(f.paidUntil) && f.paidUntil <= today();
-  const shown = ['companyName', 'contactName', 'contactEmail', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'partnerId', 'message', 'notes'];
+  useEffect(() => {
+    if (choosing) form.current?.querySelector<HTMLElement>('[name="partnerId"]')?.focus();
+  }, [choosing]);
 
-  const submit = async (e: Event) => {
+  const company = f.companyName.trim();
+  const contact = f.contactName.trim();
+  const email = f.contactEmail.trim();
+  const first = contact.split(/\s+/)[0];
+
+  /* ---------------------------------------------------------------- the partner */
+
+  const list = Array.isArray(partners) ? partners : [];
+  const named = partnersNamed(list, company);
+  const chosen = list.find((p) => p.id === f.partnerId);
+  // An empty list is not seeded yet: a partner made now would keep the seed from adding the real one.
+  const canMake = list.length > 0 && !named.length && PARTNER_ID.test(partnerIdFor(company));
+  const partner: Partner = chosen
+    ? { kind: 'use', partner: chosen }
+    : named.length === 1
+      ? { kind: 'use', partner: named[0]! }
+      : { kind: named.length ? 'ask' : canMake ? 'new' : 'later' };
+  // Refused as new because it exists: once it is found, there is nothing left to choose.
+  const using = partner.kind === 'use' ? partner.partner.id : null;
+  useEffect(() => {
+    if (using) setErrors(({ partnerId: _gone, ...rest }) => rest);
+  }, [using]);
+  const chooser = choosing || partner.kind === 'ask';
+
+  const partnerText = () => {
+    if (partners === 'failed') return 'The partners did not load. You can choose one later.';
+    if (!partners) return 'Loading the partners. You can also choose one later.';
+    if (partner.kind === 'later') return 'You can choose their partner later.';
+    if (partner.kind === 'new') return 'We’ll add them as a new partner.';
+    if (partner.kind === 'ask') return 'More than one partner has this name.';
+    const { name, logos, url, delisted } = partner.partner;
+    if (delisted) return `${name} is hidden, so this sponsorship will not show on the site.`;
+    const has = [logos.colour && 'logo', url && 'link'].filter(Boolean).join(' and ');
+    return has ? `We’ll use ${name}’s ${has}.` : `We’ll use ${name}. You can add their logo and link under Partners.`;
+  };
+
+  /* ---------------------------------------------------------------- what cannot be right */
+
+  const price = francs(f.pricePerMeetup);
+  const priceOk = price === null || (Number.isInteger(price) && price >= 1 && price <= 100_000);
+  const covered = once ? (meetups ?? []).filter((m) => f.eventIds.includes(m.id)) : [];
+  const lastMeetup = covered
+    .map((m) => m.date)
+    .sort()
+    .at(-1);
+  // As they are typed; a half-typed date says nothing until the form is sent.
+  const live: Record<string, string | false | undefined> = {
+    pricePerMeetup: once && !priceOk && 'Use a whole number, from 1 to 100’000.',
+    paidUntil: imported && !once && isRealDay(f.startedAt) && isRealDay(f.paidThrough) && f.paidThrough < f.startedAt && PAID_BEFORE_START,
+    startedAt: imported && once && isRealDay(f.startedAt) && !!lastMeetup && f.startedAt > lastMeetup && STARTS_AFTER_MEETUPS,
+  };
+  const err = (field: string) => live[field] || errors[field];
+  const field = (name: string) => ({ name, invalid: !!err(name), error: err(name) || (name in live ? '' : undefined) });
+
+  const missing = (): Record<string, string> => ({
+    ...(company ? {} : { companyName: 'Add the company.' }),
+    ...(contact ? {} : { contactName: 'Add the contact’s name.' }),
+    ...(isEmail(email) ? {} : { contactEmail: email ? 'Check this email.' : 'Add the contact’s email.' }),
+    ...(partner.kind === 'ask' ? { partnerId: 'Choose a partner.' } : {}),
+    ...(once && !covered.length ? { eventIds: 'Choose at least one meetup.' } : {}),
+    ...(imported && !isRealDay(f.startedAt) ? { startedAt: f.startedAt ? CHECK_DAY : 'Add the day it started.' } : {}),
+    ...(imported && !once && !isRealDay(f.paidThrough) ? { paidUntil: f.paidThrough ? CHECK_DAY : 'Add the last day they paid for.' } : {}),
+  });
+
+  /* ---------------------------------------------------------------- what happens */
+
+  const summary = () => {
+    const needs = { ...missing(), ...Object.fromEntries(Object.entries(live).filter(([, v]) => v)) };
+    const LABEL: Record<string, string> = {
+      companyName: 'company',
+      contactName: 'contact name',
+      contactEmail: 'contact email',
+      partnerId: 'partner',
+      eventIds: 'meetups',
+      pricePerMeetup: 'price',
+      startedAt: 'start date',
+      paidUntil: 'last day paid',
+    };
+    const open = FIELDS.filter((k) => k in needs).map((k) => LABEL[k]);
+    if (open.length) return `Still needed: ${open.join(', ')}.`;
+    const tier = tierInfo(f.tier).name;
+    const pays = once ? bundleLabel(f.tier, covered.length, price) : feeLabel(f.tier, f.cycle);
+    const site =
+      partner.kind === 'use'
+        ? partner.partner.delisted
+          ? `${partner.partner.name} stays hidden on the site.`
+          : `The site shows them as ${partner.partner.name}.`
+        : partner.kind === 'new'
+          ? `The site shows them as ${company}, a new partner. Add their logo under Partners.`
+          : 'You choose their partner later.';
+    const last = once ? lastMeetup : f.paidThrough;
+    const overdue = last && last < today() ? ' That day has passed, so it shows as overdue.' : '';
+    return [
+      f.sendEmail ? `${contact} gets an email at ${email}.` : 'Nobody gets an email. You can send it later.',
+      imported
+        ? `${company} is a ${tier} from now on: ${pays}, paid through ${longDate(last!)}.${overdue}`
+        : `${company} signs online and pays ${pays} by card. Then they are a ${tier}.`,
+      site,
+    ].join(' ');
+  };
+  const button = () => {
+    if (!f.sendEmail) return 'Add without email';
+    if (imported) return first ? `Add and email ${first}` : 'Add and email';
+    return first ? `Send invitation to ${first}` : 'Send invitation';
+  };
+
+  /* ---------------------------------------------------------------- sending */
+
+  const refuse = (found: Record<string, string>) => {
+    setErrors(found);
+    if (found.partnerId) setChoosing(true);
+    if (found.notes || found.message) setExtra(true);
+    focusError();
+  };
+
+  const submit = (e: Event) => {
     e.preventDefault();
-    if (busy) return;
-    if (once && !priceOk) {
-      setError({ field: 'pricePerMeetup', message: 'Give the price per meetup in whole francs, or leave it empty for the list price.' });
-      return focusError();
-    }
-    setBusy(true);
-    setError(null);
-    const { status, body } = await post<{ sponsor?: AdminSponsorView; emailed?: number; sponsorId?: string }>(BASE, {
-      mode,
-      companyName: f.companyName,
-      contactName: f.contactName,
-      contactEmail: f.contactEmail,
-      tier: f.tier,
-      cycle: f.cycle,
-      eventIds: once ? f.eventIds : undefined,
-      pricePerMeetup: once ? price : undefined,
-      startedAt: imported ? f.startedAt : undefined,
-      paidUntil: imported && !once ? f.paidUntil : undefined,
-      message: f.sendEmail && f.message ? f.message : undefined,
-      ...(f.partner === NEW_PARTNER ? { newPartner: true } : f.partner ? { partnerId: f.partner } : {}),
-      notes: f.notes || undefined,
-      sendEmail: f.sendEmail,
+    void run(async () => {
+      setFailure('');
+      setTaken(undefined);
+      const found = missing();
+      if (Object.keys(found).length || Object.values(live).some(Boolean)) return refuse(found);
+      setErrors({});
+      const { status, body } = await post<{ sponsor?: AdminSponsorView; emailed?: number; sponsorId?: string; outcome?: string }>(BASE, {
+        mode,
+        companyName: company,
+        contactName: contact,
+        contactEmail: email,
+        tier: f.tier,
+        cycle: f.cycle,
+        eventIds: once ? covered.map((m) => m.id) : undefined,
+        pricePerMeetup: once ? price : undefined,
+        startedAt: imported ? f.startedAt : undefined,
+        paidUntil: imported && !once ? dayAfter(f.paidThrough) : undefined,
+        message: f.sendEmail && f.message ? f.message : undefined,
+        ...(partner.kind === 'use' ? { partnerId: partner.partner.id } : partner.kind === 'new' ? { newPartner: true } : {}),
+        notes: f.notes || undefined,
+        sendEmail: f.sendEmail,
+      });
+      if (status === 401) return onSignedOut();
+      if (status === 200 && body.sponsor) {
+        const sent = f.sendEmail ? (body.emailed ? ` ${contact} was emailed.` : ' The email was not sent. Send it again from Contacts.') : ' Nobody was emailed.';
+        return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${sent}`);
+      }
+      setTaken(body.sponsorId);
+      if (body.field && FIELDS.includes(body.field)) {
+        // Someone may have added this partner meanwhile: look again, so it is found.
+        if (body.field === 'partnerId') retry();
+        return refuse({ [body.field]: body.error ?? 'Check this.' });
+      }
+      // The same contact is never added twice: a second try finds what the first one saved.
+      const unknown = status === 0 || body.outcome === 'unknown' || body.error === UNKNOWN_WRITE;
+      setFailure(unknown ? 'We don’t know if this worked. Try again: nobody is added twice.' : (body.error ?? 'This did not work. Try again.'));
     });
-    setBusy(false);
-    if (status === 401) return onSignedOut();
-    if (status !== 200 || !body.sponsor) {
-      setError({ field: body.field, message: body.error ?? 'Could not add the sponsor.', sponsorId: body.sponsorId });
-      return focusError();
-    }
-    const email = f.sendEmail ? (body.emailed ? ` Emailed to ${f.contactEmail}.` : ' The email was not sent: resend the invitation from Contacts.') : ' No email sent.';
-    onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${email}`);
   };
 
   return (
@@ -125,168 +253,150 @@ export function AddSponsor({
       <div class="flex flex-col items-start gap-4">
         <TextButton onClick={onBack}>Back to sponsors</TextButton>
         <Heading id="h-add" size="subsection" focus={heading} class="scroll-mt-header">
-          {imported ? 'Import a running sponsorship' : 'Invite a sponsor'}
+          Add a sponsor
         </Heading>
-        <p class="m-0 max-w-reading text-compact text-ink-2">
-          {imported
-            ? 'For a sponsorship that already runs and was paid by bank transfer. It is recorded as active and paid until the date you give. The contact can sign in and switch to card later; nothing is charged before that date.'
-            : 'For a company that agreed to sponsor. The contact gets an email to sign in, sign the sponsorship agreement and pay by card. It starts with the first payment.'}
-        </p>
       </div>
       <form ref={form} class={cardClass('outline', 'lg')} noValidate onSubmit={submit}>
-        <ChipGroup
-          label="Add as"
+        <ChipGroup<AddMode>
+          label="How do they pay?"
           value={mode}
-          onChange={onMode}
+          onChange={(m) => {
+            setErrors({});
+            setFailure('');
+            onMode(m);
+          }}
           options={[
-            { value: 'invite', label: 'Invite (they pay online)' },
-            { value: 'import', label: 'Import (paid by bank transfer)' },
+            { value: 'invite', label: 'They will pay online' },
+            { value: 'import', label: 'They already paid us' },
           ]}
         />
-        <div class="grid grid-cols-auto-sm gap-4">
-          <TextField
-            label="Company"
-            name="companyName"
-            autoComplete="organization"
-            value={f.companyName}
-            invalid={!!err('companyName')}
-            error={err('companyName')}
-            onInput={(e) => set('companyName', inputValue(e))}
-          />
-          <TextField
-            label="Contact name"
-            name="contactName"
-            autoComplete="off"
-            value={f.contactName}
-            invalid={!!err('contactName')}
-            error={err('contactName')}
-            onInput={(e) => set('contactName', inputValue(e))}
-          />
-          <TextField
-            label="Contact email"
-            name="contactEmail"
-            type="email"
-            autoComplete="off"
-            value={f.contactEmail}
-            invalid={!!err('contactEmail')}
-            error={err('contactEmail')}
-            onInput={(e) => set('contactEmail', inputValue(e))}
-          />
-        </div>
-        {error?.sponsorId && (
-          <TextButton class="self-start" onClick={() => onOpen(error.sponsorId!)}>
-            Open the sponsor that has this contact
-          </TextButton>
-        )}
-        <SelectField
-          label={optional('Partner record')}
-          name="partnerId"
-          hint={
-            partners === 'failed'
-              ? 'The partner records did not load. You can link one later under Details.'
-              : 'Their record gives them their logo and link on the site. A new one is listed once the sponsorship runs; add the logo under Partners.'
-          }
-          value={f.partner}
-          invalid={!!err('partnerId')}
-          error={err('partnerId')}
-          onChange={(e) => set('partner', inputValue(e))}
-        >
-          <option value="">Not linked</option>
-          <option value={NEW_PARTNER}>Make a new record for this company</option>
-          {Array.isArray(partners) &&
-            partners.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.id})
-              </option>
-            ))}
-        </SelectField>
-        <ChipGroup label="Tier" value={f.tier} onChange={(v) => set('tier', v)} options={TIERS.map((t) => ({ value: t.key, label: t.name }))} />
-        <ChipGroup label="Billing" value={f.cycle} onChange={(v) => set('cycle', v)} options={CYCLES.map((c) => ({ value: c.key, label: cycleOption(f.tier, c.key) }))} />
-        {once && (
+        {mode !== 'new' && (
           <>
-            <MeetupPicker
-              meetups={meetups}
-              loadError={meetupsError}
-              value={f.eventIds}
-              onChange={(ids) => set('eventIds', ids)}
-              error={err('eventIds')}
-              hint="One payment covers every meetup chosen."
+            <div class="grid grid-cols-auto-sm gap-4">
+              <TextField label="Company" {...field('companyName')} autoComplete="off" maxLength={200} value={f.companyName} onInput={(e) => set('companyName', inputValue(e))} />
+              <TextField
+                label="Contact name"
+                {...field('contactName')}
+                autoComplete="off"
+                maxLength={200}
+                value={f.contactName}
+                onInput={(e) => set('contactName', inputValue(e))}
+              />
+              <TextField
+                label="Contact email"
+                {...field('contactEmail')}
+                type="email"
+                autoComplete="off"
+                maxLength={254}
+                value={f.contactEmail}
+                onInput={(e) => set('contactEmail', inputValue(e))}
+              />
+            </div>
+            {taken && (
+              <TextButton class="self-start" onClick={() => onOpen(taken)}>
+                Open that sponsorship
+              </TextButton>
+            )}
+            {company && (
+              <div class="flex flex-col items-start gap-3">
+                <p class="m-0 text-compact" aria-live="polite">
+                  {partnerText()}
+                </p>
+                {partners === 'failed' && <TextButton onClick={retry}>Load the partners again</TextButton>}
+                {list.length > 0 && !chooser && <TextButton onClick={() => setChoosing(true)}>Choose another</TextButton>}
+                {list.length > 0 && chooser && (
+                  <SelectField
+                    label="Partner"
+                    {...field('partnerId')}
+                    class="w-full max-w-form"
+                    value={partner.kind === 'use' ? partner.partner.id : ''}
+                    onChange={(e) => set('partnerId', inputValue(e))}
+                  >
+                    {named.length !== 1 && (
+                      <option value="">{partner.kind === 'ask' || named.length ? 'Choose a partner' : canMake ? `New partner: ${company}` : 'Choose later'}</option>
+                    )}
+                    {list.map(partnerOption)}
+                  </SelectField>
+                )}
+              </div>
+            )}
+            <ChipGroup label="Tier" value={f.tier} onChange={(v) => set('tier', v)} options={TIERS.map((t) => ({ value: t.key, label: t.name }))} />
+            <ChipGroup
+              label="How often do they pay?"
+              value={f.cycle}
+              onChange={(v) => set('cycle', v)}
+              options={CYCLES.map((c) => ({ value: c.key, label: cycleOption(f.tier, c.key) }))}
             />
-            <TextField
-              label={optional('Price per meetup (CHF)')}
-              hint={
-                f.eventIds.length && priceOk ? `${bundleLabel(f.tier, f.eventIds.length, price)}.` : `Leave it empty for the list price, ${chf(fee(f.tier, 'once'))} per meetup.`
-              }
-              name="pricePerMeetup"
-              inputMode="numeric"
-              placeholder={listPrice(f.tier)}
-              value={f.price}
-              invalid={!!err('pricePerMeetup')}
-              error={err('pricePerMeetup')}
-              onInput={(e) => set('price', inputValue(e))}
-              class="max-w-xs"
-            />
+            {once && (
+              <>
+                <MeetupPicker meetups={meetups} loadError={meetupsError} value={f.eventIds} onChange={(ids) => set('eventIds', ids)} error={err('eventIds')} />
+                <TextField
+                  label={optional('Price per meetup (CHF)')}
+                  hint={`Empty means the list price, ${chf(fee(f.tier, 'once'))}.`}
+                  {...field('pricePerMeetup')}
+                  inputMode="numeric"
+                  placeholder={listPrice(f.tier)}
+                  value={f.pricePerMeetup}
+                  onInput={(e) => set('pricePerMeetup', inputValue(e))}
+                  class="max-w-xs"
+                />
+              </>
+            )}
+            {imported && (
+              <div class="grid grid-cols-auto-sm gap-4">
+                <TextField
+                  label="Started on"
+                  type="date"
+                  {...field('startedAt')}
+                  min="2000-01-01"
+                  max={once ? lastMeetup : '2099-12-31'}
+                  value={f.startedAt}
+                  onInput={(e) => set('startedAt', inputValue(e))}
+                />
+                {!once && (
+                  <TextField
+                    label="Last day they paid for"
+                    type="date"
+                    {...field('paidUntil')}
+                    min={isRealDay(f.startedAt) ? f.startedAt : '2000-01-01'}
+                    max="2099-12-30"
+                    value={f.paidThrough}
+                    onInput={(e) => set('paidThrough', inputValue(e))}
+                  />
+                )}
+              </div>
+            )}
+            <details open={extra} onToggle={(e) => setExtra(e.currentTarget.open)}>
+              <summary class="cursor-pointer py-2.5 text-compact font-bold">{f.sendEmail ? 'Add a note or message' : 'Add a note'}</summary>
+              <div class="flex flex-col gap-4 pt-2">
+                <TextArea label={optional('Note for the board')} {...field('notes')} rows={2} maxLength={4000} value={f.notes} onInput={(e) => set('notes', inputValue(e))} />
+                {f.sendEmail && (
+                  <TextArea
+                    label={optional('Message in the email')}
+                    {...field('message')}
+                    rows={3}
+                    maxLength={2000}
+                    value={f.message}
+                    onInput={(e) => set('message', inputValue(e))}
+                  />
+                )}
+              </div>
+            </details>
+            <Checkbox label="Email the contact now" checked={f.sendEmail} onChange={(e) => set('sendEmail', inputChecked(e))} />
+            <div class={cardClass('filled', 'md')}>
+              <p class="m-0 text-compact font-bold">What happens next</p>
+              <p class="m-0 text-compact break-words" aria-live="polite" aria-atomic="true">
+                {summary()}
+              </p>
+            </div>
+            {failure && <Notice kind="error">{failure}</Notice>}
+            <div class="flex flex-wrap">
+              <SubmitButton busy={busy} grow>
+                {busy ? 'Saving…' : button()}
+              </SubmitButton>
+            </div>
           </>
         )}
-        {imported && (
-          <div class="grid grid-cols-auto-sm gap-4">
-            <TextField
-              label="Started on"
-              type="date"
-              name="startedAt"
-              value={f.startedAt}
-              invalid={!!err('startedAt')}
-              error={err('startedAt')}
-              onInput={(e) => set('startedAt', inputValue(e))}
-            />
-            {!once && (
-              <TextField
-                label="Paid until (the first day not paid for)"
-                type="date"
-                name="paidUntil"
-                value={f.paidUntil}
-                invalid={!!err('paidUntil')}
-                error={err('paidUntil')}
-                onInput={(e) => set('paidUntil', inputValue(e))}
-              />
-            )}
-          </div>
-        )}
-        {imported && !once && (
-          <p class="m-0 text-compact text-ink-2" aria-live="polite">
-            {paidUntilPast
-              ? 'The paid until day has passed: it shows as overdue straight away.'
-              : DATE.test(f.paidUntil)
-                ? `Paid through ${longDate(lastDay(f.paidUntil))}.`
-                : 'The next payment is due on the paid until day.'}
-          </p>
-        )}
-        {imported && once && <p class="m-0 text-compact text-ink-2">A one-time sponsorship is paid through the day of its last meetup.</p>}
-        <TextArea label={optional('Notes for the board')} rows={2} value={f.notes} invalid={!!err('notes')} error={err('notes')} onInput={(e) => set('notes', inputValue(e))} />
-        <Checkbox
-          label={imported ? 'Email the contact that the sponsorship is now online' : 'Email the invitation to the contact'}
-          checked={f.sendEmail}
-          onChange={(e) => set('sendEmail', inputChecked(e))}
-        />
-        {f.sendEmail && (
-          <TextArea
-            label={optional('Message in the email')}
-            rows={3}
-            value={f.message}
-            invalid={!!err('message')}
-            error={err('message')}
-            onInput={(e) => set('message', inputValue(e))}
-          />
-        )}
-        {error && !shown.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
-        <div class="flex flex-wrap gap-3">
-          <SubmitButton busy={busy} grow>
-            {busy ? 'Saving…' : imported ? 'Add sponsor' : 'Send invitation'}
-          </SubmitButton>
-          <Button variant="secondary" grow onClick={onBack}>
-            Cancel
-          </Button>
-        </div>
       </form>
     </section>
   );

@@ -4,7 +4,7 @@
  * the back button or a link from Slack opens the same thing:
  *   /admin/sponsors                   the list: what needs action, status filters, search
  *   /admin/sponsors?id=<uuid>         one sponsor (sponsors-admin/SponsorDetail.tsx)
- *   /admin/sponsors?add=invite|import adding a sponsor (sponsors-admin/AddSponsor.tsx)
+ *   /admin/sponsors?add=new|invite|import  adding a sponsor (sponsors-admin/AddSponsor.tsx)
  * Built for a board member on a phone right after a call. API: /api/membership/admin/sponsors.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -18,12 +18,12 @@ import type { Status } from '@zurichjs/sponsorship';
 import { shortDate } from '../../server/dates.ts';
 import { api } from './admin-api.ts';
 import { TextButton } from './forms/shared.tsx';
-import { AddSponsor } from './sponsors-admin/AddSponsor.tsx';
+import { AddSponsor, type AddMode } from './sponsors-admin/AddSponsor.tsx';
 import { FeeSettings } from './sponsors-admin/fees.tsx';
 import { SponsorDetail } from './sponsors-admin/SponsorDetail.tsx';
 import { AttentionBadge, BASE, PAGE, STATUSES, STATUS_LABEL, StatusBadge, focusHeading, follow, inputValue, type Row } from './sponsors-admin/shared.tsx';
 
-type View = { kind: 'list' } | { kind: 'detail'; id: string } | { kind: 'add'; mode: 'invite' | 'import' };
+type View = { kind: 'list' } | { kind: 'detail'; id: string } | { kind: 'add'; mode: AddMode };
 
 const hrefFor = (v: View) => (v.kind === 'detail' ? `${PAGE}?id=${encodeURIComponent(v.id)}` : v.kind === 'add' ? `${PAGE}?add=${v.mode}` : PAGE);
 
@@ -32,7 +32,7 @@ function readView(): View {
   const id = p.get('id');
   if (id) return { kind: 'detail', id };
   const add = p.get('add');
-  if (add === 'invite' || add === 'import') return { kind: 'add', mode: add };
+  if (add === 'new' || add === 'invite' || add === 'import') return { kind: 'add', mode: add };
   return { kind: 'list' };
 }
 
@@ -134,7 +134,7 @@ export function SponsorsAdmin({ onSignedOut }: { onSignedOut: () => void }) {
           void load();
         }}
         onOpen={(id) => go({ kind: 'detail', id })}
-        onAdd={(mode) => go({ kind: 'add', mode })}
+        onAdd={() => go({ kind: 'add', mode: 'new' })}
       />
       <FeeSettings onSignedOut={onSignedOut} />
     </div>
@@ -170,7 +170,7 @@ function SponsorList({
   error: string;
   onRetry: () => void;
   onOpen: (id: string) => void;
-  onAdd: (mode: 'invite' | 'import') => void;
+  onAdd: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -190,11 +190,8 @@ function SponsorList({
           Sponsors
         </Heading>
         <div class="flex w-full flex-wrap gap-3 md:w-auto">
-          <Button variant="primary" grow href={`${PAGE}?add=invite`} external={false} onClick={(e) => follow(e, () => onAdd('invite'))}>
-            Invite a sponsor
-          </Button>
-          <Button variant="secondary" grow href={`${PAGE}?add=import`} external={false} onClick={(e) => follow(e, () => onAdd('import'))}>
-            Import a running sponsorship
+          <Button variant="primary" grow href={`${PAGE}?add=new`} external={false} onClick={(e) => follow(e, onAdd)}>
+            Add a sponsor
           </Button>
         </div>
       </div>

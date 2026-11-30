@@ -8,6 +8,7 @@ import {
   fromLookupKey,
   memoryStore,
   priceLookupKey,
+  samePartnerName,
   bundleLabel,
   DuplicateContact,
   TIERS,
@@ -153,5 +154,28 @@ describe('memory store', () => {
     for (const id of [a.id, b.id])
       expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
     expect(summaries.get(a.id)?.latestLogo?.filename).toBe('new.png');
+  });
+});
+
+describe('partner names', () => {
+  it('match without case, accents, spaces, punctuation and a closing AG, GmbH or SA', () => {
+    for (const [a, b] of [
+      ['GetYourGuide', 'Get Your Guide AG'],
+      ['Novu', 'NOVU GmbH'],
+      ['SAE Institute Zürich', 'sae institute zurich'],
+      ['Orbiz Josef S.A.', 'Orbiz-Josef'],
+      ['日本', '日本 AG'],
+    ] as const)
+      expect(samePartnerName(a, b), `${a} / ${b}`).toBe(true);
+    for (const [a, b] of [
+      ['FIN', 'Trust FIN GmbH'],
+      ['FIN', 'Finnair'],
+      ['SA', 'AG'],
+      ['Visa', 'Vi'],
+      ['日本', '中国'],
+      ['', ''],
+      ['!', '?'],
+    ] as const)
+      expect(samePartnerName(a, b), `${a} / ${b}`).toBe(false);
   });
 });

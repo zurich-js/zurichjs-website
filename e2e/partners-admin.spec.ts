@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { groupPartners, type Partner } from '../packages/events/src/index.ts';
 
 /**
  * The board's partners (/admin/partners, PartnersAdmin.tsx). The static server has no API: it is mocked
@@ -16,6 +17,7 @@ const partner = (over: Body = {}) => ({
   tier: null,
   current: true,
   delisted: false,
+  locked: false,
   description: null,
   blurb: null,
   allowReferrer: false,
@@ -34,7 +36,13 @@ const LOGO = { id: 'l-1', filename: 'acme.svg', bytes: 900, src: '/api/partner-l
 /** The admin area signed in, over an in-memory list. Answers what was sent to the API. */
 async function mock(page: Page, { partners = [partner()] as Body[], sponsorships = [] as Body[], meetups = true } = {}) {
   const sent: { path: string; body: Body }[] = [];
-  const fail = { next: false };
+  /** The next write fails, is saved without an answer, or meets a session that ended. */
+  const fail = { next: false, drop: false, expired: false };
+  const groups = () => {
+    const { sponsorsByTier: _tiers, ...lists } = groupPartners(partners as unknown as Partner[]);
+    const all = { ...lists, hidden: partners.filter((p) => p.delisted), notSetUp: [] };
+    return Object.entries(all).map(([key, members]) => ({ key, members }));
+  };
   await page.route('**/api/membership/admin/session', (r) => r.fulfill({ json: { ok: true, signedIn: true } }));
   await page.route('**/api/partner-logo/*', (r) => r.fulfill({ contentType: 'image/svg+xml', body: SVG }));
   await page.route('**/api/membership/admin/meetups', (r) =>
@@ -43,8 +51,9 @@ async function mock(page: Page, { partners = [partner()] as Body[], sponsorships
           json: {
             ok: true,
             meetups: [
-              { slug: 'nov', title: 'November meetup', date: '2026-11-12', location: 'Acme Labs, Zürich' },
-              { slug: 'sep', title: 'September meetup', date: '2026-09-10', location: 'GetYourGuide' },
+              { slug: 'nov', title: 'November meetup', date: '2026-11-12', location: 'Acme Labs, Zürich', ownHosts: false, ownSupporters: false },
+              { slug: 'sep', title: 'September meetup', date: '2026-09-10', location: 'GetYourGuide', ownHosts: false, ownSupporters: false },
+              { slug: 'aug', title: 'August meetup', date: '2026-08-13', location: 'Acme Labs', ownHosts: true, ownSupporters: true },
             ],
           },
         })
@@ -54,21 +63,36 @@ async function mock(page: Page, { partners = [partner()] as Body[], sponsorships
     const req = r.request();
     const [id, part] = new URL(req.url()).pathname.slice(API.length + 1).split('/');
     const found = partners.find((p) => p.id === id);
-    if (req.method() === 'GET') return r.fulfill({ json: id ? { ok: true, partner: found, sponsorships } : { ok: true, partners } });
+    if (req.method() === 'GET') return r.fulfill({ json: id ? { ok: true, partner: found, sponsorships } : { ok: true, partners, groups: groups(), open: {} } });
+    if (fail.expired) return r.fulfill({ status: 401, json: { ok: false, error: 'Sign in to the admin area.' } });
     if (fail.next) {
       fail.next = false;
       return r.fulfill({ status: 500, json: { ok: false, error: 'Could not save the partner. Try again.' } });
     }
+    if (part === 'logos' && !req.postData()?.includes('<svg')) return r.fulfill({ status: 400, json: { ok: false, error: 'Upload the logo as SVG, PNG or WebP.', field: 'file' } });
     if (part === 'logos') {
       found!.logos = { colour: LOGO, mono: null };
       return r.fulfill({ json: { ok: true, partner: found } });
     }
     const body = req.postDataJSON() as Body;
     sent.push({ path: req.url(), body });
-    if (found) Object.assign(found, body);
+    const same = !found && partners.find((p) => p.name === body.name);
+    if (same) return r.fulfill({ status: 409, json: { ok: false, error: 'There already.', field: 'name', partner: { id: same.id, name: same.name }, same: true } });
+    if (found && body.updatedAt !== found.updatedAt)
+      return r.fulfill({ status: 409, json: { ok: false, error: 'Someone else changed this partner. Reload to see it.', stale: true } });
+    if (found) Object.assign(found, body, { updatedAt: new Date(Date.parse(found.updatedAt as string) + 1).toISOString() });
     else partners.push(partner({ url: null, venueNames: [], current: false, ...body, id: 'acme-labs' }));
+    if (fail.drop) {
+      fail.drop = false;
+      return r.abort('connectionreset');
+    }
     return r.fulfill({ json: { ok: true, partner: found ?? partners.at(-1) } });
   });
+  await page.route('**/api/membership/admin/login', (r) => {
+    fail.expired = false;
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/membership/admin/logout', (r) => r.fulfill({ json: { ok: true } }));
   return { sent, fail };
 }
 
@@ -183,7 +207,7 @@ test('how they are shown is one choice, and a running sponsorship makes it', asy
   await page.unrouteAll();
   const running = await mock(page, {
     partners: [partner({ id: 'acme', name: 'Acme', kinds: ['sponsor'], current: false })],
-    sponsorships: [{ id: 's-1', companyName: 'Acme GmbH', status: 'active', tierName: 'Builder' }],
+    sponsorships: [{ id: 's-1', companyName: 'Acme GmbH', status: 'active', tierName: 'Builder', ran: true }],
   });
   await page.goto('/admin/partners?id=acme');
   await expect(page.getByText('They are a current supporter while their sponsorship runs.')).toBeVisible();
@@ -191,9 +215,10 @@ test('how they are shown is one choice, and a running sponsorship makes it', asy
   await expect(page.getByLabel('Sponsorship tier (optional)')).toHaveCount(0);
   await page.getByRole('button', { name: 'Hide them instead' }).click();
   await page.getByRole('button', { name: 'Show them again' }).click();
+  await page.getByLabel('Website (optional)').fill('acme.example');
   await page.getByRole('button', { name: 'Save details' }).click();
   await expect(page.getByText('Saved. The site shows it after a few minutes.')).toBeVisible();
-  for (const key of ['current', 'delisted', 'tier']) expect(running.sent[0]!.body).not.toHaveProperty(key);
+  expect(Object.keys(running.sent[0]!.body)).toEqual(['url', 'updatedAt']);
   await page.getByRole('button', { name: 'Hide them instead' }).click();
   await page.getByRole('button', { name: 'Save details' }).click();
   await expect(setup(page)).toContainText('This partner is hidden.');
@@ -203,7 +228,7 @@ test('how they are shown is one choice, and a running sponsorship makes it', asy
 test('an invited sponsor has nothing to choose before the sponsorship starts', async ({ page }) => {
   const { sent } = await mock(page, {
     partners: [partner({ id: 'acme', name: 'Acme', kinds: [], url: null, current: false, venueNames: [] })],
-    sponsorships: [{ id: 's-1', companyName: 'Acme GmbH', status: 'pending', tierName: 'Builder' }],
+    sponsorships: [{ id: 's-1', companyName: 'Acme GmbH', status: 'pending', tierName: 'Builder', ran: false }],
   });
   await page.goto('/admin/partners?id=acme');
   await expect(setup(page)).toContainText('Shown as a sponsor once their sponsorship starts.');
@@ -236,7 +261,7 @@ test('a failed save keeps what was typed, and leaving without saving asks first'
   await expect(page).toHaveURL(/id=getyourguide/);
   await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
   await page.getByRole('link', { name: 'Sponsors', exact: true }).click();
-  await expect.poll(() => asked).toEqual(['confirm', 'confirm', 'beforeunload']);
+  await expect.poll(() => asked).toEqual(['confirm', 'confirm', 'confirm']);
   await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
 
   await page.getByRole('button', { name: 'Save details' }).dblclick();
@@ -272,21 +297,256 @@ test('a details save while a logo uploads keeps both', async ({ page }) => {
   await expect(page.getByRole('img', { name: 'Colour logo of GetYourGuide Zürich' })).toBeVisible();
 });
 
-test('the hover colour is one picker, and one button removes it', async ({ page }) => {
+test('the hover colour is saved with the rest, so leaving or saving one never loses the other', async ({ page }) => {
   const { sent } = await mock(page, { partners: [partner({ logos: { colour: LOGO, mono: null } })] });
   await page.goto('/admin/partners?id=getyourguide');
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(1);
   await page.getByRole('button', { name: 'Add a hover colour' }).click();
   const picker = page.locator('input[type="color"]');
   await expect(picker).toBeFocused();
   await expect(page.getByText('Hover colour: #000000')).toBeVisible();
   await picker.fill('#635bff');
-  await expect(page.getByText('Hover colour: #635bff')).toBeVisible();
+  await expect(page.getByText('You have changes that are not saved.')).toBeVisible();
+  await page.getByLabel('Website (optional)').fill('gyg.example');
   expect(await axe(page)).toEqual([]);
-  await page.getByRole('button', { name: 'Save hover colour' }).click();
-  await expect(page.getByText('Hover colour saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText('Saved. The site shows it after a few minutes.')).toBeVisible();
+  await expect(page.getByText('You have changes that are not saved.')).toHaveCount(0);
   await page.getByRole('button', { name: 'Remove hover colour' }).click();
   await expect(page.getByText('No hover colour.')).toBeVisible();
-  expect(sent.map((s) => s.body)).toEqual([{ logoBackground: '#635bff' }, { logoBackground: null }]);
+  await expect(page.getByText('You have changes that are not saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect.poll(() => sent.map(({ body: { updatedAt: _seen, ...changes } }) => changes)).toEqual([{ url: 'gyg.example', logoBackground: '#635bff' }, { logoBackground: '' }]);
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText('There is nothing to save.')).toBeVisible();
+  expect(sent).toHaveLength(2);
+});
+
+test('a refused logo says why, and the next file can be chosen at once', async ({ page }) => {
+  await mock(page);
+  await page.goto('/admin/partners?id=getyourguide');
+  const input = page.locator('input[type="file"]').first();
+  await input.focus();
+  await input.setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 0xff]) });
+  const error = page.getByText('Upload the logo as SVG, PNG or WebP.');
+  await expect(error).toBeVisible();
+  // Announced: in a live region that was there before.
+  await expect(page.locator('[aria-live]').filter({ has: error })).toHaveCount(1);
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toBeFocused();
+  expect(await axe(page)).toEqual([]);
+  await input.setInputFiles({ name: 'g.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(SVG) });
+  await expect(page.getByRole('img', { name: 'Colour logo of GetYourGuide' })).toBeVisible();
+  await expect(error).toHaveCount(0);
+});
+
+test('two tabs: only what changed is sent, a save of an old partner is refused, and Reload brings both together', async ({ page, context }) => {
+  const partners = [partner({ kinds: ['sponsor'] })];
+  const { sent } = await mock(page, { partners });
+  const other = await context.newPage();
+  await mock(other, { partners });
+  await page.goto('/admin/partners?id=getyourguide');
+  await other.goto('/admin/partners?id=getyourguide');
+  await option(other, 'Hidden').check();
+  await other.getByRole('button', { name: 'Save details' }).click();
+  await expect(setup(other)).toContainText('This partner is hidden.');
+
+  await page.getByLabel('Website (optional)').fill('gyg.example');
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByRole('alert')).toContainText('Someone else changed this partner. Reload to see it.');
+  await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
+  expect(partners[0]).toMatchObject({ delisted: true, url: 'https://www.getyourguide.com/' });
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect(option(page, 'Hidden')).toBeChecked();
+  await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
+  await expect(page.getByText('This is the latest. Save to add your changes.')).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText('Saved. The site shows it after a few minutes.')).toBeVisible();
+  expect(Object.keys(sent.at(-1)!.body)).toEqual(['url', 'updatedAt']);
+  expect(partners[0]).toMatchObject({ delisted: true, url: 'gyg.example' });
+
+  // The same field in both: said before it is replaced.
+  await other.getByLabel('Website (optional)').fill('theirs.example');
+  await other.getByRole('button', { name: 'Save details' }).click();
+  await other.getByRole('button', { name: 'Reload' }).click();
+  await expect(other.getByText('You both changed the website. Saving replaces theirs.')).toBeVisible();
+});
+
+test('a dropped answer on Add, then Add again: one partner, and it opens', async ({ page }) => {
+  const { fail } = await mock(page, { partners: [partner()] });
+  await page.goto('/admin/partners?add=1');
+  await page.getByLabel('Name', { exact: true }).fill('Acme Labs');
+  await option(page, 'Community').check();
+  await option(page, 'Past supporter').check();
+  fail.drop = true;
+  await page.getByRole('button', { name: 'Add partner' }).click();
+  await expect(page.getByRole('alert')).toHaveText('We don’t know if this worked. Try again: nobody is added twice.');
+  await page.getByRole('button', { name: 'Add partner' }).click();
+  await expect(page.getByRole('heading', { name: 'Acme Labs' })).toBeFocused();
+  await expect(page.getByText('Acme Labs is added.')).toBeVisible();
+  await page.goto('/admin/partners');
+  await expect(page.getByRole('link', { name: 'Acme Labs' })).toHaveCount(1);
+});
+
+test('a new partner’s answers survive a reload, going back and an expired session, and are forgotten when left', async ({ page }) => {
+  const { fail, sent } = await mock(page, { partners: [partner()] });
+  const name = page.getByLabel('Name', { exact: true });
+  const filled = async () => {
+    await expect(name).toHaveValue('Acme Labs');
+    await expect(page.getByLabel('Website (optional)')).toHaveValue('acme.example');
+    await expect(option(page, 'Community')).toBeChecked();
+    await expect(option(page, 'Past supporter')).toBeChecked();
+    await expect(page.getByText('We kept what you typed.')).toBeVisible();
+  };
+  await page.goto('/admin/partners');
+  await page.getByRole('link', { name: 'Add a partner' }).click();
+  await name.fill('Acme Labs');
+  await page.getByLabel('Website (optional)').fill('acme.example');
+  await option(page, 'Community').check();
+  await option(page, 'Past supporter').check();
+  await page.reload();
+  await filled();
+  expect(await axe(page)).toEqual([]);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Partners', exact: true })).toBeFocused();
+  await page.goForward();
+  await filled();
+  fail.expired = true;
+  await page.getByRole('button', { name: 'Add partner' }).click();
+  await expect(page.getByText('Your session ended. Enter the admin password to go on.')).toBeVisible();
+  await page.getByLabel('Password').fill('x');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await filled();
+
+  // Not into another form.
+  await page.goto('/admin/partners?id=getyourguide');
+  await expect(name).toHaveValue('GetYourGuide');
+  await expect(page.getByText('We kept what you typed.')).toHaveCount(0);
+  await page.goto('/admin/partners?add=1');
+  await filled();
+  await page.getByRole('button', { name: 'Start again' }).click();
+  await expect(name).toHaveValue('');
+  await name.fill('Acme Labs');
+
+  // Left on purpose, and signing out: asked first, then gone.
+  const asked: boolean[] = [];
+  page.on('dialog', (d) => void (asked.push(true), asked.length === 1 ? d.dismiss() : d.accept()));
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(name).toHaveValue('Acme Labs');
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await page.getByRole('link', { name: 'Add a partner' }).click();
+  await expect(name).toHaveValue('');
+  await name.fill('Acme Labs');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  expect(asked).toHaveLength(3);
+  await page.reload();
+  await expect(name).toHaveValue('');
+  expect(sent).toEqual([]);
+});
+
+test('an edited partner keeps what was typed over a reload and an expired session', async ({ page }) => {
+  const { fail } = await mock(page);
+  await page.goto('/admin/partners?id=getyourguide');
+  await page.getByLabel('Website (optional)').fill('gyg.example');
+  await page.reload();
+  await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
+  fail.expired = true;
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await page.getByLabel('Password').fill('x');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByLabel('Website (optional)')).toHaveValue('gyg.example');
+  await page.getByRole('button', { name: 'Start again' }).click();
+  await expect(page.getByLabel('Website (optional)')).toHaveValue('https://www.getyourguide.com/');
+});
+
+test('meetups are browsed with the keyboard, added with a button, and one not added yet stops Save', async ({ page }) => {
+  const { sent } = await mock(page, { partners: [partner({ kinds: ['sponsor'], supportedEvents: [{ event: 'aug', role: 'sponsor' }] })] });
+  await page.goto('/admin/partners?id=getyourguide');
+  await expect(page.getByText('This meetup has its own supporters in Sanity. It does not show this one.')).toBeVisible();
+  const list = page.getByLabel('Add a meetup');
+  await expect(list.locator('option')).toHaveText(['Choose a meetup', 'November meetup, 12th November 2026', 'September meetup, 10th September 2026']);
+  await list.focus();
+  await page.keyboard.type('Sep');
+  await expect(list).toHaveValue('sep');
+  await expect(page.getByLabel('Role at September meetup')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText('Add this meetup, or choose none.')).toBeVisible();
+  await expect(list).toBeFocused();
+  expect(sent).toEqual([]);
+  expect(await axe(page)).toEqual([]);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Role at September meetup')).toBeFocused();
+  await page.getByLabel('Role at September meetup').selectOption('food');
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect
+    .poll(() => sent.at(-1)?.body.supportedEvents)
+    .toEqual([
+      { event: 'aug', role: 'sponsor' },
+      { event: 'sep', role: 'food' },
+    ]);
+});
+
+test('a withdrawn partner is hidden, with the reason, and cannot be shown again here', async ({ page }) => {
+  await mock(page, { partners: [partner({ id: 'ginetta', name: 'Ginetta', current: false, delisted: true, locked: true })] });
+  await page.goto('/admin/partners');
+  await expect(page.getByRole('region', { name: 'Hidden' }).getByRole('link', { name: 'Ginetta' })).toBeVisible();
+  await page.getByRole('link', { name: 'Ginetta' }).click();
+  await expect(page.getByText('Hidden. ZurichJS stopped showing them, and only a developer can bring them back.')).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Show them again' })).toHaveCount(0);
+});
+
+test('the list is grouped as the site groups it', async ({ page }) => {
+  await mock(page, {
+    partners: [
+      partner({ id: 'both', name: 'Both', kinds: ['sponsor', 'venue'], current: false }),
+      partner({ id: 'conf', name: 'Conf', kinds: ['conference'] }),
+      partner({ id: 'old', name: 'Old host', current: false }),
+    ],
+  });
+  await page.goto('/admin/partners');
+  const names = (group: string) => page.getByRole('region', { name: group, exact: true }).getByRole('link');
+  await expect(names('Hosts, food and drinks')).toHaveText(['Both', 'Old host']);
+  await expect(names('Conferences')).toHaveText(['Conf']);
+  await expect(names('Past sponsors')).toHaveText(['Both']);
+  await expect(page.getByRole('region', { name: 'Current sponsors' })).toHaveCount(0);
+  expect(await axe(page)).toEqual([]);
+});
+
+test('before the list is set up, adding is off and says why', async ({ page }) => {
+  await mock(page, { partners: [] });
+  await page.goto('/admin/partners');
+  const why = page.getByText('The partner list is not set up yet, so you cannot add a partner.');
+  await expect(why).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add a partner' })).toBeDisabled();
+  await page.goto('/admin/partners?add=1');
+  await expect(why).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add partner' })).toHaveCount(0);
+});
+
+test('Enter in a field never adds a partner with answers missing', async ({ page }) => {
+  const { sent } = await mock(page);
+  await page.goto('/admin/partners?add=1');
+  await page.getByLabel('Name', { exact: true }).fill('Acme Labs');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Choose at least one.')).toBeVisible();
+  await option(page, 'Sponsor').check();
+  await page.getByLabel('Website (optional)').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Choose how they are shown.')).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('Sponsor taken away: the tier goes with it, and the form says so', async ({ page }) => {
+  const { sent } = await mock(page, { partners: [partner({ kinds: ['sponsor', 'venue'], tier: 'builder', current: false })] });
+  await page.goto('/admin/partners?id=getyourguide');
+  await option(page, 'Sponsor').uncheck();
+  await expect(page.getByText('Saving removes their Community Builder tier.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect.poll(() => sent.at(-1)?.body).toMatchObject({ kinds: ['venue'], tier: null });
 });
 
 test('without the meetups the host name can still be saved, and setup does not claim it is done', async ({ page }) => {

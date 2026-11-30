@@ -12,6 +12,7 @@ const partner = (over: Partial<PartnerView> = {}): PartnerView => ({
   tier: null,
   current: false,
   delisted: false,
+  locked: false,
   description: null,
   blurb: null,
   allowReferrer: false,
@@ -25,11 +26,11 @@ const partner = (over: Partial<PartnerView> = {}): PartnerView => ({
   ...over,
 });
 const logo = { colour: { src: '/l.svg' } as PartnerView['logos']['colour'], mono: null };
-const is = (...statuses: Status[]) => statuses.map((status) => ({ status }));
+const is = (...statuses: Status[]) => statuses.map((status) => ({ status, ran: status !== 'pending' }));
 const meetups = [
-  { slug: 'sep', title: 'September', date: null, location: 'novu ag, Zürich' },
-  { slug: 'oct', title: 'October', date: null, location: 'Renovus' },
-  { slug: 'nov', title: 'November', date: null, location: null },
+  { slug: 'sep', title: 'September', date: null, location: 'novu ag, Zürich', ownHosts: false, ownSupporters: false },
+  { slug: 'oct', title: 'October', date: null, location: 'Renovus', ownHosts: false, ownSupporters: false },
+  { slug: 'nov', title: 'November', date: null, location: null, ownHosts: false, ownSupporters: false },
 ];
 const published = { meetups, failed: false };
 
@@ -49,6 +50,9 @@ describe('how a partner is shown', () => {
     expect(decidedBy([], is('pending'))).toBe('waiting');
     expect(decidedBy(['sponsor'], is('pending'))).toBeNull();
     expect(decidedBy([], [])).toBeNull();
+    // Ended before it ran: the site does not count it, and nothing is waiting any more.
+    expect(decidedBy(['sponsor'], [{ status: 'ended', ran: false }])).toBeNull();
+    expect(decidedBy([], [{ status: 'ended', ran: false }])).toBeNull();
     expect(shownNow(partner(), 'running')).toBe('current');
     expect(shownNow(partner({ current: true }), 'ended')).toBe('past');
     expect(shownNow(partner({ delisted: true }), 'running')).toBe('hidden');
@@ -67,13 +71,17 @@ describe('the meetups a host name matches', () => {
   const novu = partner({ id: 'novu', name: 'novu', kinds: ['venue'], venueNames: ['novu'] });
   it('are the ones the site makes them the host of', () => {
     expect(hostOf('novu', ['Novu AG'], meetups, [novu]).hosts.map((m) => m.slug)).toEqual(['sep']);
-    expect(hostOf('novu', ['novus'], meetups, [novu])).toEqual({ hosts: [], taken: [] });
+    expect(hostOf('novu', ['novus'], meetups, [novu])).toEqual({ hosts: [], taken: [], own: [] });
     expect(hostOf('novu', [], meetups, [novu]).hosts).toEqual([]);
   });
   it('are not the ones another partner is already the host of', () => {
     const r = hostOf('fin', ['novu'], meetups, [novu, partner()]);
     expect(r.hosts).toEqual([]);
     expect(r.taken).toMatchObject([{ slug: 'sep', by: { name: 'novu' } }]);
+  });
+  it('are not the ones with their own hosts in Sanity', () => {
+    const own = meetups.map((m) => ({ ...m, ownHosts: true }));
+    expect(hostOf('novu', ['novu'], own, [novu])).toMatchObject({ hosts: [], taken: [], own: [{ slug: 'sep' }] });
   });
   it('are listed by name, the first three', () => {
     expect(titles(meetups)).toBe('September, October, November');
@@ -96,6 +104,8 @@ describe('the setup list', () => {
     expect(open(host)).toEqual(['host']);
     expect(open({ ...host, venueNames: ['novu'] })).toEqual([]);
     expect(open({ ...host, supportedEvents: [{ event: 'sep', role: 'venue' }] })).toEqual([]);
+    const own = { meetups: meetups.map((m) => ({ ...m, ownSupporters: true })), failed: false };
+    expect(open({ ...host, supportedEvents: [{ event: 'sep', role: 'venue' }] }, null, own)).toEqual(['host']);
     // Never done because the meetups did not load.
     expect(open({ ...host, venueNames: ['novu'] }, null, { meetups: null, failed: true })).toEqual(['host']);
   });

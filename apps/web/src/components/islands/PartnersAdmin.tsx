@@ -3,25 +3,27 @@
  * sub-navigation: every sponsor, host and partner the site names, current and past
  * (docs/domains/partners/overview.md). Three views, each with its own address:
  *   /admin/partners             the list, grouped the way the site shows them
- *   /admin/partners?id=<id>     one partner: what is left to set up, its logo files, its hover colour, its details
+ *   /admin/partners?id=<id>     one partner: what is left to set up, its logo files, its details
  *   /admin/partners?add=1       a new partner
- * Leaving a view with unsaved changes asks first. The rules of the form are in partner-setup.ts.
+ * Unsaved changes are kept and asked about by admin-drafts.ts; the rules of the form are in partner-setup.ts.
  * API: /api/membership/admin/partners. The site is static: a change shows after the next rebuild.
  */
 import type { ComponentChildren, RefObject } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, FileField, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { PARTNER_KINDS, TIERS, samePartnerName, tierInfo, type LogoVariant, type PartnerKind, type Status, type Tier } from '@zurichjs/sponsorship';
-import type { PartnerView } from '../../server/partner-admin.ts';
-import { api, post } from './admin-api.ts';
+import type { PartnerGroup, PartnerView } from '../../server/partner-admin.ts';
+import { NOT_SEEDED } from '../../server/sponsor-input.ts';
+import { ADD_AGAIN, api, isUnknown, post } from './admin-api.ts';
+import { changedKeys, clearDraft, keepDraft, readDraft, rebase, same, stay, useDraft, useUnloadWarning, useUnsaved } from './admin-drafts.ts';
 import { SHOWN, SHOWN_LABEL, decidedBy, flagsOf, hasTier, hostOf, setupItems, shownNow, shownOf, titles, type Decided, type SetupItem, type Shown } from './partner-setup.ts';
 import { SupportedMeetups, usePublishedMeetups, type Published, type Supported } from './SupportedMeetups.tsx';
 import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from './forms/shared.tsx';
-import { Notice, STATUS_LABEL, focusHeading, follow, inputChecked, inputValue, type FieldError } from './sponsors-admin/shared.tsx';
+import { Notice, Restored, STATUS_LABEL, focusHeading, follow, inputChecked, inputValue, usePartners, type FieldError } from './sponsors-admin/shared.tsx';
 
 const BASE = '/api/membership/admin/partners';
 const PAGE = '/admin/partners';
@@ -44,43 +46,24 @@ function readView(): View {
   return id ? { kind: 'detail', id } : p.has('add') ? { kind: 'add' } : { kind: 'list' };
 }
 
-const LEAVE = 'Leave without saving? Your changes will be lost.';
-/** Tells the view above that a part of it has changes that are not saved. */
-type Mark = (part: string, unsaved: boolean) => void;
-function useUnsaved(mark: Mark, part: string, unsaved: boolean) {
-  useEffect(() => {
-    mark(part, unsaved);
-    return () => mark(part, false);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one part for the view's life; only the answer changes
-  }, [unsaved]);
-}
-
 export function PartnersAdmin({ onSignedOut }: { onSignedOut: () => void }) {
   const [view, setView] = useState<View>(() => readView());
   const [moved, setMoved] = useState(false);
   const [flash, setFlash] = useState('');
   const shown = useRef(view);
   shown.current = view;
-  const unsaved = useRef(new Set<string>());
-  const mark: Mark = (part, is) => void (is ? unsaved.current.add(part) : unsaved.current.delete(part));
-  const stay = () => unsaved.current.size > 0 && !window.confirm(LEAVE);
+  useUnloadWarning();
 
   useEffect(() => {
     const onPop = () => {
-      if (stay()) return window.history.pushState(null, '', hrefFor(shown.current));
+      // Going back from a new partner loses nothing: its draft comes back with it.
+      if (shown.current.kind !== 'add' && stay()) return window.history.pushState(null, '', hrefFor(shown.current));
       setFlash('');
       setMoved(true);
       setView(readView());
     };
-    const onUnload = (e: BeforeUnloadEvent) => {
-      if (unsaved.current.size > 0) e.preventDefault();
-    };
     window.addEventListener('popstate', onPop);
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      window.removeEventListener('beforeunload', onUnload);
-    };
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const go = (v: View, { notice = '', saved = false } = {}) => {
@@ -98,7 +81,6 @@ export function PartnersAdmin({ onSignedOut }: { onSignedOut: () => void }) {
         id={view.id}
         focus={moved}
         flash={flash}
-        mark={mark}
         onBack={() => go({ kind: 'list' })}
         onOpen={(id) => go({ kind: 'detail', id })}
         onSignedOut={onSignedOut}
@@ -108,9 +90,11 @@ export function PartnersAdmin({ onSignedOut }: { onSignedOut: () => void }) {
     return (
       <AddPartner
         focus={moved}
-        mark={mark}
         onBack={() => go({ kind: 'list' })}
-        onOpen={(id, nothingElse) => go({ kind: 'detail', id }, { saved: nothingElse })}
+        onOpen={(id, nothingElse) => {
+          if (nothingElse) clearDraft(ADD_DRAFT);
+          go({ kind: 'detail', id }, { saved: nothingElse });
+        }}
         onAdded={(p) => go({ kind: 'detail', id: p.id }, { notice: `${p.name} is added.`, saved: true })}
         onSignedOut={onSignedOut}
       />
@@ -132,37 +116,37 @@ function useArrival(focus: boolean, ready = true) {
 
 /* ------------------------------------------------------------------ the list */
 
-/** The groups of the list, in the order of the site's attention: who pays and hosts today, then partners, then the past. */
-const GROUPS: { title: string; intro: string; has: (p: PartnerView) => boolean }[] = [
-  { title: 'Current sponsors', intro: 'In colour on the home page. A higher tier is bigger.', has: (p) => !p.delisted && p.current && p.kinds.includes('sponsor') },
-  { title: 'Current hosts', intro: 'In colour on the home page, next to the sponsors.', has: (p) => !p.delisted && p.current && p.kinds.includes('venue') },
-  { title: 'Current partners', intro: 'In the first moving row on the home page.', has: (p) => !p.delisted && p.current },
-  { title: 'Not set up yet', intro: 'Added with a sponsor invitation. Shown while a sponsorship runs.', has: (p) => !p.delisted && p.kinds.length === 0 },
-  { title: 'Past', intro: 'In the second moving row on the home page.', has: (p) => !p.delisted },
-  { title: 'Hidden', intro: 'Only named on past meetups they hosted.', has: () => true },
-];
+/** The lists of the site (groupPartners in packages/events), and the partners in none of them. */
+const FIRST_ROW = 'In the first moving row on the home page.';
+const SECOND_ROW = 'In the second moving row on the home page.';
+const GROUP: Record<PartnerGroup['key'], { title: string; intro: string }> = {
+  currentSponsors: { title: 'Current sponsors', intro: 'In colour on the home page. A higher tier is bigger.' },
+  venues: { title: 'Hosts, food and drinks', intro: 'Current ones are in colour on the home page, past ones in the second moving row.' },
+  conferences: { title: 'Conferences', intro: FIRST_ROW },
+  communities: { title: 'Communities', intro: FIRST_ROW },
+  supporting: { title: 'Supporting partners', intro: FIRST_ROW },
+  notSetUp: { title: 'Not set up yet', intro: 'Added with a sponsor invitation. Shown while a sponsorship runs.' },
+  pastSponsors: { title: 'Past sponsors', intro: SECOND_ROW },
+  pastPartners: { title: 'Past partners', intro: SECOND_ROW },
+  hidden: { title: 'Hidden', intro: 'Only named on past meetups they hosted.' },
+};
 
 function PartnerList({ focus, onOpen, onAdd, onSignedOut }: { focus: boolean; onOpen: (id: string) => void; onAdd: () => void; onSignedOut: () => void }) {
-  const [partners, setPartners] = useState<PartnerView[] | null>(null);
+  const [loaded, setLoaded] = useState<{ partners: PartnerView[]; groups: PartnerGroup[] } | null>(null);
   const [error, setError] = useState('');
   const heading = useArrival(focus);
 
   useEffect(() => {
-    void api<{ partners: PartnerView[] }>(BASE).then(({ status, body }) => {
+    void api<{ partners: PartnerView[]; groups: PartnerGroup[] }>(BASE).then(({ status, body }) => {
       if (status === 401) return onSignedOut();
       if (status !== 200) return setError(body.error ?? 'Could not load the partners.');
-      setPartners(body.partners);
+      setLoaded(body);
     });
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once
   }, []);
 
-  // Each partner is listed once, in the first group that has it.
-  const rest = [...(partners ?? [])];
-  const groups = GROUPS.map((g) => {
-    const mine = rest.filter(g.has);
-    for (const p of mine) rest.splice(rest.indexOf(p), 1);
-    return { ...g, partners: mine };
-  }).filter((g) => g.partners.length > 0);
+  const partners = new Map(loaded?.partners.map((p) => [p.id, p]));
+  const empty = loaded?.partners.length === 0;
 
   return (
     <section aria-labelledby="h-partners" class="flex flex-col gap-8">
@@ -170,47 +154,64 @@ function PartnerList({ focus, onOpen, onAdd, onSignedOut }: { focus: boolean; on
         <Heading id="h-partners" size="subsection" focus={heading} class="scroll-mt-6">
           Partners
         </Heading>
-        <Button variant="primary" grow href={`${PAGE}?add=1`} external={false} onClick={(e) => follow(e, onAdd)}>
-          Add a partner
-        </Button>
+        {empty ? (
+          <Button variant="primary" grow disabled aria-describedby="partners-empty">
+            Add a partner
+          </Button>
+        ) : (
+          <Button variant="primary" grow href={`${PAGE}?add=1`} external={false} onClick={(e) => follow(e, onAdd)}>
+            Add a partner
+          </Button>
+        )}
       </div>
-      <p class="m-0 max-w-reading text-compact text-ink-2">Everyone the site thanks. Changes show on the site after a few minutes.</p>
+      {empty ? (
+        <p id="partners-empty" class="m-0 max-w-reading text-body text-ink-2">
+          {NOT_SEEDED}
+        </p>
+      ) : (
+        <p class="m-0 max-w-reading text-compact text-ink-2">Everyone the site thanks. Changes show on the site after a few minutes.</p>
+      )}
       {error && <Notice kind="error">{error}</Notice>}
-      {!partners && !error && <p class="m-0 text-body text-ink-2">Loading the partners…</p>}
-      {partners?.length === 0 && <p class="m-0 text-body text-ink-2">No partners yet.</p>}
-      {groups.map((g) => (
-        <section key={g.title} class="flex flex-col gap-3" aria-label={g.title}>
-          <div class="flex flex-col gap-1">
-            <Heading as="h3" size="card">
-              {g.title} ({g.partners.length})
-            </Heading>
-            <p class="m-0 text-compact text-ink-2">{g.intro}</p>
-          </div>
-          <ul class="m-0 grid list-none grid-cols-auto-sm gap-3 p-0">
-            {g.partners.map((p) => (
-              <li key={p.id} class={cardClass('outline', 'sm')}>
-                <LogoBox logo={p.logos.colour} name={p.name} />
-                <TextButton
-                  size="body"
-                  href={`${PAGE}?id=${encodeURIComponent(p.id)}`}
-                  external={false}
-                  class="self-start break-words"
-                  onClick={(e) => follow(e, () => onOpen(p.id))}
-                >
-                  {p.name}
-                </TextButton>
-                <span class="flex flex-wrap gap-1.5">
-                  {p.kinds.map((k) => (
-                    <Tag key={k}>{KIND_LABEL[k]}</Tag>
-                  ))}
-                  {p.tier && <Tag tone="black">{tierInfo(p.tier).name}</Tag>}
-                  {!p.logos.colour && <Tag tone="danger">No logo</Tag>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {!loaded && !error && <p class="m-0 text-body text-ink-2">Loading the partners…</p>}
+      {loaded?.groups
+        .filter((g) => g.members.length > 0)
+        .map(({ key, members }) => (
+          <section key={key} class="flex flex-col gap-3" aria-label={GROUP[key].title}>
+            <div class="flex flex-col gap-1">
+              <Heading as="h3" size="card">
+                {GROUP[key].title} ({members.length})
+              </Heading>
+              <p class="m-0 text-compact text-ink-2">{GROUP[key].intro}</p>
+            </div>
+            <ul class="m-0 grid list-none grid-cols-auto-sm gap-3 p-0">
+              {members.map((m) => {
+                const p = partners.get(m.id);
+                return (
+                  <li key={m.id} class={cardClass('outline', 'sm')}>
+                    <LogoBox logo={p?.logos.colour ?? null} name={m.name} />
+                    <TextButton
+                      size="body"
+                      href={p ? `${PAGE}?id=${encodeURIComponent(p.id)}` : `/admin/sponsors?id=${encodeURIComponent(m.sponsorId ?? '')}`}
+                      external={false}
+                      class="self-start break-words"
+                      onClick={(e) => p && follow(e, () => onOpen(p.id))}
+                    >
+                      {m.name}
+                    </TextButton>
+                    <span class="flex flex-wrap gap-1.5">
+                      {p?.kinds.map((k) => (
+                        <Tag key={k}>{KIND_LABEL[k]}</Tag>
+                      ))}
+                      {m.tier && <Tag tone="black">{tierInfo(m.tier).name}</Tag>}
+                      {key === 'venues' && !m.current && <Tag>Past</Tag>}
+                      {!p ? <Tag tone="danger">No partner chosen</Tag> : !p.logos.colour && <Tag tone="danger">No logo</Tag>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
     </section>
   );
 }
@@ -230,25 +231,13 @@ function LogoBox({ logo, name }: { logo: LogoFile | null; name: string }) {
 
 interface Detail {
   partner: PartnerView;
-  sponsorships: { id: string; companyName: string; status: Status; tierName: string }[];
-}
-
-function usePartners() {
-  const [partners, setPartners] = useState<PartnerView[]>([]);
-  useEffect(() => {
-    // Only to spot a duplicate or another host early: without it the server still refuses a duplicate.
-    void api<{ partners: PartnerView[] }>(BASE).then(({ status, body }) => {
-      if (status === 200) setPartners(body.partners);
-    });
-  }, []);
-  return partners;
+  sponsorships: { id: string; companyName: string; status: Status; tierName: string; ran: boolean }[];
 }
 
 function PartnerDetail({
   id,
   focus,
   flash,
-  mark,
   onBack,
   onOpen,
   onSignedOut,
@@ -256,7 +245,6 @@ function PartnerDetail({
   id: string;
   focus: boolean;
   flash: string;
-  mark: Mark;
   onBack: () => void;
   onOpen: (id: string) => void;
   onSignedOut: () => void;
@@ -266,14 +254,20 @@ function PartnerDetail({
   const root = useRef<HTMLElement>(null);
   const heading = useArrival(focus, !!d);
   const published = usePublishedMeetups(onSignedOut);
-  const partners = usePartners();
+  // Only to spot a duplicate or another host early: without it the server still refuses a duplicate.
+  const { partners: loaded } = usePartners(true, onSignedOut);
+  const partners = Array.isArray(loaded) ? loaded : [];
 
+  /** What the partner is now, or why it did not load. */
+  const load = async (): Promise<PartnerView | string> => {
+    const { status, body } = await api<Detail>(`${BASE}/${encodeURIComponent(id)}`);
+    if (status === 401) onSignedOut();
+    if (status !== 200) return body.error ?? 'Could not load the partner.';
+    setD(body);
+    return body.partner;
+  };
   useEffect(() => {
-    void api<Detail>(`${BASE}/${encodeURIComponent(id)}`).then(({ status, body }) => {
-      if (status === 401) return onSignedOut();
-      if (status !== 200) return setError(body.error ?? 'Could not load the partner.');
-      setD(body);
-    });
+    void load().then((r) => typeof r === 'string' && setError(r));
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once per partner (the view is keyed by id)
   }, []);
 
@@ -314,7 +308,7 @@ function PartnerDetail({
 
       <Setup items={setupItems(p, decided, published, partners)} hidden={p.delisted} root={root} />
 
-      <Logos partner={p} mark={mark} onChanged={set} onSignedOut={onSignedOut} />
+      <Logos partner={p} onChanged={set} onSignedOut={onSignedOut} />
 
       {d.sponsorships.length > 0 && (
         <section aria-labelledby="h-partner-sponsorships" class="flex flex-col gap-3">
@@ -336,7 +330,7 @@ function PartnerDetail({
         </section>
       )}
 
-      <EditPartner partner={p} sponsorships={d.sponsorships} partners={partners} published={published} mark={mark} onOpen={onOpen} onSaved={set} onSignedOut={onSignedOut} />
+      <EditPartner partner={p} sponsorships={d.sponsorships} partners={partners} published={published} onOpen={onOpen} onSaved={set} onReload={load} onSignedOut={onSignedOut} />
     </article>
   );
 }
@@ -387,7 +381,7 @@ function Setup({ items, hidden, root }: { items: SetupItem[]; hidden: boolean; r
   );
 }
 
-/* ------------------------------------------------------------------ logos and the hover colour */
+/* ------------------------------------------------------------------ logos */
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -402,12 +396,12 @@ const VARIANTS: { key: LogoVariant; title: string; hint?: string }[] = [
   { key: 'mono', title: 'One-colour logo (optional)', hint: 'For the moving rows. Use a transparent background.' },
 ];
 
-function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerView; mark: Mark; onChanged: (saved: Partial<PartnerView>) => void; onSignedOut: () => void }) {
+function Logos({ partner: p, onChanged, onSignedOut }: { partner: PartnerView; onChanged: (saved: Partial<PartnerView>) => void; onSignedOut: () => void }) {
   const [busy, setBusy] = useState<LogoVariant | null>(null);
   const [error, setError] = useState<FieldError>(null);
   const [done, setDone] = useState('');
-  const [picker, setPicker] = useState(0);
-  useUnsaved(mark, 'logo', !!busy);
+  const root = useRef<HTMLElement>(null);
+  useUnsaved('logo', !!busy);
 
   const change = async (variant: LogoVariant, init: RequestInit, said: string) => {
     if (busy) return;
@@ -416,7 +410,8 @@ function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerV
     setDone('');
     const { status, body } = await api<{ partner: PartnerView }>(`${BASE}/${encodeURIComponent(p.id)}/logos/${variant}`, init);
     setBusy(null);
-    setPicker((n) => n + 1);
+    for (const input of root.current?.querySelectorAll('input') ?? []) input.value = '';
+    setUsed(variant);
     if (status === 401) return onSignedOut();
     if (status !== 200 || !body.partner) return setError({ field: variant, message: body.error ?? 'Could not save the logo.' });
     setDone(said);
@@ -429,17 +424,20 @@ function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerV
     void change(variant, { method: 'POST', body: data }, 'Logo saved. The site shows it after a few minutes.');
   };
 
-  const [bg, setBg] = useState<string | null>(p.logoBackground);
+  // The picker was disabled while it saved, so it lost the focus.
+  const [used, setUsed] = useState<LogoVariant | null>(null);
+  useEffect(() => {
+    if (!used) return;
+    setUsed(null);
+    if (document.activeElement === document.body) root.current?.querySelectorAll('input')[VARIANTS.findIndex((v) => v.key === used)]?.focus();
+  }, [used]);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
-  const hover = bg && HEX.test(bg) ? bg.toLowerCase() : null;
-  const colour = p.logos.colour;
-  const mono = p.logos.mono ?? colour;
 
   return (
-    <section aria-labelledby="h-partner-logos" class="flex flex-col gap-6">
+    <section ref={root} aria-labelledby="h-partner-logos" class="flex flex-col gap-6">
       <div class="flex flex-col gap-1">
         <Heading as="h3" size="card" id="h-partner-logos">
-          Logos and hover colour
+          Logos
         </Heading>
         <p class="m-0 max-w-reading text-compact text-ink-2">SVG, PNG or WebP, up to 2 MB. Each file is saved when you choose it.</p>
       </div>
@@ -458,7 +456,6 @@ function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerV
                 )}
               </div>
               <FileField
-                key={`${v.key}-${picker}`}
                 label={v.title}
                 hint={v.hint}
                 button={logo ? 'Replace the file' : 'Choose a file'}
@@ -466,7 +463,7 @@ function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerV
                 fileName={busy === v.key ? 'Saving…' : logo ? `${logo.filename}, ${kb(logo.bytes)}` : null}
                 disabled={!!busy}
                 invalid={!!err(v.key)}
-                error={err(v.key)}
+                error={err(v.key) ?? ''}
                 onFile={(f) => upload(v.key, f)}
               />
               {logo && (
@@ -478,109 +475,29 @@ function Logos({ partner: p, mark, onChanged, onSignedOut }: { partner: PartnerV
           );
         })}
       </div>
-
-      <HoverColour partner={p} value={bg} onInput={setBg} mark={mark} onSaved={onChanged} onSignedOut={onSignedOut} />
-
-      {colour && (
-        <div class="flex flex-col gap-3">
-          <Heading as="h4" size="card">
-            How it looks
-          </Heading>
-          <div class="grid max-w-wide grid-cols-auto-sm gap-3">
-            <Preview caption="Among the sponsors and hosts">
-              <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-white p-4">
-                <img src={colour.src} alt="" class="block max-h-full max-w-full object-contain" />
-              </div>
-            </Preview>
-            <Preview caption={hover ? 'When someone points at it' : 'When someone points at it: no change'}>
-              {/* eslint-disable-next-line no-restricted-syntax -- the hover colour is the partner's own, typed here, as a CSS custom property */}
-              <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-(--logo-bg) p-4" style={{ '--logo-bg': hover ?? 'var(--color-white)' }}>
-                <img
-                  src={hover ? mono!.src : colour.src}
-                  alt=""
-                  class={
-                    hover
-                      ? luminance(hover) > 0.5
-                        ? 'block max-h-full max-w-full object-contain brightness-0'
-                        : 'block max-h-full max-w-full object-contain brightness-0 invert'
-                      : 'block max-h-full max-w-full object-contain'
-                  }
-                />
-              </div>
-            </Preview>
-            <Preview caption="In a moving row">
-              <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-white p-4">
-                <img src={mono!.src} alt="" class="block max-h-full max-w-full object-contain opacity-50 brightness-0" />
-              </div>
-            </Preview>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
 
-/** The colour their cell turns: one picker, saved and removed on its own. */
-function HoverColour({
-  partner: p,
-  value,
-  onInput,
-  mark,
-  onSaved,
-  onSignedOut,
-}: {
-  partner: PartnerView;
-  value: string | null;
-  onInput: (v: string | null) => void;
-  mark: Mark;
-  onSaved: (saved: Partial<PartnerView>) => void;
-  onSignedOut: () => void;
-}) {
-  const form = useRef<HTMLFormElement>(null);
-  const { busy, run } = useSubmitOnce();
-  const [error, setError] = useState('');
-  const [done, setDone] = useState('');
+/** The colour their cell turns, and how their logos look with it. Saved with the details. */
+function HoverColour({ partner: p, value, error, onChange }: { partner: PartnerView; value: string; error: string | undefined; onChange: (v: string) => void }) {
+  const root = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
-  const open = picking || value !== null;
-  const changed = value !== p.logoBackground;
-  useUnsaved(mark, 'hover', changed);
-  const colourInput = () => form.current?.querySelector<HTMLInputElement>('input[type="color"]');
-  // The picker starts at the colour the browser gives it, so what it shows is what Save saves.
+  const open = picking || !!value;
+  const colourInput = () => root.current?.querySelector<HTMLInputElement>('input[type="color"]');
+  // The picker starts at the colour the browser gives it, so what it shows is what is saved.
   useEffect(() => {
     if (!picking) return;
-    onInput(colourInput()?.value ?? null);
+    onChange(colourInput()?.value ?? '');
     colourInput()?.focus();
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- only when the picker opens
   }, [picking]);
-
-  const save = (logoBackground: string | null) =>
-    run(async () => {
-      setError('');
-      setDone('');
-      const { status, body } = await post<{ partner: PartnerView }>(`${BASE}/${encodeURIComponent(p.id)}`, { logoBackground });
-      if (status === 401) return onSignedOut();
-      if (status !== 200 || !body.partner) return setError(body.error ?? 'Could not save the hover colour.');
-      setPicking(false);
-      onInput(body.partner.logoBackground);
-      onSaved({ logoBackground: body.partner.logoBackground });
-      setDone(logoBackground ? 'Hover colour saved. The site shows it after a few minutes.' : 'Hover colour removed.');
-    });
-  const remove = () => {
-    if (p.logoBackground) return void save(null);
-    setPicking(false);
-    onInput(null);
-  };
+  const hover = HEX.test(value) ? value.toLowerCase() : null;
+  const colour = p.logos.colour;
+  const mono = p.logos.mono ?? colour;
 
   return (
-    <form
-      ref={form}
-      class={cardClass('outline', 'md', 'max-w-form')}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(value);
-      }}
-    >
+    <div ref={root} class="flex flex-col gap-4">
       {open ? (
         <TextField
           label={`Hover colour${value ? `: ${value}` : ''}`}
@@ -590,35 +507,56 @@ function HoverColour({
           {...(value ? { value } : {})}
           invalid={!!error}
           error={error}
-          onInput={(e) => {
-            setDone('');
-            onInput(inputValue(e));
-          }}
+          onInput={(e) => onChange(inputValue(e))}
         />
       ) : (
         <p class="m-0 text-compact">
           <span class="font-bold">No hover colour.</span> Their cell stays white.
         </p>
       )}
-      {changed && !busy && <p class="m-0 text-compact">This colour is not saved yet.</p>}
-      {done && <Notice kind="done">{done}</Notice>}
-      <div class="flex flex-wrap gap-3">
-        {open ? (
-          <>
-            <SubmitButton busy={busy} grow>
-              {busy ? 'Saving…' : 'Save hover colour'}
-            </SubmitButton>
-            <Button variant="secondary" grow disabled={busy} onClick={remove}>
-              Remove hover colour
-            </Button>
-          </>
-        ) : (
-          <Button variant="secondary" grow onClick={() => setPicking(true)}>
-            Add a hover colour
-          </Button>
-        )}
+      <div class="flex flex-wrap">
+        <Button
+          variant="secondary"
+          grow
+          onClick={() => {
+            setPicking(!open);
+            if (open) onChange('');
+          }}
+        >
+          {open ? 'Remove hover colour' : 'Add a hover colour'}
+        </Button>
       </div>
-    </form>
+      {colour && (
+        <div class="grid max-w-wide grid-cols-auto-sm gap-3">
+          <Preview caption="Among the sponsors and hosts">
+            <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-white p-4">
+              <img src={colour.src} alt="" class="block max-h-full max-w-full object-contain" />
+            </div>
+          </Preview>
+          <Preview caption={hover ? 'When someone points at it' : 'When someone points at it: no change'}>
+            {/* eslint-disable-next-line no-restricted-syntax -- the hover colour is the partner's own, typed here, as a CSS custom property */}
+            <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-(--logo-bg) p-4" style={{ '--logo-bg': hover ?? 'var(--color-white)' }}>
+              <img
+                src={hover ? mono!.src : colour.src}
+                alt=""
+                class={
+                  hover
+                    ? luminance(hover) > 0.5
+                      ? 'block max-h-full max-w-full object-contain brightness-0'
+                      : 'block max-h-full max-w-full object-contain brightness-0 invert'
+                    : 'block max-h-full max-w-full object-contain'
+                }
+              />
+            </div>
+          </Preview>
+          <Preview caption="In a moving row">
+            <div class="flex h-28 items-center justify-center rounded-card border border-grey-frame bg-white p-4">
+              <img src={mono!.src} alt="" class="block max-h-full max-w-full object-contain opacity-50 brightness-0" />
+            </div>
+          </Preview>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -642,9 +580,13 @@ interface Form {
   description: string;
   blurb: string;
   allowReferrer: boolean;
+  /** Empty without one. */
+  logoBackground: string;
   /** The first is the name in the form; the others are other spellings. */
   venueNames: string[];
   supportedEvents: Supported[];
+  /** A supported meetup chosen in the list and not added yet. */
+  pick: string;
 }
 const formOf = (p?: PartnerView): Form => ({
   name: p?.name ?? '',
@@ -656,11 +598,14 @@ const formOf = (p?: PartnerView): Form => ({
   description: p?.description ?? '',
   blurb: p?.blurb ?? '',
   allowReferrer: p?.allowReferrer ?? false,
+  logoBackground: p?.logoBackground ?? '',
   venueNames: p?.venueNames ?? [],
   supportedEvents: p?.supportedEvents ?? [],
+  pick: '',
 });
 const cleanNames = (names: string[]) => names.map((n) => n.trim()).filter(Boolean);
-const same = (a: Form, b: Form) => JSON.stringify({ ...a, venueNames: cleanNames(a.venueNames) }) === JSON.stringify({ ...b, venueNames: cleanNames(b.venueNames) });
+/** Empty rows of the host names say nothing. */
+const tidy = (f: Form): Form => ({ ...f, venueNames: cleanNames(f.venueNames) });
 
 /** What the board has to choose and has not, if anything. */
 function missing(f: Form, decided: Decided): FieldError {
@@ -671,20 +616,25 @@ function missing(f: Form, decided: Decided): FieldError {
   return null;
 }
 
-/** The changes to save: never a choice their sponsorship makes instead. */
+/** The fields that changed, never a choice their sponsorship makes instead: another save of the partner is not undone. */
 function payload(f: Form, p: PartnerView, decided: Decided) {
-  const { shown, tier, kinds, ...rest } = f;
-  const hidden = shown === 'hidden';
+  const was = formOf(p);
+  const hidden = f.shown === 'hidden';
+  const { pick: _pick, shown: _shown, tier: _tier, kinds, ...rest } = tidy(f);
   return {
-    ...rest,
-    venueNames: cleanNames(f.venueNames),
-    ...(decided === 'waiting' ? {} : { kinds }),
-    ...(!decided && shown ? flagsOf(shown) : hidden !== p.delisted ? flagsOf(hidden ? 'hidden' : decided === 'running' ? 'current' : 'past') : {}),
-    ...(hasTier(kinds, shown, decided) ? { tier: tier || null } : losesTier(f, p, decided) ? { tier: null } : {}),
+    ...Object.fromEntries(changedKeys(rest, { ...rest, ...was }).map((k) => [k, rest[k]])),
+    ...(decided !== 'waiting' && !same(kinds, was.kinds) ? { kinds } : {}),
+    ...(!decided && f.shown && f.shown !== was.shown
+      ? flagsOf(f.shown)
+      : decided && hidden !== p.delisted
+        ? flagsOf(hidden ? 'hidden' : decided === 'running' ? 'current' : 'past')
+        : {}),
+    ...(losesTier(f, p, decided) ? { tier: null } : hasTier(kinds, f.shown, decided) && f.tier !== was.tier ? { tier: f.tier || null } : {}),
   };
 }
-/** The tier was theirs to choose, and what is chosen now has none. */
-const losesTier = (f: Form, p: PartnerView, decided: Decided) => !!p.tier && hasTier(p.kinds, shownOf(p), decided) && !hasTier(f.kinds, f.shown, decided);
+/** A tier that was theirs to choose and no longer is, or one left over without Sponsor. */
+const losesTier = (f: Form, p: PartnerView, decided: Decided) =>
+  !!p.tier && !hasTier(f.kinds, f.shown, decided) && (hasTier(p.kinds, shownOf(p), decided) || !f.kinds.includes('sponsor'));
 
 interface FieldsProps {
   f: Form;
@@ -698,12 +648,15 @@ function MainFields({
   set,
   err,
   decided,
+  locked = false,
   before = '',
   match,
   onOpen,
   children,
 }: FieldsProps & {
   decided: Decided;
+  /** Withdrawn in code: they stay hidden. */
+  locked?: boolean;
   /** How they were shown before they were hidden here. */
   before?: Shown | '';
   /** Another partner with this name. */
@@ -762,7 +715,7 @@ function MainFields({
         </ChoiceGroup>
       )}
       {children}
-      <ShownChoice f={f} set={set} err={err} decided={decided} before={before} />
+      <ShownChoice f={f} set={set} err={err} decided={decided} locked={locked} before={before} />
     </>
   );
 }
@@ -774,16 +727,20 @@ const DECIDED_TEXT: Record<NonNullable<Decided>, string> = {
 };
 
 /** One choice; where their sponsorship makes it, a sentence, and hiding them is a step of its own. */
-function ShownChoice({ f, set, err, decided, before }: FieldsProps & { decided: Decided; before: Shown | '' }) {
-  if (decided) {
+function ShownChoice({ f, set, err, decided, locked, before }: FieldsProps & { decided: Decided; locked: boolean; before: Shown | '' }) {
+  if (decided || locked) {
     const hidden = f.shown === 'hidden';
     return (
       <div class="flex flex-col items-start gap-2">
         <span class="text-compact font-bold">How are they shown?</span>
         <p class="m-0 text-compact" role="status">
-          {hidden ? 'Hidden, whatever their sponsorship says.' : DECIDED_TEXT[decided]}
+          {locked
+            ? 'Hidden. ZurichJS stopped showing them, and only a developer can bring them back.'
+            : hidden || !decided
+              ? 'Hidden, whatever their sponsorship says.'
+              : DECIDED_TEXT[decided]}
         </p>
-        <TextButton onClick={() => set({ shown: hidden ? before : 'hidden' })}>{hidden ? 'Show them again' : 'Hide them instead'}</TextButton>
+        {!locked && <TextButton onClick={() => set({ shown: hidden ? before : 'hidden' })}>{hidden ? 'Show them again' : 'Hide them instead'}</TextButton>}
       </div>
     );
   }
@@ -808,7 +765,7 @@ function ShownChoice({ f, set, err, decided, before }: FieldsProps & { decided: 
 /** The host's name in meetup locations, with the meetups it matches as it is typed. */
 function HostName({ f, set, err, id, published, partners }: FieldsProps & { id: string; published: Published; partners: PartnerView[] }) {
   const names = cleanNames(f.venueNames);
-  const { hosts, taken } = hostOf(id, names, published.meetups ?? [], partners);
+  const { hosts, taken, own } = hostOf(id, names, published.meetups ?? [], partners);
   return (
     <div class="flex flex-col gap-2">
       <TextField
@@ -830,13 +787,14 @@ function HostName({ f, set, err, id, published, partners }: FieldsProps & { id: 
         ) : hosts.length > 0 ? (
           <span>Host of: {titles(hosts)}.</span>
         ) : (
-          taken.length === 0 && <span>No meetup has this name in its location yet. You can add another spelling under More details.</span>
+          taken.length + own.length === 0 && <span>No meetup has this name in its location yet. You can add another spelling under More details.</span>
         )}
         {taken.map((m) => (
           <span key={m.slug}>
             {m.by.name} is already the host of {m.title}.
           </span>
         ))}
+        {own.length > 0 && <span>Their host is set in Sanity: {titles(own)}.</span>}
       </div>
     </div>
   );
@@ -889,44 +847,78 @@ function OtherSpellings({ f, set }: Pick<FieldsProps, 'f' | 'set'>) {
 
 const MAIN_FIELDS = ['name', 'url', 'kinds', 'shown'];
 const MORE_FIELDS = ['description', 'blurb', 'allowReferrer', 'venueNames'];
-const FIELDS = [...MAIN_FIELDS, ...MORE_FIELDS, 'tier', 'supportedEvents'];
+const FIELDS = [...MAIN_FIELDS, ...MORE_FIELDS, 'tier', 'supportedEvents', 'pick', 'logoBackground'];
+const FIELD_LABEL: Record<keyof Form, string> = {
+  name: 'the name',
+  url: 'the website',
+  kinds: 'what they do',
+  shown: 'how they are shown',
+  tier: 'the tier',
+  description: 'the few words',
+  blurb: 'their own words',
+  allowReferrer: 'whether their website is told',
+  logoBackground: 'the hover colour',
+  venueNames: 'the name in meetup locations',
+  supportedEvents: 'the meetups they supported',
+  pick: '',
+};
 
 function EditPartner({
   partner: p,
   sponsorships,
   partners,
   published,
-  mark,
   onOpen,
   onSaved,
+  onReload,
   onSignedOut,
 }: {
   partner: PartnerView;
   sponsorships: Detail['sponsorships'];
   partners: PartnerView[];
   published: Published;
-  mark: Mark;
   onOpen: (id: string) => void;
   onSaved: (saved: Partial<PartnerView>) => void;
+  onReload: () => Promise<PartnerView | string>;
   onSignedOut: () => void;
 }) {
-  const [f, setF] = useState(() => formOf(p));
+  const draft = `partner-${p.id}`;
+  /** What was typed is typed over this. */
+  const base = useRef(formOf(p));
+  const [kept] = useState(() => readDraft(draft, { f: base.current, base: base.current }));
+  const [restored, setRestored] = useState(!!kept);
+  const [f, setF] = useState(() => (kept ? rebase(kept.f, kept.base, base.current) : base.current));
   const [more, setMore] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const focusError = useFocusFirstError(form);
   const { busy, run } = useSubmitOnce();
   const [error, setError] = useState<FieldError>(null);
-  const [done, setDone] = useState('');
+  const [stale, setStale] = useState(false);
+  const [done, setDone] = useState<{ kind: 'done' | 'note'; text: string } | null>(null);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const set = (patch: Partial<Form>) => {
-    setDone('');
+    setDone(null);
     if (error?.field && error.field in patch) setError(null);
     setF((x) => ({ ...x, ...patch }));
   };
+  // What was typed stays when the partner is loaded again or saved; the rest follows it.
+  useLayoutEffect(() => {
+    const [was, now] = [base.current, formOf(p)];
+    base.current = now;
+    setF((x) => rebase(x, was, now));
+  }, [p]);
+  const changed = !same(tidy(f), formOf(p));
+  useUnsaved(draft, changed);
+  useLayoutEffect(() => {
+    if (changed) keepDraft(draft, { f, base: formOf(p) });
+    else clearDraft(draft);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- when what was typed or the partner changes
+  }, [f, p]);
+
   const decided = decidedBy(f.kinds, sponsorships);
   const sponsor = f.kinds.includes('sponsor');
   const host = f.kinds.includes('venue');
-  useUnsaved(mark, 'details', !same(f, formOf(p)));
+  const pick = published.meetups?.some((m) => m.slug === f.pick && !m.ownSupporters) ? f.pick : '';
   const match = f.name === p.name ? undefined : partners.find((x) => x.id !== p.id && samePartnerName(x.name, f.name));
 
   const refuse = (e: NonNullable<FieldError>) => {
@@ -937,17 +929,40 @@ function EditPartner({
   const save = () =>
     run(async () => {
       setError(null);
-      setDone('');
+      setStale(false);
+      setDone(null);
       const open = match ? { field: 'name', message: `${match.name} is already a partner. Open it instead.` } : missing(f, decided);
       if (open) return refuse(open);
-      const { status, body } = await post<{ partner: PartnerView }>(`${BASE}/${encodeURIComponent(p.id)}`, payload(f, p, decided));
+      if (pick) return refuse({ field: 'pick', message: 'Add this meetup, or choose none.' });
+      const changes = payload(f, p, decided);
+      if (Object.keys(changes).length === 0) {
+        setF(formOf(p));
+        return setDone({ kind: 'note', text: 'There is nothing to save.' });
+      }
+      const { status, body } = await post<{ partner: PartnerView; stale?: boolean }>(`${BASE}/${encodeURIComponent(p.id)}`, { ...changes, updatedAt: p.updatedAt });
       if (status === 401) return onSignedOut();
+      setStale(body.stale === true || isUnknown(status, body));
       if (status !== 200 || !body.partner) return refuse({ field: body.field, message: body.error ?? 'Could not save the partner.' });
-      const { logos: _logos, logoBackground: _colour, ...saved } = body.partner;
-      onSaved(saved);
+      const { logos: _logos, ...saved } = body.partner;
       // What was typed while it saved stays, as an unsaved change.
-      setF((x) => (x === f ? formOf(body.partner) : x));
-      setDone('Saved. The site shows it after a few minutes.');
+      base.current = { ...f, pick: '' };
+      setRestored(false);
+      onSaved(saved);
+      setDone({ kind: 'done', text: 'Saved. The site shows it after a few minutes.' });
+    });
+  /** Someone else saved it: their changes come in under what was typed here. */
+  const reload = () =>
+    run(async () => {
+      const latest = await onReload();
+      if (typeof latest === 'string') return refuse({ message: latest });
+      setError(null);
+      setStale(false);
+      const [was, now] = [formOf(p), formOf(latest)];
+      const both = changedKeys(f, was).filter((k) => !same(now[k], was[k]) && !same(now[k], f[k]));
+      setDone({
+        kind: 'note',
+        text: both.length ? `You both changed ${both.map((k) => FIELD_LABEL[k]).join(', ')}. Saving replaces theirs.` : 'This is the latest. Save to add your changes.',
+      });
     });
 
   return (
@@ -964,7 +979,15 @@ function EditPartner({
           void save();
         }}
       >
-        <MainFields f={f} set={set} err={err} decided={decided} before={p.delisted ? '' : formOf(p).shown} match={match} onOpen={onOpen}>
+        {restored && (
+          <Restored
+            onRestart={() => {
+              setRestored(false);
+              setF(formOf(p));
+            }}
+          />
+        )}
+        <MainFields f={f} set={set} err={err} decided={decided} locked={p.locked} before={p.delisted ? '' : formOf(p).shown} match={match} onOpen={onOpen}>
           {host && decided !== 'waiting' && <HostName f={f} set={set} err={err} id={p.id} published={published} partners={partners} />}
         </MainFields>
         {hasTier(f.kinds, f.shown, decided) && (
@@ -989,7 +1012,16 @@ function EditPartner({
             Saving removes their {tierInfo(p.tier).name} tier. Only current sponsors have one.
           </p>
         )}
-        <SupportedMeetups value={f.supportedEvents} onChange={(supportedEvents) => set({ supportedEvents })} error={err('supportedEvents')} published={published} />
+        <SupportedMeetups
+          value={f.supportedEvents}
+          pick={pick}
+          onChange={(supportedEvents) => set({ supportedEvents })}
+          onPick={(slug) => set({ pick: slug })}
+          error={err('supportedEvents')}
+          pickError={err('pick')}
+          published={published}
+        />
+        <HoverColour partner={p} value={f.logoBackground} error={err('logoBackground')} onChange={(logoBackground) => set({ logoBackground })} />
         <details open={more} onToggle={(e) => setMore((e.target as HTMLDetailsElement).open)}>
           <summary class="cursor-pointer py-2.5 text-compact font-bold">More details</summary>
           <div class="flex flex-col gap-5 pt-4">
@@ -1021,8 +1053,26 @@ function EditPartner({
             {host && <OtherSpellings f={f} set={set} />}
           </div>
         </details>
-        {error && !FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
-        {done && <Notice kind="done">{done}</Notice>}
+        {error && !FIELDS.includes(error.field ?? '') && (
+          <Notice
+            kind="error"
+            detail={
+              stale && (
+                <span class="flex flex-wrap">
+                  <Button variant="secondary" grow disabled={busy} onClick={() => void reload()}>
+                    Reload
+                  </Button>
+                </span>
+              )
+            }
+          >
+            {error.message}
+          </Notice>
+        )}
+        {done && <Notice kind={done.kind}>{done.text}</Notice>}
+        <p class="m-0 text-compact" role="status">
+          {changed && !busy ? 'You have changes that are not saved.' : ''}
+        </p>
         <SubmitButton busy={busy} grow class="self-start">
           {busy ? 'Saving…' : 'Save details'}
         </SubmitButton>
@@ -1031,31 +1081,31 @@ function EditPartner({
   );
 }
 
+const ADD_DRAFT = 'add-partner';
+
 function AddPartner({
   focus,
-  mark,
   onBack,
   onOpen,
   onAdded,
   onSignedOut,
 }: {
   focus: boolean;
-  mark: Mark;
   onBack: () => void;
   onOpen: (id: string, nothingElse: boolean) => void;
-  onAdded: (p: PartnerView) => void;
+  onAdded: (p: Pick<PartnerView, 'id' | 'name'>) => void;
   onSignedOut: () => void;
 }) {
-  const [f, setF] = useState(() => formOf());
+  const { f, setF, restored, restart } = useDraft(ADD_DRAFT, formOf());
   const form = useRef<HTMLFormElement>(null);
   const focusError = useFocusFirstError(form);
   const { busy, run } = useSubmitOnce();
   const [error, setError] = useState<FieldError>(null);
   const [taken, setTaken] = useState<Pick<PartnerView, 'id' | 'name'>>();
   const heading = useArrival(focus);
-  const partners = usePartners();
+  const { partners: loaded } = usePartners(true, onSignedOut);
+  const partners = Array.isArray(loaded) ? loaded : [];
   const err = (field: string) => (error?.field === field ? error.message : undefined);
-  useUnsaved(mark, 'add', !same(f, formOf()));
   const match = [...partners, ...(taken ? [taken] : [])].find((x) => samePartnerName(x.name, f.name));
 
   const set = (patch: Partial<Form>) => {
@@ -1069,10 +1119,11 @@ function AddPartner({
   const add = () =>
     run(async () => {
       setError(null);
-      const open = match ? { field: 'name', message: `${match.name} is already a partner. Open it instead.` } : missing(f, null);
-      if (open) return refuse(open);
+      const open = missing(f, null);
+      // A name that is taken is said first. A whole form is sent: the server knows one that was sent before.
+      if (open) return refuse(match ? { field: 'name', message: `${match.name} is already a partner. Open it instead.` } : open);
       const { name, url, kinds, shown } = f;
-      const { status, body } = await post<{ partner: PartnerView }>(BASE, {
+      const { status, body } = await post<{ partner?: Pick<PartnerView, 'id' | 'name'>; same?: boolean; outcome?: string }>(BASE, {
         name,
         url,
         kinds,
@@ -1080,9 +1131,12 @@ function AddPartner({
         ...(kinds.includes('venue') ? { venueNames: [name.trim().slice(0, 100)] } : {}),
       });
       if (status === 401) return onSignedOut();
+      if (body.partner && (status === 200 || body.same)) {
+        clearDraft(ADD_DRAFT);
+        return onAdded(body.partner);
+      }
       if (status === 409 && body.partner) setTaken(body.partner);
-      if (status !== 200 || !body.partner) return refuse({ field: body.field, message: body.error ?? 'Could not add the partner.' });
-      onAdded(body.partner);
+      refuse({ field: body.field, message: isUnknown(status, body) ? ADD_AGAIN : (body.error ?? 'Could not add the partner.') });
     });
 
   return (
@@ -1093,27 +1147,32 @@ function AddPartner({
       <Heading id="h-add-partner" size="subsection" focus={heading} class="scroll-mt-6">
         Add a partner
       </Heading>
-      <form
-        ref={form}
-        class={cardClass('outline', 'lg')}
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        <MainFields f={f} set={set} err={err} decided={null} match={match} onOpen={(id) => onOpen(id, same({ ...f, name: '', venueNames: [] }, formOf()))} />
-        {error && !MAIN_FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
-        <div class="flex flex-wrap gap-3">
-          <SubmitButton busy={busy} grow>
-            {busy ? 'Adding…' : 'Add partner'}
-          </SubmitButton>
-          <Button variant="secondary" grow href={PAGE} external={false} onClick={(e) => follow(e, onBack)}>
-            Cancel
-          </Button>
-        </div>
-        <p class="m-0 text-compact text-ink-2">You add the logo next.</p>
-      </form>
+      {Array.isArray(loaded) && loaded.length === 0 ? (
+        <p class="m-0 max-w-reading text-body text-ink-2">{NOT_SEEDED}</p>
+      ) : (
+        <form
+          ref={form}
+          class={cardClass('outline', 'lg')}
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          {restored && <Restored onRestart={restart} />}
+          <MainFields f={f} set={set} err={err} decided={null} match={match} onOpen={(id) => onOpen(id, same({ ...f, name: '', venueNames: [] }, formOf()))} />
+          {error && !MAIN_FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
+          <div class="flex flex-wrap gap-3">
+            <SubmitButton busy={busy} grow>
+              {busy ? 'Adding…' : 'Add partner'}
+            </SubmitButton>
+            <Button variant="secondary" grow href={PAGE} external={false} onClick={(e) => follow(e, onBack)}>
+              Cancel
+            </Button>
+          </div>
+          <p class="m-0 text-compact text-ink-2">You add the logo next.</p>
+        </form>
+      )}
     </section>
   );
 }

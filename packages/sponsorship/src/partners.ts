@@ -75,12 +75,21 @@ export class DuplicatePartner extends Error {
   }
 }
 
+/** The partner was saved by someone else since it was read. */
+export class StalePartner extends Error {
+  constructor() {
+    super('The partner changed in the meantime.');
+    this.name = 'StalePartner';
+  }
+}
+
 export interface PartnerStore {
   /** By name. */
   list(): Promise<PartnerWithLogos[]>;
   get(id: string): Promise<PartnerWithLogos | null>;
   create(p: NewPartner): Promise<PartnerRecord>;
-  update(id: string, patch: PartnerPatch): Promise<PartnerRecord>;
+  /** With `seen` (the `updatedAt` that was read): StalePartner when it was saved since. Logo files do not count. */
+  update(id: string, patch: PartnerPatch, seen?: string): Promise<PartnerRecord>;
   /** Replaces the variant's file. */
   setLogo(id: string, variant: LogoVariant, logo: NewPartnerLogo): Promise<PartnerLogo>;
   removeLogo(id: string, variant: LogoVariant): Promise<void>;
@@ -203,21 +212,25 @@ export function postgresPartners(db: Queryable): PartnerStore {
       if (!rows[0]) throw new DuplicatePartner(p.id);
       return partnerOf(rows[0]);
     },
-    async update(id, patch) {
+    async update(id, patch, seen) {
       const entries = (Object.entries(patch) as [keyof typeof COLUMNS, unknown][]).filter(([k, v]) => v !== undefined && Object.hasOwn(COLUMNS, k));
-      const sets = ['updated_at = now()', ...entries.map(([k], i) => `${COLUMNS[k]} = $${i + 2}`)].join(', ');
-      const rows = await q(`update partners set ${sets} where id = $1 returning *`, [id, ...entries.map(([k, v]) => param(k, v))]);
-      if (!rows[0]) throw new NotFound('partner');
-      return partnerOf(rows[0]);
+      // What was read is in milliseconds, so each save moves on by at least one.
+      const sets = [`updated_at = greatest(now(), updated_at + interval '1 millisecond')`, ...entries.map(([k], i) => `${COLUMNS[k]} = $${i + 3}`)].join(', ');
+      const rows = await q(`update partners set ${sets} where id = $1 and ($2::timestamptz is null or date_trunc('milliseconds', updated_at) = $2) returning *`, [
+        id,
+        seen ?? null,
+        ...entries.map(([k, v]) => param(k, v)),
+      ]);
+      if (rows[0]) return partnerOf(rows[0]);
+      throw (await q('select 1 from partners where id = $1', [id])).length ? new StalePartner() : new NotFound('partner');
     },
     async setLogo(id, variant, l) {
       // A new id with every upload: the file's address on the site changes, so no cache shows the old one.
       // One statement cannot delete a row and insert its key again (the unique check still sees the old row),
       // so the variant's row is replaced in place and given a new id.
       const rows = await q(
-        `with touched as (update partners set updated_at = now() where id = $1 returning id)
-         insert into partner_logos (partner_id, variant, content_type, filename, bytes, data, ratio, opaque)
-         select id, $2, $3, $4, $5, $6, $7, $8 from touched
+        `insert into partner_logos (partner_id, variant, content_type, filename, bytes, data, ratio, opaque)
+         select id, $2, $3, $4, $5, $6, $7, $8 from partners where id = $1
          on conflict (partner_id, variant) do update set
            id = gen_random_uuid(), content_type = excluded.content_type, filename = excluded.filename, bytes = excluded.bytes,
            data = excluded.data, ratio = excluded.ratio, opaque = excluded.opaque, uploaded_at = now()
@@ -228,11 +241,7 @@ export function postgresPartners(db: Queryable): PartnerStore {
       return logoOf(rows[0]);
     },
     async removeLogo(id, variant) {
-      await q(
-        `with gone as (delete from partner_logos where partner_id = $1 and variant = $2 returning partner_id)
-         update partners set updated_at = now() where id in (select partner_id from gone)`,
-        [id, variant],
-      );
+      await q('delete from partner_logos where partner_id = $1 and variant = $2', [id, variant]);
     },
     async logoFile(logoId) {
       if (!UUID.test(logoId)) return null;
@@ -268,9 +277,12 @@ export function memoryPartners(opts: { now?: () => Date } = {}): PartnerStore {
       partners.set(p.id, record);
       return { ...record };
     },
-    async update(id, patch) {
+    async update(id, patch, seen) {
+      const had = must(id);
+      if (seen && seen !== had.updatedAt) throw new StalePartner();
       const defined = Object.fromEntries(Object.entries(patch).filter(([k, v]) => v !== undefined && Object.hasOwn(COLUMNS, k)));
-      const record = { ...must(id), ...defined, updatedAt: now() };
+      const next = new Date(Math.max(Date.parse(now()), Date.parse(had.updatedAt) + 1)).toISOString();
+      const record = { ...had, ...defined, updatedAt: next };
       partners.set(id, record);
       return { ...record };
     },

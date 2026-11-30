@@ -41,7 +41,7 @@ import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { afterLastMeetup, emailSponsor, meetupLabel, note, planLabel, slackText, sponsorFee, sponsorStore, who, zurichDay } from './sponsor.ts';
-import { CHECK_DAY, PAID_BEFORE_START, STARTS_AFTER_MEETUPS, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, STARTS_LATER, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
@@ -116,6 +116,8 @@ export interface NewSponsorInput {
   notes: string | null;
   /** Their partner record: an existing id, 'new' (made from the company), or none. */
   partner: { id: string } | 'new' | null;
+  /** The board means it: a second sponsorship for a partner with one that has not ended. */
+  another: boolean;
   /** Our words in the email. */
   message: string | null;
   sendEmail: boolean;
@@ -155,6 +157,7 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
     ok: true,
     value: {
       mode,
+      another: body.another === true,
       partner: body.newPartner === true ? 'new' : partnerId ? { id: partnerId } : null,
       details: {
         companyName: details.value.companyName!,
@@ -266,7 +269,7 @@ export async function createSponsor(
   deps: LifecycleDeps,
   upcoming: () => Promise<Meetup[]>,
   partners: () => PartnerStore,
-): Promise<{ result: 'created'; sponsor: Sponsor; contact: Contact; emailed: number } | { result: 'exists'; contact: Contact }> {
+): Promise<{ result: 'created'; sponsor: Sponsor; contact: Contact; emailed: number } | { result: 'exists'; contact: Contact } | { result: 'open'; sponsor: Sponsor }> {
   const { store } = deps;
   const existing = await store.contactByEmail(input.contact.email);
   // A colleague-added contact nobody accepted does not block the board: it moves to the new sponsor.
@@ -274,12 +277,10 @@ export async function createSponsor(
   if (existing && !claimable) return { result: 'exists', contact: existing };
   const meetups = input.cycle === 'once' ? await resolveMeetups(input.eventIds, upcoming) : [];
   const imported = input.mode === 'import';
-  const lastMeetup = meetups
-    .map((m) => m.date)
-    .toSorted()
-    .at(-1);
-  if (imported && input.startedAt && lastMeetup && input.startedAt > lastMeetup) throw new SponsorshipError(STARTS_AFTER_MEETUPS, 400, 'startedAt');
+  if (imported && input.startedAt && input.startedAt > zurichDay(deps.now?.() ?? new Date())) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
   const partnerId = await linkedPartner(input, partners);
+  const open = partnerId && !input.another ? (await store.search({ limit: 5000 })).find((s) => s.partnerId === partnerId && s.status !== 'ended') : undefined;
+  if (open) return { result: 'open', sponsor: open };
   let created: { sponsor: Sponsor; contact: Contact };
   try {
     created = await store.create(
@@ -341,7 +342,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
   invite_waiting: 'Invitation not answered',
   checkout_abandoned: 'Started online, not paid',
   no_partner: 'No logo on the site',
-  new_logo: 'New logo for the partner record',
+  new_logo: 'New logo to check',
   meetup_passed_unpaid: 'Meetup passed, unpaid',
 };
 

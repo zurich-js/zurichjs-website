@@ -11,6 +11,7 @@ import {
   ContactRequired,
   DuplicateContact,
   DuplicatePartner,
+  StalePartner,
   NotFound,
   TransitionError,
   postgresPartners,
@@ -395,6 +396,13 @@ d('sponsorship database', () => {
     await expect(partners.create(acme)).rejects.toBeInstanceOf(DuplicatePartner);
     expect(await partners.update('acme', { current: false, tier: null, logoBackground: null })).toMatchObject({ current: false, tier: null, logoBackground: null, name: 'Acme' });
 
+    // A save of what was read before another save is refused; a logo does not count as one.
+    const seen = (await partners.get('acme'))!.updatedAt;
+    const saved = await partners.update('acme', { description: 'One' }, seen);
+    expect(saved.updatedAt > seen).toBe(true);
+    await expect(partners.update('acme', { description: 'Two' }, seen)).rejects.toBeInstanceOf(StalePartner);
+    await expect(partners.update('nobody', { description: 'Two' }, seen)).rejects.toThrow('No partner');
+
     const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>');
     const first = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme.svg', data: svg, ratio: 2, opaque: false });
     const second = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme-2.svg', data: svg, ratio: 2, opaque: false });
@@ -410,6 +418,7 @@ d('sponsorship database', () => {
     expect((await partners.list()).map((p) => p.id)).toEqual(['acme']);
 
     const events = [{ event: 'sep-2026', role: 'venue' as const }];
+    await partners.update('acme', { description: null }, saved.updatedAt);
     await partners.update('acme', { venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
     expect(await partners.get('acme')).toMatchObject({ venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
 

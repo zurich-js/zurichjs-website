@@ -19,14 +19,14 @@ export const flagsOf = (s: Shown): Flags => ({ current: s === 'current', deliste
 
 /**
  * What their sponsorships decide (applySponsorships in packages/content): a running one makes them
- * current; an ended one makes a partner who is only a sponsor a past one. `waiting`: an invitation made
- * the record, and nothing is chosen until the sponsorship starts.
+ * current; one that ran and ended makes a partner who is only a sponsor a past one. `waiting`: an
+ * invitation made the partner, and nothing is chosen until the sponsorship starts.
  */
 export type Decided = 'running' | 'ended' | 'waiting' | null;
-export function decidedBy(kinds: readonly PartnerKind[], sponsorships: readonly { status: Status }[]): Decided {
+export function decidedBy(kinds: readonly PartnerKind[], sponsorships: readonly { status: Status; ran: boolean }[]): Decided {
   if (sponsorships.some((s) => isRunning(s.status))) return 'running';
-  if (sponsorships.some((s) => s.status === 'ended')) return kinds.every((k) => k === 'sponsor') ? 'ended' : null;
-  return kinds.length === 0 && sponsorships.length > 0 ? 'waiting' : null;
+  if (sponsorships.some((s) => s.status === 'ended' && s.ran)) return kinds.every((k) => k === 'sponsor') ? 'ended' : null;
+  return kinds.length === 0 && sponsorships.some((s) => s.status === 'pending') ? 'waiting' : null;
 }
 
 /** How the site shows them now; null while it shows them nowhere. */
@@ -40,15 +40,17 @@ export function shownNow(p: Flags & { kinds: readonly PartnerKind[] }, decided: 
 /** Only a current sponsor without a sponsorship of its own has a tier the board chooses. */
 export const hasTier = (kinds: readonly PartnerKind[], shown: Shown | '', decided: Decided) => !decided && shown === 'current' && kinds.includes('sponsor');
 
-/** The meetups these names make a partner the host of, and those another partner is already the host of. */
+/** The meetups these names make a partner the host of, those another partner is already the host of, and those with their own hosts in Sanity. */
 export function hostOf(id: string, names: string[], meetups: readonly PublishedMeetup[], partners: readonly PartnerView[]) {
   const me = { id, kinds: ['venue' as const], venueNames: names };
   const all = partners.some((p) => p.id === id) ? partners.map((p) => (p.id === id ? me : p)) : [...partners, me];
-  const named = meetups.filter((m) => m.location && namesVenue(m.location, names));
+  const matched = meetups.filter((m) => m.location && namesVenue(m.location, names));
+  const named = matched.filter((m) => !m.ownHosts);
   const host = (m: PublishedMeetup) => venueHost(m.location ?? undefined, all);
   return {
     hosts: named.filter((m) => host(m) === id),
     taken: named.filter((m) => host(m) !== id).map((m) => ({ ...m, by: all.find((p) => p.id === host(m)) as PartnerView })),
+    own: matched.filter((m) => m.ownHosts),
   };
 }
 
@@ -75,7 +77,7 @@ export function setupItems(p: PartnerView, decided: Decided, { meetups, failed }
   if (!meetups) items.push({ key: 'host', done: false, text: failed ? 'The meetups did not load, so the host name is not checked.' : 'Checking the meetups…' });
   else {
     const { hosts } = hostOf(p.id, p.venueNames, meetups, partners);
-    const stated = p.supportedEvents.some((s) => s.role === 'venue' && meetups.some((m) => m.slug === s.event));
+    const stated = p.supportedEvents.some((s) => s.role === 'venue' && meetups.some((m) => m.slug === s.event && !m.ownSupporters));
     items.push(
       hosts.length || stated
         ? { key: 'host', done: true, text: hosts.length ? `Host of: ${titles(hosts)}.` : 'Named as the host on a meetup they supported.' }

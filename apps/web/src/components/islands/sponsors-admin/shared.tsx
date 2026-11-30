@@ -13,7 +13,7 @@ import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView, agreementView, contactView, documentView, logoView } from '../../../server/sponsor.ts';
 import type { Attention } from '../../../server/sponsor-admin.ts';
 import { api } from '../admin-api.ts';
-import { ChoiceGroup } from '../forms/shared.tsx';
+import { ChoiceGroup, TextButton } from '../forms/shared.tsx';
 
 export type { Attention };
 export type Contact = ReturnType<typeof contactView>;
@@ -96,6 +96,9 @@ export function addMonths(iso: string, months: number): string {
 /** The tier's list price for one meetup, as a placeholder for the price field. */
 export const listPrice = (tier: Tier) => String(fee(tier, 'once'));
 
+/** The day after: what is stored is the first day not paid for, what people know is the last day paid. */
+export const dayAfter = (iso: string) => new Date(Date.parse(`${iso}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
 /** A whole number of francs from a text field, or null when empty; NaN when it is not one. */
 export const francs = (v: string): number | null => (v.trim() === '' ? null : Number(v.replace(/[’'\s]/g, '')));
 
@@ -136,6 +139,15 @@ export function Notice({
   );
 }
 
+/** A draft came back (admin-drafts.ts). */
+export function Restored({ onRestart }: { onRestart: () => void }) {
+  return (
+    <p class="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-compact" role="status">
+      We kept what you typed. <TextButton onClick={onRestart}>Start again</TextButton>
+    </p>
+  );
+}
+
 /** A link to send by hand (a change to confirm, a payment link): shown in full, with a copy button. */
 export function CopyLink({ label, url }: { label: string; url: string }) {
   const [copied, setCopied] = useState(false);
@@ -165,13 +177,17 @@ export function CopyLink({ label, url }: { label: string; url: string }) {
   );
 }
 
+export type OpenSponsorship = Pick<AdminSponsorView, 'id' | 'companyName' | 'status'>;
+
 /** The partners a sponsorship can use: null while they load. `retry` asks again after a failure. */
 export function usePartners(enabled: boolean, onSignedOut: () => void) {
   const [partners, setPartners] = useState<PartnerView[] | null | 'failed'>(null);
+  const [open, setOpen] = useState<Record<string, OpenSponsorship>>({});
   const load = async () => {
-    const { status, body } = await api<{ partners: PartnerView[] }>(PARTNERS);
+    const { status, body } = await api<{ partners: PartnerView[]; open: Record<string, OpenSponsorship> }>(PARTNERS);
     if (status === 401) return onSignedOut();
     setPartners((had) => (status === 200 ? body.partners : Array.isArray(had) ? had : 'failed'));
+    if (status === 200) setOpen(body.open);
   };
   useEffect(() => {
     if (enabled && !partners) void load();
@@ -179,6 +195,8 @@ export function usePartners(enabled: boolean, onSignedOut: () => void) {
   }, [enabled]);
   return {
     partners,
+    /** By partner: a sponsorship that has not ended. */
+    open,
     retry: () => {
       // A list already there stays while it is read again.
       if (!Array.isArray(partners)) setPartners(null);
@@ -192,6 +210,9 @@ export const partnersNamed = (partners: PartnerView[], company: string) => {
   const same = partners.filter((p) => samePartnerName(p.name, company));
   return same.length ? same : partners.filter((p) => p.id === partnerIdFor(company));
 };
+
+/** A hidden partner is offered only where it is the one already chosen. */
+export const offered = (partners: PartnerView[], chosen: string) => partners.filter((p) => !p.delisted || p.id === chosen);
 
 export const partnerOption = (p: PartnerView) => (
   <option key={p.id} value={p.id}>

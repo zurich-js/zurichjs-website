@@ -17,6 +17,7 @@ import { cardClass } from '@zurichjs/design/recipes';
 import type { Status } from '@zurichjs/sponsorship';
 import { shortDate } from '../../server/dates.ts';
 import { api } from './admin-api.ts';
+import { stay, useUnloadWarning } from './admin-drafts.ts';
 import { TextButton } from './forms/shared.tsx';
 import { AddSponsor, type AddMode } from './sponsors-admin/AddSponsor.tsx';
 import { FeeSettings } from './sponsors-admin/fees.tsx';
@@ -54,6 +55,7 @@ export function SponsorsAdmin({ onSignedOut }: { onSignedOut: () => void }) {
   const [truncated, setTruncated] = useState<{ filtered: boolean } | null>(null);
   const [error, setError] = useState('');
   const seq = useRef(0);
+  useUnloadWarning();
 
   const load = async () => {
     const n = ++seq.current;
@@ -94,7 +96,9 @@ export function SponsorsAdmin({ onSignedOut }: { onSignedOut: () => void }) {
     setMoved(true);
     setView(v);
   };
-  const back = () => go({ kind: 'list' });
+  const back = () => {
+    if (!stay()) go({ kind: 'list' });
+  };
 
   if (view.kind === 'detail')
     return <SponsorDetail key={view.id} id={view.id} focus={moved} flash={flash} labels={labels} onBack={back} onChanged={() => void load()} onSignedOut={onSignedOut} />;

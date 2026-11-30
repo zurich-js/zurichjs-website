@@ -1,4 +1,4 @@
-/** Every published meetup, past and upcoming, for the partner form. GET → { ok, meetups: [{ slug, title, date, location }] }, newest first. */
+/** Every published meetup, past and upcoming, for the partner form. GET → { ok, meetups: [{ slug, title, date, location, ownHosts, ownSupporters }] }, newest first. */
 import type { APIRoute } from 'astro';
 import { json, methodNotAllowed } from '../../../../server/http.ts';
 import { sponsorAdminRoute, type SponsorAdminDeps } from '../../../../server/sponsor-admin.ts';

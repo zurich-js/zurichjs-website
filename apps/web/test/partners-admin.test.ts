@@ -2,7 +2,9 @@
  * Partner records in the admin area and on the site: adding and editing them, their two logo
  * files and hover colour, linking a sponsorship to one, and what a build reads.
  */
-import { memoryPartners, memoryStore, type NewPartner, type NewSponsor, type PartnerStore, type SponsorStore } from '@zurichjs/sponsorship';
+import { applySponsorships } from '@zurichjs/content/sponsorships';
+import { groupPartners } from '@zurichjs/events';
+import { memoryPartners, memoryStore, type NewPartner, type NewSponsor, type PartnerStore, type SponsorStore, type Status } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAddPartner, handleAdminPartners } from '../src/pages/api/membership/admin/partners/index.ts';
 import { handleAdminPartner, handleUpdatePartner } from '../src/pages/api/membership/admin/partners/[id]/index.ts';
@@ -12,7 +14,8 @@ import { handleAddSponsor } from '../src/pages/api/membership/admin/sponsors/ind
 import { handleAdminSponsor, handleUpdateSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
 import { handlePartnerLogo } from '../src/pages/api/partner-logo/[file].ts';
 import { logoMeta } from '../src/server/logo-meta.ts';
-import type { PartnerView } from '../src/server/partner-admin.ts';
+import { decidedBy, shownNow } from '../src/components/islands/partner-setup.ts';
+import type { PartnerGroup, PartnerView } from '../src/server/partner-admin.ts';
 import type { LogoStore } from '../src/server/sponsor-logo.ts';
 import { sitePartner } from '../src/server/sponsor-public.ts';
 
@@ -84,8 +87,10 @@ describe('partner records', () => {
   });
   const add = (over: Record<string, unknown> = {}) => handleAddPartner(post({ name: 'FIN', url: 'https://trust-fin.ch/', kinds: ['sponsor'], ...over }), deps());
 
-  beforeEach(() => {
+  beforeEach(async () => {
     partners = memoryPartners({ now: () => NOW });
+    // Nothing is added before the list is seeded.
+    await partners.create(newPartner('Seeded'));
     store = memoryStore({ now: () => NOW });
     rebuilds = [];
     blobs = new Map();
@@ -107,7 +112,7 @@ describe('partner records', () => {
     for (const name of ['sae institute zurich', 'SAE-Institute Zürich AG', 'SAE Institute Zürich GmbH', 'SAE Institute Zürich S.A.'])
       expect((await add({ name })).status).toBe(409);
     expect((await add({ name: '' })).status).toBe(400);
-    expect((await body<{ partners: PartnerView[] }>(handleAdminPartners(get(), deps()))).partners.map((p) => p.id)).toEqual(['sae-institute-zurich']);
+    expect((await body<{ partners: PartnerView[] }>(handleAdminPartners(get(), deps()))).partners.map((p) => p.id)).toEqual(['sae-institute-zurich', 'seeded']);
   });
 
   it('makes the id itself: one that another company has gets a number, and the same company is never added twice', async () => {
@@ -119,8 +124,8 @@ describe('partner records', () => {
     // Two people add the same company at once: the first look at the list does not have it yet.
     await add({ name: 'Cloud' });
     const { list } = partners;
-    let stale = true;
-    partners = { ...partners, list: async () => (stale ? ((stale = false), []) : list()) };
+    let reads = 0;
+    partners = { ...partners, list: async () => (await list()).filter((p) => p.id !== 'cloud' || reads++ > 1) };
     expect(await body(add({ name: 'Cloud' }))).toMatchObject({ field: 'name', partner: { id: 'cloud' } });
   });
 
@@ -242,12 +247,12 @@ describe('partner records', () => {
   it('gives the form every published meetup, and one role per meetup', async () => {
     const rows = [
       { slug: 'dec-2026', title: 'December', datetime: '2026-12-09T23:30:00Z', venue: 'novu AG', location: 'Zurich' },
-      { slug: 'early', title: 'First', datetime: null, venue: null, location: 'Ginetta' },
+      { slug: 'early', title: 'First', datetime: null, venue: null, location: 'Ginetta', ownHosts: true, ownSupporters: true },
     ];
     const fetchMeetups = (async () => Response.json({ result: rows })) as typeof fetch;
     expect((await body<{ meetups: unknown }>(handlePublishedMeetups(get(), { ...deps(), fetch: fetchMeetups }))).meetups).toEqual([
-      { slug: 'dec-2026', title: 'December', date: '2026-12-10', location: 'novu AG' },
-      { slug: 'early', title: 'First', date: null, location: 'Ginetta' },
+      { slug: 'dec-2026', title: 'December', date: '2026-12-10', location: 'novu AG', ownHosts: false, ownSupporters: false },
+      { slug: 'early', title: 'First', date: null, location: 'Ginetta', ownHosts: true, ownSupporters: true },
     ]);
     expect((await handlePublishedMeetups(new Request('https://zurichjs.com/x'), deps())).status).toBe(401);
     await add();
@@ -277,8 +282,10 @@ describe('partner records', () => {
     expect(await body(handleAddSponsor(post(early), unseeded))).toMatchObject({ ok: false, field: 'partnerId' });
     expect(await partners.get('acme')).toMatchObject({ name: 'Acme', kinds: [], current: false });
     // Trying again after a failure uses the record made the first time; another company's id is refused.
-    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'd@acme.ch' }))).sponsor.partnerId).toBe('acme');
-    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, companyName: 'ACME AG', contactEmail: 'g@acme.ch' }))).sponsor.partnerId).toBe('acme');
+    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, another: true, contactEmail: 'd@acme.ch' }))).sponsor.partnerId).toBe('acme');
+    expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, another: true, companyName: 'ACME AG', contactEmail: 'g@acme.ch' }))).sponsor.partnerId).toBe(
+      'acme',
+    );
     // A company that is a partner already never gets a second record, and nothing is saved.
     for (const companyName of ['FIN', 'Fin GmbH', 'fin.']) {
       expect(await body(invite({ newPartner: true, companyName, contactEmail: 'e@acme.ch' }))).toMatchObject({
@@ -287,8 +294,194 @@ describe('partner records', () => {
         error: 'FIN is already a partner. Choose it from the list.',
       });
     }
-    expect((await partners.list()).map((p) => p.id)).toEqual(['acme', 'fin']);
+    expect((await partners.list()).map((p) => p.id)).toEqual(['acme', 'fin', 'seeded']);
     expect(await store.contactByEmail('e@acme.ch')).toBeNull();
+  });
+
+  it('adds nothing before the list is seeded, and nothing withdrawn in code', async () => {
+    expect((await add({ name: 'Ginetta' })).status).toBe(400);
+    expect(await body(add({ name: 'DotJS' }))).toMatchObject({ field: 'name', error: 'ZurichJS stopped showing DotJS. Only a developer can bring them back.' });
+    partners = memoryPartners();
+    const early = await add();
+    expect(early.status).toBe(409);
+    expect((await body(early)).error).toBe('The partner list is not set up yet, so you cannot add a partner.');
+    expect(await partners.list()).toEqual([]);
+  });
+
+  it('shows a partner withdrawn in code as hidden and locked, and never brings it back', async () => {
+    await partners.create({ ...newPartner('Ginetta'), kinds: ['venue'], current: true });
+    const { partner } = await body<{ partner: PartnerView }>(handleAdminPartner(get(), 'ginetta', deps()));
+    expect(partner).toMatchObject({ locked: true, delisted: true });
+    for (const change of [{ current: true }, { delisted: false }, { current: true, delisted: false }])
+      expect(await body(handleUpdatePartner(post(change), 'ginetta', deps()))).toMatchObject({ field: 'shown' });
+    expect((await handleUpdatePartner(post({ url: 'ginetta.net' }), 'ginetta', deps())).status).toBe(200);
+    expect(await body(handleUpdatePartner(post({ name: 'Ginetta' }), 'seeded', deps()))).toMatchObject({ field: 'name' });
+    expect((await body<{ partner: PartnerView }>(handleAdminPartner(get(), 'seeded', deps()))).partner.locked).toBe(false);
+  });
+
+  it('keeps both changes of two tabs, and refuses a save of what someone else changed since', async () => {
+    await add({ current: true });
+    const read = async () => (await body<{ partner: PartnerView }>(handleAdminPartner(get(), 'fin', deps()))).partner;
+    const [one, two] = [await read(), await read()];
+    expect((await handleUpdatePartner(post({ current: false, delisted: true, updatedAt: one.updatedAt }), 'fin', deps())).status).toBe(200);
+    const stale = await handleUpdatePartner(post({ url: 'fin.example', updatedAt: two.updatedAt }), 'fin', deps());
+    expect(stale.status).toBe(409);
+    expect(await body(stale)).toMatchObject({ stale: true, error: 'Someone else changed this partner. Reload to see it.' });
+    expect(await read()).toMatchObject({ delisted: true, url: 'https://trust-fin.ch/' });
+    // A logo is not part of the form: uploading one makes no save stale.
+    const fresh = await read();
+    await handlePartnerLogoUpload(upload(svg(), 'fin.svg'), 'fin', 'colour', deps());
+    expect((await handleUpdatePartner(post({ url: 'fin.example', updatedAt: fresh.updatedAt }), 'fin', deps())).status).toBe(200);
+    expect(await read()).toMatchObject({ delisted: true, url: 'https://fin.example/', logos: { colour: { filename: 'fin.svg' } } });
+  });
+
+  it('says that a partner sent twice is the same one, unless it changed', async () => {
+    expect((await add()).status).toBe(200);
+    expect(await body(add())).toMatchObject({ same: true, partner: { id: 'fin', name: 'FIN' } });
+    expect(await body(add({ current: true }))).not.toHaveProperty('same');
+    await handleUpdatePartner(post({ description: 'Tax' }), 'fin', deps());
+    expect(await body(add())).not.toHaveProperty('same');
+    expect((await partners.list()).map((p) => p.id)).toEqual(['fin', 'seeded']);
+    expect(rebuilds.filter((r) => r === 'partner added')).toHaveLength(1);
+  });
+
+  it('clears a tier left over without Sponsor', async () => {
+    await partners.create({ ...newPartner('Left'), kinds: ['sponsor', 'venue'], tier: 'builder' });
+    await handleUpdatePartner(post({ kinds: ['venue'] }), 'left', deps());
+    expect((await partners.get('left'))!.tier).toBeNull();
+  });
+
+  it('never replaces a logo with a sponsor’s file unless it is named', async () => {
+    await add();
+    const { sponsor: s } = await store.create(sponsor, { email: 'ada@trust-fin.ch', name: 'Ada', role: 'primary' }, BOARD);
+    blobs.set('k', svg('0 0 50 50').buffer as ArrayBuffer);
+    const logo = await store.addLogo(s.id, { blobKey: 'k', contentType: 'image/svg+xml', bytes: 90, filename: 'new.svg', uploadedBy: 'board' }, BOARD);
+    const send = (replaces?: string) => handlePartnerLogoUpload(post({ sponsorId: s.id, logoId: logo.id, replaces }), 'fin', 'colour', deps());
+    await handlePartnerLogoUpload(upload(svg(), 'own.svg'), 'fin', 'colour', deps());
+    const own = (await partners.get('fin'))!.logos.colour!;
+    expect((await send()).status).toBe(409);
+    expect((await send('another')).status).toBe(409);
+    expect((await partners.get('fin'))!.logos.colour!.filename).toBe('own.svg');
+    expect((await send(own.id)).status).toBe(200);
+    expect((await partners.get('fin'))!.logos.colour!.filename).toBe('new.svg');
+  });
+
+  it('takes a website the same way in Sponsors and Partners', async () => {
+    await add();
+    const { sponsor: s } = await store.create(sponsor, { email: 'ada@trust-fin.ch', name: 'Ada', role: 'primary' }, BOARD);
+    for (const typed of ['trust-fin.ch', 'https://trust-fin.ch', 'trust-fin.ch/zurich', 'trust-fin.ch:8080']) {
+      expect((await handleUpdateSponsor(post({ website: typed }), s.id, deps())).status).toBe(200);
+      expect((await handleUpdatePartner(post({ url: typed }), 'fin', deps())).status).toBe(200);
+      expect((await store.get(s.id))!.website).toBe((await partners.get('fin'))!.url);
+    }
+    for (const typed of ['fin', 'mailto:a@fin.ch', 'ftp://fin.ch', 'data:text/html,x']) {
+      expect(await body(handleUpdateSponsor(post({ website: typed }), s.id, deps()))).toMatchObject({ field: 'website', error: 'Check the website, for example example.com.' });
+      expect(await body(handleUpdatePartner(post({ url: typed }), 'fin', deps()))).toMatchObject({ field: 'url', error: 'Check the website, for example example.com.' });
+    }
+  });
+
+  it('adds a second sponsorship of a partner only on purpose', async () => {
+    await add();
+    const invite = (over: Record<string, unknown>) =>
+      handleAddSponsor(post({ companyName: 'FIN', contactName: 'Ada', contactEmail: 'ada@fin.ch', tier: 'friend', cycle: 'yearly', sendEmail: false, partnerId: 'fin', ...over }), {
+        ...deps(),
+        slack: async () => undefined,
+      } as never);
+    const first = (await body<{ sponsor: { id: string } }>(invite({}))).sponsor.id;
+    expect((await body<{ open: Record<string, unknown> }>(handleAdminPartners(get(), deps()))).open).toEqual({ fin: { id: first, companyName: 'FIN', status: 'pending' } });
+    const second = { contactEmail: 'b@fin.ch' };
+    const refused = await invite(second);
+    expect(refused.status).toBe(409);
+    expect(await body(refused)).toMatchObject({ field: 'partnerId', sponsorId: first, error: 'FIN already has a sponsorship.' });
+    await store.transition(first, { from: 'pending', to: 'active', actor: BOARD });
+    expect((await invite(second)).status).toBe(409);
+    expect(await store.contactByEmail('b@fin.ch')).toBeNull();
+    expect((await invite({ ...second, another: true })).status).toBe(200);
+    for (const s of await store.search({})) await store.transition(s.id, { to: 'ended', reason: 'terminated', actor: BOARD });
+    expect((await invite({ contactEmail: 'c@fin.ch' })).status).toBe(200);
+  });
+
+  it('refuses an import that starts in the future', async () => {
+    const imported = (startedAt: string) =>
+      handleAddSponsor(
+        post({
+          mode: 'import',
+          companyName: 'Later',
+          contactName: 'Ada',
+          contactEmail: 'ada@later.ch',
+          tier: 'friend',
+          cycle: 'yearly',
+          sendEmail: false,
+          startedAt,
+          paidUntil: '2027-12-01',
+        }),
+        { ...deps(), slack: async () => undefined } as never,
+      );
+    expect(await body(imported('2026-11-24'))).toMatchObject({ field: 'startedAt', error: 'The start is in the future.' });
+    expect(await store.search({})).toEqual([]);
+    expect((await imported('2026-11-23')).status).toBe(200);
+  });
+
+  it('lists every partner where the site does, with the sponsorships applied', async () => {
+    const KINDS = [[], ['sponsor'], ['venue'], ['food'], ['community'], ['conference'], ['supporting'], ['sponsor', 'venue'], ['community', 'conference']] as const;
+    const STATUS = [null, 'pending', 'withdrawn', 'active', 'ending', 'ended'] as const;
+    for (const [i, kinds] of KINDS.entries())
+      for (const status of STATUS)
+        for (const current of [true, false])
+          for (const delisted of [true, false]) {
+            const id = `p-${i}-${status}-${current}-${delisted}`.toLowerCase();
+            await partners.create({ ...newPartner(id), kinds: [...kinds], current, delisted, tier: current && i === 1 ? 'builder' : null });
+            if (!status) continue;
+            const { sponsor: s } = await store.create(sponsor, { email: `${id}@x.ch`, name: 'A', role: 'primary' }, BOARD, { partnerId: id });
+            if (status === 'pending') continue;
+            if (status !== 'withdrawn') await store.transition(s.id, { to: 'active', actor: BOARD });
+            if (status === 'ending') await store.transition(s.id, { to: 'ending', actor: BOARD, endsAt: '2027-01-01' });
+            if (status === 'ended' || status === 'withdrawn') await store.transition(s.id, { to: 'ended', reason: status === 'ended' ? 'terminated' : 'withdrawn', actor: BOARD });
+          }
+    const unlinked = await store.create({ ...sponsor, companyName: 'Solo' }, { email: 'solo@x.ch', name: 'S', role: 'primary' }, BOARD);
+    await store.transition(unlinked.sponsor.id, { to: 'active', actor: BOARD });
+
+    const { groups } = await body<{ groups: PartnerGroup[] }>(handleAdminPartners(get(), deps()));
+    const ids = (key: string) => groups.find((g) => g.key === key)!.members.map((m) => m.id);
+    const rows = (await store.search({ limit: 5000 })).filter(
+      (s) => ['active', 'past_due', 'ending'].includes(s.status) || (s.status === 'ended' && s.endedReason !== 'withdrawn'),
+    );
+    const { sponsorsByTier: _tiers, ...site } = groupPartners(
+      applySponsorships(
+        (await partners.list()).map((p) => sitePartner(p, '/l')),
+        rows,
+      ).partners,
+    );
+    for (const [key, list] of Object.entries(site)) expect(ids(key), key).toEqual(list.map((p) => p.id));
+    const listed = new Set(
+      Object.values(site)
+        .flat()
+        .map((p) => p.id),
+    );
+    const all = await partners.list();
+    expect(ids('hidden').sort()).toEqual(
+      all
+        .filter((p) => p.delisted)
+        .map((p) => p.id)
+        .sort(),
+    );
+    expect(ids('notSetUp').sort()).toEqual(
+      all
+        .filter((p) => !p.delisted && !listed.has(p.id))
+        .map((p) => p.id)
+        .sort(),
+    );
+    expect(ids('notSetUp').every((id) => id.startsWith('p-0-'))).toBe(true);
+    expect(groups.find((g) => g.key === 'currentSponsors')!.members.find((m) => m.name === 'Solo')).toMatchObject({ sponsorId: unlinked.sponsor.id });
+
+    // One partner's page says the same as its group.
+    for (const p of all) {
+      const d = await body<{ partner: PartnerView; sponsorships: { status: Status; ran: boolean }[] }>(handleAdminPartner(get(), p.id, deps()));
+      const shown = shownNow(d.partner, decidedBy(d.partner.kinds, d.sponsorships));
+      const at = groups.filter((g) => g.members.some((m) => m.id === p.id)).map((g) => g.key);
+      const current = groups.flatMap((g) => g.members).find((m) => m.id === p.id)!.current;
+      expect([p.id, shown]).toEqual([p.id, at.includes('hidden') ? 'hidden' : at.includes('notSetUp') ? null : current ? 'current' : 'past']);
+    }
   });
 
   it('gives the site a partner with the addresses of its logo files', async () => {

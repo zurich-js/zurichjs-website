@@ -2,21 +2,41 @@
  * Adding a sponsor (/admin/sponsors?add=new|invite|import). The first question decides the rest:
  * a company that will pay online is invited (they sign and pay by card), one that already paid by
  * bank transfer is recorded as running. Their partner is found by the company name, and a summary
- * says what happens before anything is sent. Closes on success and opens the new sponsor.
+ * says what happens before anything is sent. A partner that has a sponsorship already gets a second one
+ * only on purpose. What is typed is kept as a draft (admin-drafts.ts). Opens the new sponsor when it is saved.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Checkbox, ChipGroup, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
-import { cardClass } from '@zurichjs/design/recipes';
+import { cardClass, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { CYCLES, PARTNER_ID, TIERS, bundleLabel, chf, fee, feeLabel, partnerIdFor, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
 import { longDate } from '../../../server/dates.ts';
 import { isEmail } from '../../../server/http.ts';
-import { CHECK_DAY, PAID_BEFORE_START, STARTS_AFTER_MEETUPS, isRealDay } from '../../../server/sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, STARTS_LATER, isRealDay } from '../../../server/sponsor-input.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { PartnerView } from '../../../server/partner-admin.ts';
-import { UNKNOWN_WRITE, post } from '../admin-api.ts';
-import { SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
-import { BASE, MeetupPicker, Notice, focusHeading, francs, inputChecked, inputValue, listPrice, partnerOption, partnersNamed, today, useMeetups, usePartners } from './shared.tsx';
+import { ADD_AGAIN, isUnknown, post } from '../admin-api.ts';
+import { clearDraft, useDraft } from '../admin-drafts.ts';
+import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
+import {
+  BASE,
+  MeetupPicker,
+  Notice,
+  Restored,
+  STATUS_LABEL,
+  dayAfter,
+  focusHeading,
+  francs,
+  inputChecked,
+  inputValue,
+  listPrice,
+  offered,
+  partnerOption,
+  partnersNamed,
+  today,
+  useMeetups,
+  usePartners,
+} from './shared.tsx';
 
 type Mode = 'invite' | 'import';
 /** `new` is the first question, not answered yet. */
@@ -25,10 +45,30 @@ export type AddMode = Mode | 'new';
 /** The partner the sponsorship gets: one we have, a new one, one to choose first, or one chosen later. */
 type Partner = { kind: 'use'; partner: PartnerView } | { kind: 'new' } | { kind: 'ask' } | { kind: 'later' };
 
-const FIELDS = ['companyName', 'contactName', 'contactEmail', 'partnerId', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'notes', 'message'];
-/** The day after: what is stored is the first day not paid for, what people know is the last day paid. */
-const dayAfter = (iso: string) => new Date(Date.parse(`${iso}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-const cycleOption = (tier: Tier, c: Cycle) => (c === 'once' ? 'Once, for chosen meetups' : `${CYCLES.find((x) => x.key === c)!.label}, ${feeLabel(tier, c)}`);
+const FIELDS = ['companyName', 'contactName', 'contactEmail', 'partnerId', 'tier', 'cycle', 'eventIds', 'pricePerMeetup', 'startedAt', 'paidUntil', 'notes', 'message'];
+const cycleOption = (tier: Tier | '', c: Cycle) => {
+  const { label } = CYCLES.find((x) => x.key === c)!;
+  return c === 'once' ? 'Once, for chosen meetups' : tier ? `${label}, ${feeLabel(tier, c)}` : label;
+};
+
+const ADD_DRAFT = 'add-sponsor';
+const EMPTY = {
+  companyName: '',
+  contactName: '',
+  contactEmail: '',
+  tier: '' as Tier | '',
+  cycle: '' as Cycle | '',
+  eventIds: [] as string[],
+  pricePerMeetup: '',
+  partnerId: '',
+  /** The partner a second sponsorship is meant for. */
+  another: '',
+  startedAt: '',
+  paidThrough: '',
+  sendEmail: true,
+  message: '',
+  notes: '',
+};
 
 export function AddSponsor({
   mode,
@@ -47,21 +87,7 @@ export function AddSponsor({
   onOpen: (id: string) => void;
   onSignedOut: () => void;
 }) {
-  const [f, setF] = useState({
-    companyName: '',
-    contactName: '',
-    contactEmail: '',
-    tier: 'supporter' as Tier,
-    cycle: 'yearly' as Cycle,
-    eventIds: [] as string[],
-    pricePerMeetup: '',
-    partnerId: '',
-    startedAt: '',
-    paidThrough: '',
-    sendEmail: true,
-    message: '',
-    notes: '',
-  });
+  const { f, setF, restored, restart } = useDraft(ADD_DRAFT, EMPTY);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState('');
   const [taken, setTaken] = useState<string>();
@@ -74,13 +100,18 @@ export function AddSponsor({
   const imported = mode === 'import';
   const once = f.cycle === 'once';
   const { meetups, error: meetupsError } = useMeetups(once, onSignedOut);
-  const { partners, retry } = usePartners(true, onSignedOut);
+  const { partners, open, retry } = usePartners(true, onSignedOut);
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
     const field = k === 'paidThrough' ? 'paidUntil' : k;
     setErrors(({ [field]: _gone, ...rest }) => rest);
     if (k === 'contactEmail') setTaken(undefined);
+  };
+
+  const leaveTo = (id: string) => {
+    clearDraft(ADD_DRAFT);
+    onOpen(id);
   };
 
   useEffect(() => {
@@ -114,6 +145,7 @@ export function AddSponsor({
   useEffect(() => {
     if (using) setErrors(({ partnerId: _gone, ...rest }) => rest);
   }, [using]);
+  const running = using ? open[using] : undefined;
   const chooser = choosing || partner.kind === 'ask';
 
   const partnerText = () => {
@@ -141,7 +173,7 @@ export function AddSponsor({
   const live: Record<string, string | false | undefined> = {
     pricePerMeetup: once && !priceOk && 'Use a whole number, from 1 to 100’000.',
     paidUntil: imported && !once && isRealDay(f.startedAt) && isRealDay(f.paidThrough) && f.paidThrough < f.startedAt && PAID_BEFORE_START,
-    startedAt: imported && once && isRealDay(f.startedAt) && !!lastMeetup && f.startedAt > lastMeetup && STARTS_AFTER_MEETUPS,
+    startedAt: imported && isRealDay(f.startedAt) && f.startedAt > today() && STARTS_LATER,
   };
   const err = (field: string) => live[field] || errors[field];
   const field = (name: string) => ({ name, invalid: !!err(name), error: err(name) || (name in live ? '' : undefined) });
@@ -151,6 +183,9 @@ export function AddSponsor({
     ...(contact ? {} : { contactName: 'Add the contact’s name.' }),
     ...(isEmail(email) ? {} : { contactEmail: email ? 'Check this email.' : 'Add the contact’s email.' }),
     ...(partner.kind === 'ask' ? { partnerId: 'Choose a partner.' } : {}),
+    ...(running && f.another !== using ? { partnerId: 'Open their sponsorship, or say you want another one.' } : {}),
+    ...(f.tier ? {} : { tier: 'Choose a tier.' }),
+    ...(f.cycle ? {} : { cycle: 'Choose how often they pay.' }),
     ...(once && !covered.length ? { eventIds: 'Choose at least one meetup.' } : {}),
     ...(imported && !isRealDay(f.startedAt) ? { startedAt: f.startedAt ? CHECK_DAY : 'Add the day it started.' } : {}),
     ...(imported && !once && !isRealDay(f.paidThrough) ? { paidUntil: f.paidThrough ? CHECK_DAY : 'Add the last day they paid for.' } : {}),
@@ -164,14 +199,16 @@ export function AddSponsor({
       companyName: 'company',
       contactName: 'contact name',
       contactEmail: 'contact email',
-      partnerId: 'partner',
+      partnerId: running ? 'whether to add another sponsorship' : 'partner',
+      tier: 'tier',
+      cycle: 'how often they pay',
       eventIds: 'meetups',
       pricePerMeetup: 'price',
       startedAt: 'start date',
       paidUntil: 'last day paid',
     };
     const open = FIELDS.filter((k) => k in needs).map((k) => LABEL[k]);
-    if (open.length) return `Still needed: ${open.join(', ')}.`;
+    if (open.length || !f.tier || !f.cycle) return `Still needed: ${open.join(', ')}.`;
     const tier = tierInfo(f.tier).name;
     const pays = once ? bundleLabel(f.tier, covered.length, price) : feeLabel(f.tier, f.cycle);
     const site =
@@ -202,7 +239,8 @@ export function AddSponsor({
 
   const refuse = (found: Record<string, string>) => {
     setErrors(found);
-    if (found.partnerId) setChoosing(true);
+    // Nothing to choose when only a second sponsorship has to be meant.
+    if (found.partnerId && !running) setChoosing(true);
     if (found.notes || found.message) setExtra(true);
     focusError();
   };
@@ -227,24 +265,24 @@ export function AddSponsor({
         startedAt: imported ? f.startedAt : undefined,
         paidUntil: imported && !once ? dayAfter(f.paidThrough) : undefined,
         message: f.sendEmail && f.message ? f.message : undefined,
-        ...(partner.kind === 'use' ? { partnerId: partner.partner.id } : partner.kind === 'new' ? { newPartner: true } : {}),
+        ...(partner.kind === 'use' ? { partnerId: partner.partner.id, ...(f.another === using ? { another: true } : {}) } : partner.kind === 'new' ? { newPartner: true } : {}),
         notes: f.notes || undefined,
         sendEmail: f.sendEmail,
       });
       if (status === 401) return onSignedOut();
       if (status === 200 && body.sponsor) {
         const sent = f.sendEmail ? (body.emailed ? ` ${contact} was emailed.` : ' The email was not sent. Send it again from Contacts.') : ' Nobody was emailed.';
+        clearDraft(ADD_DRAFT);
         return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${sent}`);
       }
-      setTaken(body.sponsorId);
+      if (body.field === 'contactEmail') setTaken(body.sponsorId);
       if (body.field && FIELDS.includes(body.field)) {
-        // Someone may have added this partner meanwhile: look again, so it is found.
+        // Someone may have added this partner, or a sponsorship of theirs, meanwhile: look again, so it is found.
         if (body.field === 'partnerId') retry();
         return refuse({ [body.field]: body.error ?? 'Check this.' });
       }
       // The same contact is never added twice: a second try finds what the first one saved.
-      const unknown = status === 0 || body.outcome === 'unknown' || body.error === UNKNOWN_WRITE;
-      setFailure(unknown ? 'We don’t know if this worked. Try again: nobody is added twice.' : (body.error ?? 'This did not work. Try again.'));
+      setFailure(isUnknown(status, body) ? ADD_AGAIN : (body.error ?? 'This did not work. Try again.'));
     });
   };
 
@@ -257,6 +295,7 @@ export function AddSponsor({
         </Heading>
       </div>
       <form ref={form} class={cardClass('outline', 'lg')} noValidate onSubmit={submit}>
+        {restored && <Restored onRestart={restart} />}
         <ChipGroup<AddMode>
           label="How do they pay?"
           value={mode}
@@ -293,7 +332,7 @@ export function AddSponsor({
               />
             </div>
             {taken && (
-              <TextButton class="self-start" onClick={() => onOpen(taken)}>
+              <TextButton class="self-start" onClick={() => leaveTo(taken)}>
                 Open that sponsorship
               </TextButton>
             )}
@@ -307,7 +346,7 @@ export function AddSponsor({
                 {list.length > 0 && chooser && (
                   <SelectField
                     label="Partner"
-                    {...field('partnerId')}
+                    {...(running ? { name: 'partnerId' } : field('partnerId'))}
                     class="w-full max-w-form"
                     value={partner.kind === 'use' ? partner.partner.id : ''}
                     onChange={(e) => set('partnerId', inputValue(e))}
@@ -315,14 +354,37 @@ export function AddSponsor({
                     {named.length !== 1 && (
                       <option value="">{partner.kind === 'ask' || named.length ? 'Choose a partner' : canMake ? `New partner: ${company}` : 'Choose later'}</option>
                     )}
-                    {list.map(partnerOption)}
+                    {offered(list, using ?? '').map(partnerOption)}
                   </SelectField>
                 )}
               </div>
             )}
-            <ChipGroup label="Tier" value={f.tier} onChange={(v) => set('tier', v)} options={TIERS.map((t) => ({ value: t.key, label: t.name }))} />
-            <ChipGroup
-              label="How often do they pay?"
+            {running && using && (
+              <ChoiceGroup legend={`${running.companyName} already has a sponsorship`} hint={`${STATUS_LABEL[running.status]}.`} error={err('partnerId')}>
+                <div class="flex flex-col items-start gap-3">
+                  <TextButton onClick={() => leaveTo(running.id)}>Open their sponsorship</TextButton>
+                  <label class={optionClass(!!err('partnerId'))}>
+                    <input
+                      type="checkbox"
+                      name="another"
+                      checked={f.another === using}
+                      aria-invalid={!!err('partnerId') || undefined}
+                      onChange={(e) => {
+                        set('another', inputChecked(e) ? using : '');
+                        setErrors(({ partnerId: _gone, ...rest }) => rest);
+                      }}
+                      class={optionInput}
+                    />
+                    <span>Add another one</span>
+                  </label>
+                </div>
+              </ChoiceGroup>
+            )}
+            <Choices legend="Tier" name="tier" error={err('tier')} value={f.tier} onChange={(v) => set('tier', v)} options={TIERS.map((t) => ({ value: t.key, label: t.name }))} />
+            <Choices
+              legend="How often do they pay?"
+              name="cycle"
+              error={err('cycle')}
               value={f.cycle}
               onChange={(v) => set('cycle', v)}
               options={CYCLES.map((c) => ({ value: c.key, label: cycleOption(f.tier, c.key) }))}
@@ -332,10 +394,10 @@ export function AddSponsor({
                 <MeetupPicker meetups={meetups} loadError={meetupsError} value={f.eventIds} onChange={(ids) => set('eventIds', ids)} error={err('eventIds')} />
                 <TextField
                   label={optional('Price per meetup (CHF)')}
-                  hint={`Empty means the list price, ${chf(fee(f.tier, 'once'))}.`}
+                  hint={f.tier ? `Empty means the list price, ${chf(fee(f.tier, 'once'))}.` : 'Empty means the list price.'}
                   {...field('pricePerMeetup')}
                   inputMode="numeric"
-                  placeholder={listPrice(f.tier)}
+                  placeholder={f.tier ? listPrice(f.tier) : undefined}
                   value={f.pricePerMeetup}
                   onInput={(e) => set('pricePerMeetup', inputValue(e))}
                   class="max-w-xs"
@@ -349,7 +411,7 @@ export function AddSponsor({
                   type="date"
                   {...field('startedAt')}
                   min="2000-01-01"
-                  max={once ? lastMeetup : '2099-12-31'}
+                  max={today()}
                   value={f.startedAt}
                   onInput={(e) => set('startedAt', inputValue(e))}
                 />
@@ -399,5 +461,33 @@ export function AddSponsor({
         )}
       </form>
     </section>
+  );
+}
+
+/** One choice, with nothing chosen for the reader. */
+function Choices<T extends string>({
+  legend,
+  name,
+  error,
+  value,
+  onChange,
+  options,
+}: {
+  legend: string;
+  name: string;
+  error: string | undefined;
+  value: T | '';
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+}) {
+  return (
+    <ChoiceGroup legend={legend} radio error={error} class="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <label key={o.value} class={optionClass(!!error)}>
+          <input type="radio" name={name} value={o.value} checked={o.value === value} onChange={() => onChange(o.value)} class={optionInput} />
+          {o.label}
+        </label>
+      ))}
+    </ChoiceGroup>
   );
 }

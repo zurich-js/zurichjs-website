@@ -656,7 +656,7 @@ export async function recordPayment(
     throw new SponsorshipError('A transfer with different details is being recorded for this date. Check the payment history.', 409, 'paidUntil');
   if (!resume) {
     if (s.paidUntil && p.paidUntil <= s.paidUntil) throw new SponsorshipError(`It is already paid through ${longDate(lastDay(s.paidUntil))}. Give a later date.`, 400, 'paidUntil');
-    if (p.paidUntil <= today(deps)) throw new SponsorshipError('Give a date after today: the first day not paid for.', 400, 'paidUntil');
+    if (p.paidUntil <= today(deps)) throw new SponsorshipError('Give today or a later day.', 400, 'paidUntil');
   }
   await closeCheckout(s, deps.store, deps.stripe);
   await closePaymentLink(s, deps.store, deps.stripe);

@@ -109,7 +109,7 @@ function membershipWelcome(p: TermProps): EmailContent {
       },
       {
         kind: 'small',
-        text: 'On your account page you can change your payment method or switch between quarterly and yearly. To leave, resign there: the board confirms it and your membership ends with the paid period.',
+        text: 'On your account page you can change your payment method, or your level or billing. To leave, resign there. The board confirms it, and your membership ends when the paid period ends.',
       },
     ],
   };
@@ -218,7 +218,7 @@ function automaticPaymentSetUp(p: AutomaticPaymentProps): EmailContent {
       { kind: 'button', label: 'Manage subscription', url: p.accountUrl },
       {
         kind: 'small',
-        text: 'Before that first payment you can still change your subscription type on your account page. You get a new certificate of membership with every payment.',
+        text: 'Before that first payment you can still change your level or billing on your account page. You get a new certificate of membership with every payment.',
       },
     ],
   };
@@ -234,6 +234,51 @@ function membershipRenewed(p: TermProps): EmailContent {
       planCard(p, 'New term'),
       { kind: 'p', text: `Your certificate of membership for this term (${p.certificateNumber}) is attached.` },
       { kind: 'button', label: 'Open your membership', url: p.accountUrl },
+    ],
+  };
+}
+
+function membershipManualPayment(p: TermProps): EmailContent {
+  return {
+    subject: 'Your ZurichJS membership payment is recorded',
+    preheader: `Thank you. Your certificate ${p.certificateNumber} for the new term is attached.`,
+    heading: `Thank you, ${firstName(p.name)}`,
+    blocks: [
+      { kind: 'p', text: 'The board recorded your payment by cash or bank transfer, and your membership continues.' },
+      {
+        kind: 'plan',
+        title: p.levelName,
+        price: p.price,
+        per: p.per,
+        rows: [...(p.organisationName ? ([['Organisation', p.organisationName]] as [string, string][]) : []), ['This term', `${p.term}, paid by cash or bank transfer`]],
+      },
+      { kind: 'p', text: `Your certificate of membership for this term (${p.certificateNumber}) is attached, and it is on your account page.` },
+      { kind: 'button', label: 'Open your account page', url: p.accountUrl },
+      { kind: 'small', text: `To pay automatically from the next term, set up automatic payment on your account page. Nothing is charged before ${p.nextPayment}.` },
+    ],
+  };
+}
+
+export interface EmailChangedProps extends MembershipProps {
+  previousEmail: string;
+  newEmail: string;
+  /** Which address this copy goes to. */
+  to: 'previous' | 'next';
+}
+
+function membershipEmailChanged(p: EmailChangedProps): EmailContent {
+  return {
+    subject: 'The email of your ZurichJS membership changed',
+    preheader: `Your membership now uses ${p.newEmail}.`,
+    heading: `Hi ${firstName(p.name)}`,
+    blocks: [
+      { kind: 'p', text: `The board changed the email of your membership from ${p.previousEmail} to ${p.newEmail}.` },
+      summary(p),
+      p.to === 'next'
+        ? { kind: 'p', text: 'Sign in with this address on your account page to see your membership and certificates.' }
+        : { kind: 'p', text: 'This address no longer opens your membership. Sign in with the new one.' },
+      ...(p.to === 'next' ? [{ kind: 'button', label: 'Open your account page', url: p.accountUrl } satisfies Block] : []),
+      { kind: 'small', text: 'Did not ask for this? Reply to this email and the board will look into it.' },
     ],
   };
 }
@@ -259,7 +304,7 @@ function paymentFailed(p: PaymentFailedProps): EmailContent {
         : { kind: 'error', text: 'Your last membership payment did not go through.' },
       summary(p),
       p.needsConfirmation
-        ? { kind: 'p', text: 'Open the payment page and confirm it with your bank. It takes a minute.' }
+        ? { kind: 'p', text: 'Open the payment page and confirm the payment with your bank.' }
         : { kind: 'p', text: `${retry} To keep your membership, pay the open invoice now or update your payment method on your account page.` },
       ...((p.payUrl
         ? [
@@ -271,9 +316,26 @@ function paymentFailed(p: PaymentFailedProps): EmailContent {
   };
 }
 
+function membershipLapsed(p: MembershipProps): EmailContent {
+  return {
+    subject: 'Your ZurichJS membership has ended',
+    preheader: 'We could not collect your membership payment.',
+    heading: `Hi ${firstName(p.name)}`,
+    blocks: [
+      { kind: 'p', text: 'We could not collect your membership payment, so your membership has ended. Nothing more is charged.' },
+      summary(p),
+      { kind: 'p', text: 'You are welcome to join again at any time on your account page.' },
+      { kind: 'button', label: 'Join again', url: p.accountUrl },
+      { kind: 'small', text: 'Think this is a mistake? Reply to this email and the board will look into it.' },
+    ],
+  };
+}
+
 export interface ResignationProps extends MembershipProps {
   /** Dues still open (bylaws Art. 5: the resignation waits until they are paid). */
   openDues: boolean;
+  /** The board recorded it for the member (they resigned to the board directly). */
+  byBoard?: boolean;
 }
 
 function resignationReceived(p: ResignationProps): EmailContent {
@@ -282,7 +344,12 @@ function resignationReceived(p: ResignationProps): EmailContent {
     preheader: 'A copy for your records. Your request is with the board.',
     heading: `Hi ${firstName(p.name)}`,
     blocks: [
-      { kind: 'p', text: 'You resigned from the Swiss JavaScript Group on your account page. This email is your written copy (bylaws Art. 5).' },
+      {
+        kind: 'p',
+        text: p.byBoard
+          ? 'The board recorded your resignation from the Swiss JavaScript Group. This email is your written copy (bylaws Art. 5).'
+          : 'You resigned from the Swiss JavaScript Group on your account page. This email is your written copy (bylaws Art. 5).',
+      },
       summary(p),
       { kind: 'p', text: 'Your request is with the board, and they typically get back to you within 72 hours.' },
       p.openDues
@@ -296,12 +363,12 @@ function resignationReceived(p: ResignationProps): EmailContent {
 
 function resignationWithdrawn(p: MembershipProps): EmailContent {
   return {
-    subject: 'Welcome back: you are resubscribed',
-    preheader: 'You are resubscribed. Your membership continues as before.',
+    subject: 'You are resubscribed to ZurichJS',
+    preheader: 'Your resignation is withdrawn. Your membership continues as before.',
     heading: `Welcome back, ${firstName(p.name)}`,
     blocks: [
       { kind: 'badge', text: 'You are resubscribed' },
-      { kind: 'p', text: 'Good to have you back. You are resubscribed, and your membership continues as before. Nothing else changes.' },
+      { kind: 'p', text: 'Your resignation is withdrawn. Your membership continues and renews as before.' },
       summary(p),
       { kind: 'button', label: 'Manage subscription', url: p.accountUrl },
       { kind: 'small', text: 'Did not do this? Reply to this email and the board will look into it.' },
@@ -451,9 +518,12 @@ const TEMPLATES = {
   'membership-welcome': membershipWelcome,
   'membership-renewed': membershipRenewed,
   'membership-ported': membershipPorted,
+  'membership-manual-payment': membershipManualPayment,
+  'membership-email-changed': membershipEmailChanged,
   'membership-invite': membershipInvite,
   'automatic-payment-set-up': automaticPaymentSetUp,
   'payment-failed': paymentFailed,
+  'membership-lapsed': membershipLapsed,
   'resignation-received': resignationReceived,
   'resignation-confirmed': resignationConfirmed,
   'resignation-withdrawn': resignationWithdrawn,

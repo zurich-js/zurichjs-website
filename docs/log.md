@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-11-30
+
+- **Update**: the Netlify function bundles inline `?inline` assets (the certificate's fonts and wordmark), which the daily membership job needs, and CI bundles the functions, so a bundle that would fail a deploy fails the pull request ([CI](/systems/operations/ci.md)).
+
 ## 2026-11-27
 
 - **Update**: CI has a `CI ok` job that fails unless every other job succeeded. With `dependency-review`, it is the required status check on `main`, so a pull request cannot merge while a check fails or is still running. Runs on `main` no longer cancel each other ([CI](/systems/operations/ci.md)).
@@ -10,8 +14,12 @@
 
 ## 2026-11-25
 
-- Sponsors can review the current plan, recurring total and amount due today, and check a replacement offer after an unconfirmed change. [Sponsorship frontend](/domains/sponsorship/frontend.md)
+- [Member accounts](/domains/membership/frontend.md) retain the selected plan through sign-in and the Checkout confirmation through reload. Email transfers queue both notices and the billing address update.
 
+- Cash and bank payments and resignation changes retain their notice work across retries. [Membership](/domains/membership/overview.md)
+
+- Membership Checkout reuses a reserved session. Webhook retries resume queued member and board notices. [Membership payments](/domains/membership/api.md)
+- Sponsors can review the current plan, recurring total and amount due today, and check a replacement offer after an unconfirmed change. [Sponsorship frontend](/domains/sponsorship/frontend.md)
 - Sponsors can confirm a [plan change with a processing fee](/domains/sponsorship/fees.md). Immediate upgrades require an approved proration policy and a matching CHF invoice preview.
 - The recurring coverage panel refreshes the sponsor history after a change and reloads its controls when the sponsorship ends. The past-meetup removal rule applies to [recurring coverage](/domains/sponsorship/overview.md).
 - **Update**: CI runs the site checks in parallel: the Playwright suite once per project (`mobile`, `desktop`) and the SEO gate with Lighthouse as their own job, each with its own build. Lighthouse runs only on pushes to `main` (owner, 25th November 2026). A pull request's run takes about 4 minutes instead of 8 ([CI](/systems/operations/ci.md)).
@@ -19,6 +27,11 @@
 
 ## 2026-11-24
 
+- **Update**: the board can change a member's email in the admin area; the old address stops opening the membership and the new one is linked when someone signs in with it, and both addresses are told. Certificates keep the name they were issued to (anonymisation clears it). The account page shows errors next to the action that failed, waits about a minute for Stripe after Checkout without showing the join form again, and keeps the level and cycle from the `/membership` link over an earlier unpaid try; the admin area moves the focus to the member it opens. Admin notices say when an email could not be sent ([Membership](/domains/membership/overview.md), [Membership frontend](/domains/membership/frontend.md)).
+- **Update**: members paying by cash or bank transfer: the board records each later term in the admin area (certificate issued, optionally emailed); adding someone whose online joining was never paid, or whose membership ended, records them again on the same record; an add that failed half-way is finished by adding again; inviting a former member opens their record as an invitation. A confirmed resignation of a manual member now runs to its paid-until day, when a new daily check ends it; before, confirming ended it at once although the email named the paid-until day. A manual term that runs out unpaid is never ended by the site (owner question) ([Membership](/domains/membership/overview.md), [Membership frontend](/domains/membership/frontend.md)).
+- **Update**: a resignation the board records is worded as such in the member's copy; when Stripe cannot be asked about open invoices, the board is told so instead of "none"; the admin totals count every member ([Membership frontend](/domains/membership/frontend.md)).
+- **Update**: the membership webhook claims each Stripe event before it runs, so two deliveries at once run it once; a retry after a failure decides from what is stored (the welcome still goes with the first payment, paid until never moves back); late or out-of-order events (a failure for a paid invoice, a stale "past due") no longer mark a paying member behind; a payment for an ended membership or a second subscription is reported to the board instead of renewing; starting Checkout closes the member's open Checkout pages ([Membership payments](/domains/membership/api.md), [Stripe](/systems/stripe.md)).
+- **Update**: a membership that lapses emails the member, and an unconfirmed resignation that runs out of payment retries ends as lapsed, not resigned. Refunds and disputes of member payments are recorded in the member's history and posted to Slack; the membership is unchanged until the owner decides a policy ([Membership payments](/domains/membership/api.md)).
 - Raffle releases record each delivery and track recipient deletion requests. The daily job erases entrant details on the schedule approved when entries opened. [Raffle add-ons](/domains/sponsorship/raffles.md)
 - **Update**: [Raffle add-ons](/domains/sponsorship/raffles.md) can share entrant contacts with the sponsor, off unless the owner configured the raffle notice, recipient policy, retention and sharing terms: an unticked box per entrant, counted once the email is confirmed, withdrawable from the entrant's link; releases narrowed by the board and again on every read, to one sponsor contact for a limited time; erasure after the retention period.
 - Raffle admissions serialize with closing. Private mail survives a delivery failure, and the board records claims, expiries and fulfilment separately. [Raffle add-ons](/domains/sponsorship/raffles.md)
@@ -77,7 +90,6 @@
 - **Update**: memberships, sponsorships and donations share one Stripe webhook, `/api/stripe/webhook` ([Membership payments](/domains/membership/api.md), [Donations](/domains/donations/overview.md), [Environment variables](/systems/operations/environment.md)); Netlify Functions are bundled with esbuild ([Web app](/systems/web.md), [Netlify deploys](/systems/operations/netlify.md)); the Slack bots call the model provider with an explicit base URL ([Slack content agent](/systems/slack-agent.md)).
 - **Correction**: the old sponsorship doc said the sponsorship webhook is its own Stripe endpoint with its own secret; the code has one shared endpoint and secret ([Stripe](/systems/stripe.md)). The old runbook said the webhook updates Netlify Database; it is Neon.
 - **Update**: the binding rules moved out of `AGENTS.md` into [Working rules](/conventions/working-rules.md) and [UI and design system rules](/systems/design-system/ui-rules.md); `AGENTS.md` now only points into this bundle.
-
 - **Bootstrap**: the documentation became this OKF bundle. The old docs (docs/design-system.md and docs/v2) were rehomed into concepts under [Systems](/systems/index.md), [Domains](/domains/index.md) and [Reference](/reference/index.md); the dated phase records (`STATUS.md`, `PLAN.md`, `BLOCKERS.md`, `UI-AUDIT.md`, `CONTENT-MODEL-DIFF.md`) were folded in and removed. Git keeps their history.
 - **Correction**: contact and partner enquiries go to email and Slack only, never to Sanity ([Forms](/domains/forms/overview.md)). The old runbook said they reach Sanity.
 - **Correction**: the membership status machine also allows a board or Stripe ending straight from active or past due, and Stripe activating an imported member ([Membership](/domains/membership/overview.md)).

@@ -1280,7 +1280,7 @@ test('the sponsorship agreement: one h1, every tier with the fees of the fees mo
 });
 
 const RAFFLE_PAGES = [
-  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'the total the sponsor pays'],
+  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'The total in the offer is what the sponsor pays'],
   [
     'Raffle rules',
     SPONSOR_POLICY.raffleRules.url,

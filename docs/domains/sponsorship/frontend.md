@@ -31,7 +31,7 @@ A static shell with a Preact island; it holds no sponsor data in the HTML. Sign-
 
 ## `/partners/agreement` (noindex)
 
-The sponsorship agreement, approved by the owner on 18th November 2026. Its version is recorded with each signature.
+The sponsorship agreement, approved by the owner on 18th November 2026 and changed on 30th November 2026 (adding meetups, moving to a recurring sponsorship, the processing fee). Its version is recorded with each signature.
 
 ## `/raffle` and `/raffle/manage` (noindex)
 

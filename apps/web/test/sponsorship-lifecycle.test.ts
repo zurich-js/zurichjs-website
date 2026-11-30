@@ -215,6 +215,14 @@ describe('sponsorship lifecycle', () => {
             data: [{ id: 'si_1', price: { id: 'price_sponsor_friend_quarterly', lookup_key: 'sponsor_friend_quarterly' }, current_period_end: unix('2027-02-18T00:00:00Z') }],
           },
         });
+      if (u.pathname === '/v1/subscriptions/sub_acme' && (init?.method ?? 'GET') === 'GET' && w.calls.some((c) => c.method === 'POST' && c.path === 'subscriptions/sub_acme'))
+        return Response.json({
+          id: 'sub_acme',
+          status: 'active',
+          items: {
+            data: [{ id: 'si_1', price: { id: 'price_sponsor_builder_quarterly', lookup_key: 'sponsor_builder_quarterly' }, current_period_end: unix('2027-02-18T00:00:00Z') }],
+          },
+        });
       if (u.pathname === '/v1/subscription_schedules/sub_sched_1/release') {
         w.calls.push({ method: 'POST', path: 'subscription_schedules/sub_sched_1/release', params: new URLSearchParams() });
         return Response.json({ id: 'sub_sched_1' });

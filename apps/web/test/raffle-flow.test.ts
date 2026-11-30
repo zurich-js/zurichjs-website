@@ -32,7 +32,7 @@ const env: Record<string, string> = {
 const gated: SponsorPolicy = {
   ...OFF,
   raffleTerms: { version: 'raffle-2026-12', url: 'https://zurichjs.com/partners/raffle-terms' },
-  surcharge: { version: 'surcharge-2026-12' },
+  feePassThrough: { version: 'surcharge-2026-12' },
 };
 const NOW = new Date('2026-11-24T10:00:00Z');
 const MEETUPS = [{ id: 'event-dec', title: 'ZurichJS Meetup December', date: '2026-12-09' }];
@@ -181,7 +181,7 @@ describe('raffle add-ons', () => {
     expect(closed.status).toBe(409);
     expect(((await closed.json()) as { error: string }).error).toMatch(/raffle terms are not approved/);
     // "Sponsor covers the fees" needs the fee policy as well.
-    expect((await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, { ...gated, surcharge: null })).status).toBe(409);
+    expect((await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, { ...gated, feePassThrough: null })).status).toBe(409);
     const offered = (await (await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' })).json()) as Record<string, any>;
     // (50'000 + 30) / 0.971 = 51'524.2… → 51'525
     expect(offered.raffle).toMatchObject({

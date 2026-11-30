@@ -113,8 +113,8 @@ export function FeeChoiceField({ gate, value, onChange }: { gate: Gate | null; v
       <ChipGroup label="Processing fees" value={value} onChange={onChange} options={(['absorb', 'pass_through'] as const).map((c) => ({ value: c, label: FEE_CHOICE_LABEL[c] }))} />
       {value === 'pass_through' && (
         <p class="m-0 text-compact text-ink-2">
-          The sponsor pays a surcharge at tariff {gate.tariff.version} ({gate.tariff.rateLabel} plus {gate.tariff.fixedLabel} per payment), under policy {gate.policyVersion}. It is
-          its own line on the payment page and the receipt.
+          Stripe’s fee is passed on to the sponsor, worked out from tariff {gate.tariff.version} ({gate.tariff.rateLabel} plus {gate.tariff.fixedLabel} per payment), under policy{' '}
+          {gate.policyVersion}. It is its own line on the payment page and the receipt.
         </p>
       )}
     </div>
@@ -167,7 +167,7 @@ export function FeeSettings({ onSignedOut }: { onSignedOut: () => void }) {
     <Block
       id="h-fees"
       title="Processing fees"
-      intro="ZurichJS covers card processing fees unless an offer says the sponsor covers them. That choice needs a card tariff here and a surcharge policy the owner approved."
+      intro="Each offer says who pays Stripe’s fee. ZurichJS absorbs it, or it is passed on to the sponsor. Passing it on needs a card tariff here."
     >
       {!data && !loadError && <Loading size="compact">Loading the fee settings…</Loading>}
       {loadError && <LoadFailed title={loadError} onRetry={() => setAttempt((n) => n + 1)} />}

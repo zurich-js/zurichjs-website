@@ -11,9 +11,9 @@ export interface SponsorPolicy {
   readonly raffleSharing: { readonly version: string; readonly noticeUrl: string; readonly termsVersion: string } | null;
   /** Days an entry is kept after its raffle is fulfilled or cancelled. */
   readonly raffleRetentionDays: number | null;
-  /** A card fee the sponsor covers, as a surcharge. */
-  readonly surcharge: { readonly version: string } | null;
-  /** Prorating the base and the surcharge together, as Stripe's invoice items. */
+  /** Passing Stripe's fee on to the sponsor, when the board's offer says so. Null: ZurichJS always absorbs it. */
+  readonly feePassThrough: { readonly version: string } | null;
+  /** Prorating the base and the passed-on fee together on an immediate upgrade, as Stripe's invoice items. */
   readonly feeProration: { readonly version: string } | null;
 }
 
@@ -26,9 +26,7 @@ export const SPONSOR_POLICY = {
   raffleSharing: null,
   // Entries are erased this long after the prize is delivered or the raffle is cancelled. The privacy policy names the number.
   raffleRetentionDays: 90,
-  // ZurichJS covers the card fees. Mastercard's notice of 2017 forbids card surcharges by merchants in Switzerland:
-  // https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf
-  surcharge: null,
-  // No surcharge, so there is none to prorate.
-  feeProration: null,
+  // Each offer either passes Stripe's fee on to the sponsor or ZurichJS absorbs it (owner, 30th November 2026).
+  feePassThrough: { version: '2026-11-30' },
+  feeProration: { version: '2026-11-30' },
 } satisfies SponsorPolicy;

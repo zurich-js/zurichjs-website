@@ -28,10 +28,10 @@ const filesNaming = (words: string[]) =>
     .filter(Boolean);
 
 describe('the sponsor policy', () => {
-  const { raffleTerms, raffleRules, raffleSharing, raffleRetentionDays, surcharge, feeProration } = SPONSOR_POLICY as SponsorPolicy;
+  const { raffleTerms, raffleRules, raffleSharing, raffleRetentionDays, feePassThrough, feeProration } = SPONSOR_POLICY as SponsorPolicy;
 
   it('names each approved version plainly and links published text over https', () => {
-    const versions = [raffleTerms, raffleRules, raffleSharing, surcharge, feeProration].flatMap((p) => (p ? [p.version] : []));
+    const versions = [raffleTerms, raffleRules, raffleSharing, feePassThrough, feeProration].flatMap((p) => (p ? [p.version] : []));
     for (const v of raffleSharing ? [...versions, raffleSharing.termsVersion] : versions) expect(v).toMatch(/^[A-Za-z0-9._-]{1,40}$/);
     for (const u of [raffleTerms?.url, raffleRules?.url, raffleSharing?.noticeUrl]) {
       if (u === undefined) continue;
@@ -55,8 +55,9 @@ describe('the sponsor policy', () => {
     }
   });
 
-  it('leaves sharing, surcharges and prorated surcharges off', () => {
-    expect({ raffleSharing, surcharge, feeProration }).toEqual({ raffleSharing: null, surcharge: null, feeProration: null });
+  it('leaves sharing off, and lets an offer pass the fee on, upgrades included', () => {
+    expect(raffleSharing).toBeNull();
+    expect([feePassThrough, feeProration]).not.toContain(null);
   });
 
   it('is what the handlers use when no other policy is given, whatever the environment says', async () => {
@@ -70,7 +71,7 @@ describe('the sponsor policy', () => {
     expect(await r.json()).toMatchObject({
       terms: { open: true, version: '2026-11-30' },
       rules: { open: true, version: '2026-11-30' },
-      fees: { open: false, reason: 'No surcharge policy is approved. ZurichJS covers the fees.' },
+      fees: { open: false, reason: 'No card tariff is entered yet. ZurichJS covers the fees.' },
     });
   });
 

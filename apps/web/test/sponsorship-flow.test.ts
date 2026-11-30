@@ -652,7 +652,7 @@ describe('sponsorship flow', () => {
         s.id,
         adminDeps(p),
       );
-    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'surcharge-2026-12' } };
+    const policy: SponsorPolicy = { ...OFF, feePassThrough: { version: 'surcharge-2026-12' } };
 
     // Default: ZurichJS covers the fees. The quote is still the record of what they pay.
     const requestId = crypto.randomUUID();
@@ -766,7 +766,7 @@ describe('sponsorship flow', () => {
   });
 
   it('passes recurring fees on only with the gate open, the sponsor’s tick, and their confirmation; renewals carry the line', async () => {
-    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'surcharge-2026-12' } };
+    const policy: SponsorPolicy = { ...OFF, feePassThrough: { version: 'surcharge-2026-12' } };
     await fees.addTariff({ version: 't-1', method: 'card', currency: 'chf', ratePpm: 29_000, fixedMinor: 30, note: null, enteredBy: 'board' });
     const { sponsor: s } = await store.create(base({ tier: 'friend', cycle: 'quarterly' }), { email: grace.email, name: 'Grace', role: 'primary' }, { kind: 'board', id: 'admin' });
     const feesRoute = (body?: unknown, p: SponsorPolicy = policy) =>
@@ -852,7 +852,7 @@ describe('sponsorship flow', () => {
   });
 
   async function sponsorWithFee() {
-    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'test-surcharge' }, feeProration: { version: 'test-proration' } };
+    const policy: SponsorPolicy = { ...OFF, feePassThrough: { version: 'test-surcharge' }, feeProration: { version: 'test-proration' } };
     const actor = { kind: 'board', id: 'admin' } as const;
     const { sponsor: s } = await store.create(base({ status: 'active' }), { name: 'Grace', email: grace.email, role: 'primary' }, actor);
     await store.linkStripe(s.id, { subscriptionId: 'sub_acme' }, actor);

@@ -3,7 +3,7 @@ type: Domain
 title: Membership
 description: Verein membership of the Swiss JavaScript Group: who can join, levels and fees, the status machine, certificates, resignation, the member store, emails, data retention and how the bylaws shape the rules.
 tags: [membership, verein, stripe, postgres]
-timestamp: "2026-11-19T00:00:00Z"
+timestamp: "2026-11-24T00:00:00Z"
 ---
 
 # Membership
@@ -17,11 +17,13 @@ Source: `packages/membership` (`@zurichjs/membership`: levels, status machine, `
 1. **Sign in** on `/membership/account` with an emailed link (Better Auth with the magic-link plugin; sessions are httpOnly cookies). Sign-in links are rate limited to 3 per 10 minutes per address, in the database.
 2. **Join:** person or organisation, Basic Member or Supporter, quarterly or yearly (no other cycles), and a tick for the **membership terms** (`/membership/terms`, based on the bylaws, approved in the version of 11th November 2026; the accepted version is recorded).
 3. **Pay** in Stripe Checkout (a subscription). The first payment makes them active.
-4. **Certificate of membership** for every paid term: a numbered PDF, signed by Faris Aziz, President of the Board, emailed (welcome or renewal) and downloadable in the portal.
+4. **Certificate of membership** for every paid term: a numbered PDF, signed by Faris Aziz, President of the Board, emailed (welcome or renewal) and downloadable in the portal. A certificate keeps the name and organisation it was issued to, so a later name change does not rewrite it.
 5. **Portal** (the account page): status, paid until, certificates, and the Stripe billing portal for payment method and invoices (no cancelling and no plan switching there). **Changing level or cycle** is on the account page and applies only from the next renewal (owner): a Stripe subscription schedule keeps the current term as paid and starts the new price at the renewal, so nothing is charged or prorated now. A pending switch shows on the account page and can be taken back; resigning drops it. Members paying manually (cash/bank) set up automatic payment first.
 6. **Resign** on the account page. It counts as "in writing" (bylaws Art. 5), and the member gets an email copy. The page asks why (one or more reasons and a note, for the board), with a link to resign without a reason, since a reason is never a condition (Art. 5; Swiss Civil Code Art. 70). Renewal stops when the member resigns, so nothing is charged after it. The board (Nadja, Bogdan, Faris) confirms in Slack or the admin area; open dues hold it; it ends with the paid period. Until then the member can **Resubscribe** (the board can undo it for them). Members are told the board typically gets back to them within 72 hours.
 7. **Invited by the board** (owner, 12th November 2026): someone who asked to join gets an invitation from the admin area with the level and cycle they asked for. Their record is `pending` (source `invited`) and linked on first sign-in; the account page opens on "Finish joining" with their choice, and the first payment makes them a member like any online join.
-8. **Members who paid manually** (cash or bank; owner, 11th November 2026): added one at a time in the admin area, or many from a CSV. They are linked on first sign-in, accept the terms and switch to automatic payment with no charge before their paid period ends ([Membership frontend](/domains/membership/frontend.md)).
+8. **Members who paid manually** (cash or bank; owner, 11th November 2026): added one at a time in the admin area, or many from a CSV. They are linked on first sign-in, accept the terms and switch to automatic payment with no charge before their paid period ends ([Membership frontend](/domains/membership/frontend.md)). The board records each later term they pay by cash or bank transfer in the admin area, which issues its certificate. When a manual paid term runs out unpaid, nothing changes by itself: the admin area and the account page say the term ended, and the board decides (see Open questions).
+
+**Changing email** is a board action in the admin area, never self-serve (a sign-in proves one address only). The new address must not belong to another member. The record keeps its history, certificates and Stripe customer (whose email is updated); its sign-in link is dropped, so the old address stops opening it and the new one is linked only when someone signs in with it. Both addresses get an email about the change, and the board a Slack note. The join form tells someone whose email changed to write to the board instead of paying again.
 
 **Online joining is always on** (owner, 11th November 2026): `/membership` leads to sign-in and Stripe, with no switch. `/api/verein-inquiry` stays for anything that still posts to it; it charges nothing, and emails and Slacks the organisers with tier, cycle and the fee shown.
 
@@ -42,21 +44,23 @@ The monthly option is gone (owner, 3rd November 2026). The page says quarterly c
 
 `packages/membership/src/state.ts` lists the allowed changes and who may make each (the member, the board, Stripe, the import script); the database function `member_transition` refuses anything else. Every change is compare-and-set and logged in an append-only audit table.
 
-| From                                    | To                                      | By                                                        |
-| --------------------------------------- | --------------------------------------- | --------------------------------------------------------- |
-| `pending`                               | `active`                                | Stripe (first payment)                                    |
-| `active`                                | `past_due`                              | Stripe                                                    |
-| `past_due`                              | `active`                                | Stripe                                                    |
-| `imported_manual`                       | `active`                                | Stripe (switched to automatic payment)                    |
-| `active`, `past_due`, `imported_manual` | `resigning`                             | the member or the board                                   |
-| `resigning`                             | `active`, `past_due`, `imported_manual` | the member or the board (undo, back to the status before) |
-| `resigning`                             | `ended`                                 | the board (confirms) or Stripe (end of the period)        |
-| `active`, `past_due`                    | `ended`                                 | the board or Stripe                                       |
-| `imported_manual`                       | `ended`                                 | the board                                                 |
-| `ended`                                 | `pending`                               | the member (joins again)                                  |
+| From                                    | To                                      | By                                                                                                                                                                 |
+| --------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pending`                               | `active`                                | Stripe (first payment)                                                                                                                                             |
+| `pending`, `ended`                      | `imported_manual`                       | the board (records a payment by cash or bank transfer)                                                                                                             |
+| `active`                                | `past_due`                              | Stripe                                                                                                                                                             |
+| `past_due`                              | `active`                                | Stripe                                                                                                                                                             |
+| `imported_manual`                       | `active`                                | Stripe (switched to automatic payment)                                                                                                                             |
+| `active`, `past_due`, `imported_manual` | `resigning`                             | the member or the board                                                                                                                                            |
+| `resigning`                             | `active`, `past_due`, `imported_manual` | the member or the board (undo, back to the status before)                                                                                                          |
+| `resigning`                             | `ended`                                 | the board (confirms) or Stripe (end of the period); for a member paying by cash or bank transfer, the daily check on the paid-until day of a confirmed resignation |
+| `active`, `past_due`                    | `ended`                                 | the board or Stripe                                                                                                                                                |
+| `imported_manual`                       | `ended`                                 | the board                                                                                                                                                          |
+| `ended`                                 | `pending`                               | the member (joins again) or the board (invites them)                                                                                                               |
 
 - **Ending reasons:** the board may end a membership as resigned, expelled, deceased, dissolved or lapsed; Stripe as resigned or lapsed.
 - **A resignation** is first with the board (`resigned_at`), then confirmed (`resignation_confirmed_at`). The member and hello@zurichjs.com get an email at each step, and the board a Slack note.
+- **A confirmed resignation keeps its paid term** (Art. 5): Stripe ends an automatic membership at the end of the period; for a member paying by cash or bank transfer, `apps/web/netlify/functions/membership-daily.mts` (07:30 UTC, `apps/web/src/server/membership-daily.ts`) ends it on its paid-until day, or confirming ends it at once when that day has passed. That check ends nothing else.
 - **Counted as members:** `active`, `past_due`, `imported_manual` and `resigning`.
 - **Labels people read:** "waiting for the first payment", "active", "behind on payment", "paid manually (cash/bank)", "resigning", "ended".
 
@@ -68,9 +72,9 @@ The monthly option is gone (owner, 3rd November 2026). The page says quarterly c
 | Database     | Postgres on Neon (owner, 11th November 2026; Netlify Database needs a plan the team does not have). Migrations in `apps/web/database/migrations`, applied before every Netlify build by `apps/web/scripts/db-migrate.mjs` (each once, recorded in `schema_migrations`). Production uses the Neon production branch; each deploy preview gets its own empty database (`pr_<number>`) on the Neon `preview` branch, migrated from scratch and dropped when the PR closes, so no production data reaches a preview; local uses Docker. |
 | Sign-in      | Better Auth with the magic-link plugin; its tables are the first migration; rate limits stored in the database                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Payments     | Stripe over plain `fetch` (`apps/web/src/server/membership-stripe.ts`) ([Membership payments](/domains/membership/api.md))                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Email        | Resend, templates in `packages/emails`: sign-in link, welcome, renewal, invitation, the certificate for members added by hand, automatic payment set up, payment failed, resignation received, confirmed and withdrawn, and the board notice that every email to hello@zurichjs.com uses                                                                                                                                                                                                                                            |
+| Email        | Resend, templates in `packages/emails`: sign-in link, welcome, renewal, invitation, the certificate for members added by hand, a payment the board recorded, an email change (to both addresses), automatic payment set up, payment failed, membership ended (lapsed), resignation received, confirmed and withdrawn, and the board notice that every email to hello@zurichjs.com uses                                                                                                                                              |
 | Certificates | `pdf-lib` with Figtree, A4 landscape (`apps/web/src/server/certificate.ts`); one certificate per invoice; the signature PNG in the private Netlify Blobs store `membership` (`pnpm membership:signature`), never committed                                                                                                                                                                                                                                                                                                          |
-| Slack        | notes for new members, renewals and failed payments; resignation cards (with the member's reasons) with Confirm and Undo for `SLACK_MEMBERSHIP_APPROVER_IDS`; the organisers' bot answers membership questions ([Slack content agent](/systems/slack-agent.md))                                                                                                                                                                                                                                                                     |
+| Slack        | notes for new members, renewals, failed payments, lapsed memberships, refunds and disputes, and payments that need a refund (for an ended membership or a second subscription); resignation cards (with the member's reasons) with Confirm and Undo for `SLACK_MEMBERSHIP_APPROVER_IDS`; the organisers' bot answers membership questions ([Slack content agent](/systems/slack-agent.md))                                                                                                                                          |
 | Admin        | `/admin/memberships` for the board, behind `ADMIN_PASSWORD` ([Membership frontend](/domains/membership/frontend.md))                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Local        | `just up` (Docker): site, Postgres, Mailpit, Stripe test mode with `stripe listen` ([Local development](/systems/local-development.md))                                                                                                                                                                                                                                                                                                                                                                                             |
 
@@ -82,7 +86,7 @@ Templates are plain TypeScript in `packages/emails`, styled only from the design
 
 ## Data retention
 
-Member data is kept for one year after the membership ends, then anonymised by the database function `member_anonymise`: personal fields, notes and Stripe ids are removed, and the row stays as a count with its level and dates. The function refuses before a year has passed. Stripe keeps the payment records for the accounts. The scheduled job that calls the function is not built (Spec below).
+Member data is kept for one year after the membership ends, then anonymised by the database function `member_anonymise`: personal fields, notes, Stripe ids and the names on certificates are removed, and the row stays as a count with its level and dates. The history keeps no email addresses (an email change records only that it happened). The function refuses before a year has passed. Stripe keeps the payment records for the accounts. The scheduled job that calls the function is not built (Spec below).
 
 ## How the bylaws shape the rules
 
@@ -99,9 +103,17 @@ The Swiss JavaScript Group bylaws (Statuten, approved at the founding meeting on
 
 ## Open questions
 
+- **Owner: manual terms that run out unpaid.** The site never ends such a membership by itself and sends no reminders. Whether the board ends it (as lapsed, which the status machine allows) after a grace period, and whether members get a reminder, is not decided; there is no admin button to end it yet.
+
 - **Board:** what the "basic discount" is, and which paid events are included each year (Art. 4).
 - **Accounting records:** Swiss law most likely requires keeping bookkeeping records for 10 years (OR Art. 958f), longer than the one-year member data rule. Stripe's invoices and payouts are those records, so the anonymisation never touches Stripe. To confirm with whoever keeps the books.
 - **Voting wording** on `/membership`: Basic says "vote on small decisions" without the attendance condition; change only with the owner.
+
+## Manual payment and resignation recovery
+
+Recording a cash or bank payment locks the member and records the certificate and required notices together. A second payment method for the same term goes to the board for reconciliation. Returning manual members retain their subscription history separately from their current payment arrangement.
+
+The daily check selects confirmed manual resignations by their paid-through date and retries outstanding notices. An unconfirmed expired manual membership stays with the board for a decision.
 
 ## Related concepts
 

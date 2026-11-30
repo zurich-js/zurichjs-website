@@ -14,7 +14,7 @@
  *
  *   node scripts/bundle-functions.mjs   (from apps/web; the Netlify build runs it)
  */
-import { readdirSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
@@ -33,6 +33,16 @@ await build({
   target: 'node22',
   // Some dependencies are CommonJS and call require(); give the ESM bundle one.
   banner: { js: "import { createRequire as __zjsCreateRequire } from 'node:module'; const require = __zjsCreateRequire(import.meta.url);" },
+  // `?inline` imports (the certificate's fonts and wordmark) are data URLs, as Vite makes them.
+  plugins: [
+    {
+      name: 'inline-assets',
+      setup(b) {
+        b.onResolve({ filter: /\?inline$/ }, (a) => ({ path: join(a.resolveDir, a.path.replace(/\?inline$/, '')), namespace: 'inline' }));
+        b.onLoad({ filter: /.*/, namespace: 'inline' }, (a) => ({ contents: readFileSync(a.path), loader: 'dataurl' }));
+      },
+    },
+  ],
   logLevel: 'warning',
 });
 console.log(`[bundle-functions] ${entries.length} functions → ${out}`);

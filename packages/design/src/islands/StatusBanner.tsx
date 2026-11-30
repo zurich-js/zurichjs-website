@@ -34,7 +34,7 @@ export function StatusBanner({ tone, title, text, live, children, class: extra }
             {title}
           </h2>
           {text && (
-            <p role={live ? 'status' : undefined} class="m-0 max-w-reading text-body text-pretty">
+            <p role={live ? (tone === 'danger' ? 'alert' : 'status') : undefined} class="m-0 max-w-reading text-body text-pretty">
               {text}
             </p>
           )}

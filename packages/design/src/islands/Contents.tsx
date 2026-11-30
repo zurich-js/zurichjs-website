@@ -12,8 +12,8 @@ export interface ContentsItem {
   tone?: TagTone;
 }
 
-/** Below the sticky header, with room for the heading. */
-const LINE = 160;
+/** Just under where a jump puts a heading (the scroll padding and the heading's own margin, for the sticky header). */
+const LINE = 200;
 
 /** The section being read: the last heading above the line. At the end of the page, the one just jumped to, else the last. */
 function reading(ids: string[]): string | undefined {

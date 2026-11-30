@@ -1,22 +1,22 @@
 /**
- * Raffle add-ons in the board's view of a sponsor: the proposal, the offer (amount and who covers
+ * Raffle add-ons in the board's view of a sponsor: adding one, the sponsor's proposal, the offer (amount and who covers
  * fees, under the approved raffle terms), gift accounting, readiness, holds, cancellations and
  * refunds, and the flags that need a decision. Every amount comes from the server. The rules are in
  * /api/membership/admin/raffles/[id].
  */
-import { useEffect, useState, useRef, useCallback } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { Loading, LoadFailed } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, TextField } from '@zurichjs/design/islands/Field';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
-import type { FeeChoice } from '@zurichjs/sponsorship';
+import { FEE_CHOICE_LABEL, type FeeChoice } from '@zurichjs/sponsorship';
 import { longDate, shortDateTime } from '../../../server/dates.ts';
 import type { AdminRaffleView } from '../../../server/raffle.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
-import { FeeChoiceField } from './fees.tsx';
+import { AddRaffle, RAFFLES, RaffleAmount, useRafflePreview, type AddBlocks } from './RaffleForm.tsx';
 import { RaffleSharing } from './RaffleSharing.tsx';
 import { BASE, Block, CopyLink, Notice, inputChecked, inputValue } from './shared.tsx';
 
@@ -38,7 +38,15 @@ const SETTLEMENT: Record<AdminRaffleView['settlement']['state'], (s: AdminRaffle
   balanced: (s) => `Spent ${s.spentLabel}, as offered.`,
 };
 
-type Form = 'offer' | 'decline' | 'ledger' | 'in_kind' | 'hold' | 'cancel' | 'refunded' | 'open' | 'draw' | 'redraw' | 'fulfil';
+interface Data {
+  raffles: AdminRaffleView[];
+  terms: Terms;
+  rules: Terms;
+  fees: Gate;
+  add: AddBlocks;
+}
+
+type Form = 'offer' | 'discard' | 'decline' | 'ledger' | 'in_kind' | 'hold' | 'cancel' | 'refunded' | 'open' | 'draw' | 'redraw' | 'fulfil';
 
 /**
  * Whether this sponsor is offered raffles (owner, 30th November 2026), saved at once. The sponsor is
@@ -87,15 +95,18 @@ interface RafflesProps {
 }
 
 export function Raffles({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
-  const [data, setData] = useState<{ raffles: AdminRaffleView[]; terms: Terms; rules: Terms; fees: Gate } | null>(null);
+  const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [done, setDone] = useState('');
+  const result = useRef<HTMLDivElement>(null);
   const signedOut = useRef(onSignedOut);
   signedOut.current = onSignedOut;
   const revision = useRef({ value: 0 });
   const load = useCallback(async () => {
     const at = ++revision.current.value;
     setError('');
-    const { status, body } = await api<{ raffles: AdminRaffleView[]; terms: Terms; rules: Terms; fees: Gate }>(`/api/membership/admin/raffles?sponsorId=${encodeURIComponent(id)}`);
+    const { status, body } = await api<Data>(`${RAFFLES}?sponsorId=${encodeURIComponent(id)}`);
     if (at !== revision.current.value) return;
     if (status === 401) return signedOut.current();
     if (status !== 200) return setError(body.error ?? 'Could not load the raffles.');
@@ -108,6 +119,13 @@ export function Raffles({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
       request.value++;
     };
   }, [load]);
+  useEffect(() => {
+    if (done) result.current?.focus();
+  }, [done]);
+  const reload = () => {
+    void load();
+    onChanged();
+  };
 
   return (
     <Block
@@ -119,10 +137,54 @@ export function Raffles({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
       {!data && !error && <Loading size="compact">Loading the raffles…</Loading>}
       {error && <LoadFailed title={error} onRetry={() => void load()} />}
       {data && !data.terms.open && <p class="m-0 text-compact text-ink-2">{data.terms.reason}</p>}
-      {data && data.raffles.length === 0 && <p class="m-0 text-compact text-ink-2">No raffle proposed yet.</p>}
+      {done && (
+        <Notice kind="done" focusRef={result}>
+          {done}
+        </Notice>
+      )}
+      {data && data.raffles.length === 0 && !adding && <p class="m-0 text-compact text-ink-2">No raffle yet.</p>}
       {data?.raffles.map((r) => (
-        <RaffleCard key={r.id} r={r} terms={data.terms} rules={data.rules} fees={data.fees} onSignedOut={onSignedOut} onChanged={load} />
+        <RaffleCard key={r.id} r={r} terms={data.terms} rules={data.rules} fees={data.fees} blocks={data.add} onSignedOut={onSignedOut} onChanged={load} />
       ))}
+      {data && (
+        <div class="flex flex-col gap-2">
+          <div>
+            <Button
+              variant="secondary"
+              aria-expanded={adding}
+              disabled={!!data.add.draft}
+              aria-describedby={data.add.draft ? 'raffle-add-block' : undefined}
+              onClick={() => {
+                setDone('');
+                setAdding(!adding);
+              }}
+            >
+              Add a raffle
+            </Button>
+          </div>
+          {data.add.draft && (
+            <p id="raffle-add-block" class="m-0 text-compact text-ink-2">
+              {data.add.draft}
+            </p>
+          )}
+        </div>
+      )}
+      {data && adding && (
+        <AddRaffle
+          sponsorId={id}
+          enabled={enabled}
+          gate={data.fees}
+          blocks={data.add}
+          onAdded={(r) => {
+            setAdding(false);
+            setDone(r.stage === 'draft' ? 'Draft saved. Only the board sees it.' : 'Raffle added and offered. The sponsor sees it on their sponsorship page.');
+            reload();
+          }}
+          onUnsure={reload}
+          onCancel={() => setAdding(false)}
+          onSignedOut={onSignedOut}
+        />
+      )}
     </Block>
   );
 }
@@ -132,6 +194,7 @@ function RaffleCard({
   terms,
   rules,
   fees,
+  blocks,
   onSignedOut,
   onChanged,
 }: {
@@ -139,6 +202,7 @@ function RaffleCard({
   terms: Terms;
   rules: Terms;
   fees: Gate;
+  blocks: AddBlocks;
   onSignedOut: () => void;
   onChanged: () => Promise<void>;
 }) {
@@ -149,14 +213,20 @@ function RaffleCard({
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
 
+  const preview = useRafflePreview(form === 'offer' && r.fulfilment === 'zurichjs' ? (f.amountChf ?? '') : '', feeChoice, onSignedOut);
+  const unchecked = form === 'offer' && r.fulfilment === 'zurichjs' && !preview.preview;
+
   const act = async (action: string, extra: object, message: string) => {
     setBusy(true);
     setError('');
     setDone('');
-    const { status, body } = await post<{ raffle: AdminRaffleView }>(`/api/membership/admin/raffles/${encodeURIComponent(r.id)}`, { action, ...extra });
+    const { status, body } = await post<{ raffle: AdminRaffleView }>(`${RAFFLES}/${encodeURIComponent(r.id)}`, { action, ...extra });
     setBusy(false);
     if (status === 401) return onSignedOut();
-    if (status !== 200) return setError(body.error ?? 'That did not work.');
+    if (status !== 200) {
+      if (status === 409) preview.refresh();
+      return setError(body.error ?? 'That did not work.');
+    }
     setForm(null);
     setF({});
     setDone(message);
@@ -168,11 +238,13 @@ function RaffleCard({
   const open = (which: Form) => {
     setDone('');
     setError('');
-    setF({});
-    setFeeChoice('absorb');
+    setF(which === 'offer' && s === 'draft' && r.added ? { amountChf: r.added.amountChf } : {});
+    setFeeChoice((which === 'offer' && s === 'draft' && r.added?.feeChoice) || 'absorb');
     setForm(form === which ? null : which);
   };
   const s = r.stage;
+  /** Never offered: no money, entries or sharing to show. */
+  const unoffered = s === 'draft' || s === 'discarded';
   const money = r.funding === 'paid' || r.funding === 'refund_pending';
   const actions: [Form | 'ready' | 'refund' | 'resume' | 'close', string][] = [];
   if (s === 'ready' && rules.open) actions.push(['open', 'Open entries']);
@@ -181,6 +253,7 @@ function RaffleCard({
   if (s === 'drawn' && r.claimDecision === 'expired') actions.push(['redraw', 'Draw again']);
   if (s === 'drawn' && r.claimDecision === 'claimed') actions.push(['fulfil', 'Prize delivered']);
   if ((s === 'proposed' || (s === 'on_hold' && r.funding === 'unpaid')) && terms.open) actions.push(['offer', s === 'on_hold' ? 'Send a new offer' : 'Make an offer']);
+  if (s === 'draft') actions.push(['offer', 'Offer to the sponsor'], ['discard', 'Discard draft']);
   if (s === 'proposed') actions.push(['decline', 'Decline']);
   if (r.fulfilment === 'in_kind' && r.funding === 'unpaid' && s === 'offered') actions.push(['in_kind', 'Prize arrived']);
   if (r.fulfilment === 'zurichjs' && money) actions.push(['ledger', 'Record a cost']);
@@ -200,7 +273,7 @@ function RaffleCard({
             {r.prize}
           </span>
           <span class="text-compact text-ink-2">
-            {r.eventTitle}, {r.eventDateLabel}. {r.fulfilment === 'in_kind' ? 'Sponsor sends the prize.' : `Budget ${r.budget}.`}
+            {r.eventTitle}, {r.eventDateLabel}. {r.fulfilment === 'in_kind' ? 'Sponsor sends the prize.' : `${r.added ? 'Amount' : 'Budget'} ${r.budget}.`}
           </span>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -231,7 +304,13 @@ function RaffleCard({
           Terms {r.termsVersion}, {r.accepted ? 'accepted' : 'not accepted yet'}.
         </p>
       )}
-      <p class="m-0 text-compact text-ink-2">{SETTLEMENT[r.settlement.state](r.settlement)}</p>
+      {s === 'draft' && <p class="m-0 text-compact">Only the board sees this draft.{r.added?.feeChoice ? ` ${FEE_CHOICE_LABEL[r.added.feeChoice]}.` : ''}</p>}
+      {s === 'draft' && blocks.offer && (
+        <p id={`raffle-block-${r.id}`} class="m-0 text-compact text-ink-2">
+          {blocks.offer}
+        </p>
+      )}
+      {!unoffered && <p class="m-0 text-compact text-ink-2">{SETTLEMENT[r.settlement.state](r.settlement)}</p>}
       {r.payments?.map((p) => (
         <p key={p.session}>
           {p.session}. {p.review ?? 'Payment matched.'} {p.fee ? `Stripe fee ${p.fee}. Net ${p.net}.` : 'Stripe fee pending.'}
@@ -263,7 +342,7 @@ function RaffleCard({
         </div>
       )}
       {s === 'ready' && !rules.open && <p class="m-0 text-compact text-ink-2">{rules.reason}</p>}
-      {r.entries !== null && (
+      {!unoffered && r.rulesVersion && r.entries !== null && (
         <p class="m-0 text-compact">
           {r.entries} {r.entries === 1 ? 'entry' : 'entries'}, {r.verifiedEntries} with a confirmed email.{r.closesAt ? ` Entries close ${shortDateTime(r.closesAt)}.` : ''} Rules{' '}
           {r.rulesVersion}.
@@ -308,9 +387,10 @@ function RaffleCard({
             ) : (
               <Button
                 key={key}
-                variant={form === key ? 'primary' : key === 'cancel' || key === 'decline' ? 'plain' : 'secondary'}
+                variant={form === key ? 'primary' : key === 'cancel' || key === 'decline' || key === 'discard' ? 'plain' : 'secondary'}
                 aria-expanded={form === key}
-                disabled={busy}
+                disabled={busy || (key === 'offer' && s === 'draft' && !!blocks.offer)}
+                aria-describedby={key === 'offer' && s === 'draft' && blocks.offer ? `raffle-block-${r.id}` : undefined}
                 onClick={() => open(key)}
               >
                 {label}
@@ -325,8 +405,10 @@ function RaffleCard({
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            if (busy) return;
-            if (form === 'offer') void act('offer', { amountChf: f.amountChf, feeChoice }, 'Offer sent. The sponsor sees it on their sponsorship page.');
+            if (busy || unchecked) return;
+            if (form === 'discard') void act('discard', {}, 'Draft discarded.');
+            if (form === 'offer')
+              void act('offer', { amountChf: f.amountChf, feeChoice, expectTotalMinor: preview.preview?.totalMinor }, 'Offer sent. The sponsor sees it on their sponsorship page.');
             if (form === 'decline') void act('decline', { reason: f.reason }, 'Declined.');
             if (form === 'in_kind') void act('in_kind', { note: f.note, reference: f.reference }, 'Recorded: the prize arrived.');
             if (form === 'ledger') void act('ledger', { kind: f.kind ?? 'prize_purchase', amountChf: f.amountChf, note: f.note, reference: f.reference }, 'Cost recorded.');
@@ -351,11 +433,17 @@ function RaffleCard({
             (r.fulfilment === 'in_kind' ? (
               <p class="m-0 text-compact">The sponsor sends the prize: the offer has no payment. It is made under raffle terms {terms.open ? terms.version : ''}.</p>
             ) : (
-              <>
-                {field('amountChf', 'Amount (CHF)', `They proposed ${r.budget}.`)}
-                <FeeChoiceField gate={fees} value={feeChoice} onChange={setFeeChoice} />
-              </>
+              <RaffleAmount
+                gate={fees}
+                amountChf={f.amountChf ?? ''}
+                onAmount={(amountChf) => setF({ ...f, amountChf })}
+                feeChoice={feeChoice}
+                onFeeChoice={setFeeChoice}
+                preview={preview}
+                hint={r.added ? undefined : `They proposed ${r.budget}.`}
+              />
             ))}
+          {form === 'discard' && <p class="m-0 text-compact">The sponsor never sees this draft. It stays in this list as discarded.</p>}
           {(form === 'decline' || form === 'hold' || form === 'cancel') && field('reason', 'Reason', 'The sponsor sees it.')}
           {form === 'hold' && (
             <ChipGroup
@@ -430,8 +518,18 @@ function RaffleCard({
             </>
           )}
           <div class="flex flex-wrap gap-3">
-            <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? 'Saving…' : form === 'draw' ? 'Draw now' : form === 'offer' ? 'Send offer' : form === 'cancel' ? 'Confirm cancellation' : 'Save'}
+            <Button type="submit" variant="primary" disabled={busy || unchecked}>
+              {busy
+                ? 'Saving…'
+                : form === 'draw'
+                  ? 'Draw now'
+                  : form === 'offer'
+                    ? 'Send offer'
+                    : form === 'cancel'
+                      ? 'Confirm cancellation'
+                      : form === 'discard'
+                        ? 'Discard'
+                        : 'Save'}
             </Button>
             <Button variant="secondary" onClick={() => setForm(null)}>
               Cancel
@@ -441,7 +539,7 @@ function RaffleCard({
       )}
       {error && <Notice kind="error">{error}</Notice>}
       {done && <Notice kind="done">{done}</Notice>}
-      {r.sharing && r.entries !== null && <RaffleSharing raffleId={r.id} summary={r.sharing} onSignedOut={onSignedOut} />}
+      {!unoffered && r.sharing && r.entries !== null && <RaffleSharing raffleId={r.id} summary={r.sharing} onSignedOut={onSignedOut} />}
     </article>
   );
 }

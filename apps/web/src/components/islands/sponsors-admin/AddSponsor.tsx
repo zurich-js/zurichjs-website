@@ -189,7 +189,6 @@ export function AddSponsor({
           value={f.partner}
           invalid={!!err('partnerId')}
           error={err('partnerId')}
-          class="max-w-form"
           onChange={(e) => set('partner', inputValue(e))}
         >
           <option value="">Not linked</option>
@@ -243,13 +242,6 @@ export function AddSponsor({
             {!once && (
               <TextField
                 label="Paid until (the first day not paid for)"
-                hint={
-                  paidUntilPast
-                    ? 'That day has passed: it shows as overdue straight away.'
-                    : DATE.test(f.paidUntil)
-                      ? `Paid through ${longDate(lastDay(f.paidUntil))}.`
-                      : 'The next payment is due on this day.'
-                }
                 type="date"
                 name="paidUntil"
                 value={f.paidUntil}
@@ -259,6 +251,15 @@ export function AddSponsor({
               />
             )}
           </div>
+        )}
+        {imported && !once && (
+          <p class="m-0 text-compact text-ink-2" aria-live="polite">
+            {paidUntilPast
+              ? 'The paid until day has passed: it shows as overdue straight away.'
+              : DATE.test(f.paidUntil)
+                ? `Paid through ${longDate(lastDay(f.paidUntil))}.`
+                : 'The next payment is due on the paid until day.'}
+          </p>
         )}
         {imported && once && <p class="m-0 text-compact text-ink-2">A one-time sponsorship is paid through the day of its last meetup.</p>}
         <TextArea label={optional('Notes for the board')} rows={2} value={f.notes} invalid={!!err('notes')} error={err('notes')} onInput={(e) => set('notes', inputValue(e))} />

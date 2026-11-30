@@ -130,9 +130,8 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
       const { event, role } = (s ?? {}) as Record<string, unknown>;
       return typeof event === 'string' && /^[a-z0-9][a-z0-9-]{0,99}$/.test(event) && (SUPPORTER_ROLES as readonly unknown[]).includes(role);
     };
-    if (!list || list.length > 200 || !list.every(ok))
-      return no('Give one meetup per line: its address on the site and a role (venue, food, sponsor or community), for example sep-2026: sponsor.', 'supportedEvents');
-    out.supportedEvents = [...new Map(list.map(({ event, role }) => [`${event}:${role}`, { event, role }])).values()];
+    if (!list || list.length > 200 || !list.every(ok)) return no('Choose a role for each meetup, or remove it.', 'supportedEvents');
+    out.supportedEvents = [...new Map(list.map(({ event, role }) => [event, { event, role }])).values()];
   }
   return { ok: true, value: out };
 }

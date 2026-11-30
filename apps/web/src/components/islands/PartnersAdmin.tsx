@@ -17,7 +17,8 @@ import { cardClass, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { PARTNER_KINDS, TIERS, tierInfo, type LogoVariant, type PartnerKind, type Status, type Tier } from '@zurichjs/sponsorship';
 import type { PartnerView } from '../../server/partner-admin.ts';
 import { api, post } from './admin-api.ts';
-import { ChoiceGroup, SubmitButton, TextButton, optional } from './forms/shared.tsx';
+import { SupportedMeetups, type Supported } from './SupportedMeetups.tsx';
+import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError } from './forms/shared.tsx';
 import { Notice, STATUS_LABEL, focusHeading, follow, inputChecked, inputValue, type FieldError } from './sponsors-admin/shared.tsx';
 
 const BASE = '/api/membership/admin/partners';
@@ -284,13 +285,9 @@ const luminance = (hex: string) => {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 };
 
-const VARIANTS: { key: LogoVariant; title: string; hint: string }[] = [
-  { key: 'colour', title: 'Colour logo', hint: 'The logo as they want it shown: the sponsor and host cells, event pages.' },
-  {
-    key: 'mono',
-    title: 'One-colour logo',
-    hint: 'Optional. A single-colour version on a transparent background, for the moving rows and for the hover colour. Without it the colour logo is drawn in one colour by a filter.',
-  },
+const VARIANTS: { key: LogoVariant; title: string }[] = [
+  { key: 'colour', title: 'Colour logo' },
+  { key: 'mono', title: 'One-colour logo (optional)' },
 ];
 
 function Logos({ partner: p, onChanged, onSignedOut }: { partner: PartnerView; onChanged: (p: PartnerView) => void; onSignedOut: () => void }) {
@@ -346,7 +343,10 @@ function Logos({ partner: p, onChanged, onSignedOut }: { partner: PartnerView; o
         <Heading as="h3" size="card" id="h-partner-logos">
           Logos and hover colour
         </Heading>
-        <p class="m-0 max-w-reading text-compact text-ink-2">SVG, PNG or WebP, up to 2 MB each. A new file replaces the one before.</p>
+        <p class="m-0 max-w-reading text-compact text-ink-2">
+          SVG, PNG or WebP, up to 2 MB each. A new file replaces the one before. The colour logo is for the sponsor and host cells and event pages. The one-colour logo, on a
+          transparent background, is for the moving rows and the hover colour; without it the colour logo is drawn in one colour by a filter.
+        </p>
       </div>
       {done && <Notice kind="done">{done}</Notice>}
 
@@ -365,7 +365,6 @@ function Logos({ partner: p, onChanged, onSignedOut }: { partner: PartnerView; o
               <FileField
                 key={`${v.key}-${picker}`}
                 label={v.title}
-                hint={v.hint}
                 button={logo ? 'Replace the file' : 'Choose a file'}
                 accept={LOGO_TYPES}
                 fileName={busy === v.key ? 'Saving…' : logo ? `${logo.filename}, ${kb(logo.bytes)}` : null}
@@ -477,7 +476,7 @@ interface Form {
   blurb: string;
   allowReferrer: boolean;
   venueNames: string;
-  supportedEvents: string;
+  supportedEvents: Supported[];
 }
 const formOf = (p?: PartnerView): Form => ({
   id: p?.id ?? '',
@@ -491,7 +490,7 @@ const formOf = (p?: PartnerView): Form => ({
   blurb: p?.blurb ?? '',
   allowReferrer: p?.allowReferrer ?? false,
   venueNames: p?.venueNames.join('\n') ?? '',
-  supportedEvents: p?.supportedEvents.map((s) => `${s.event}: ${s.role}`).join('\n') ?? '',
+  supportedEvents: p?.supportedEvents ?? [],
 });
 const split = (v: string, by: RegExp) =>
   v
@@ -502,10 +501,6 @@ const payload = ({ id: _id, ...f }: Form) => ({
   ...f,
   tier: f.tier || null,
   venueNames: split(f.venueNames, /\n/),
-  supportedEvents: split(f.supportedEvents, /\n/).map((line) => {
-    const [event, ...role] = line.split(':');
-    return { event: event!.trim(), role: role.join(':').trim() };
-  }),
 });
 
 function Fields({
@@ -514,12 +509,14 @@ function Fields({
   err,
   hasRunning,
   isNew,
+  onSignedOut,
 }: {
   f: Form;
   set: (patch: Partial<Form>) => void;
   err: (field: string) => string | undefined;
   hasRunning?: boolean;
   isNew?: boolean;
+  onSignedOut: () => void;
 }) {
   const sponsor = f.kinds.includes('sponsor');
   return (
@@ -527,28 +524,27 @@ function Fields({
       <div class="grid grid-cols-auto-sm gap-4">
         <TextField label="Name" name="name" value={f.name} invalid={!!err('name')} error={err('name')} onInput={(e) => set({ name: inputValue(e) })} />
         <TextField
-          label={optional('Website')}
+          label={optional('Website their logo links to')}
           name="url"
           type="url"
           placeholder="https://"
-          hint="Where their logo links to."
           value={f.url}
           invalid={!!err('url')}
           error={err('url')}
           onInput={(e) => set({ url: inputValue(e) })}
         />
-        {isNew && (
-          <TextField
-            label={optional('Id')}
-            name="id"
-            hint="Lowercase letters, numbers and hyphens. Made from the name when empty. It cannot be changed later."
-            value={f.id}
-            invalid={!!err('id')}
-            error={err('id')}
-            onInput={(e) => set({ id: inputValue(e) })}
-          />
-        )}
       </div>
+      {isNew && (
+        <TextField
+          label={optional('Id')}
+          name="id"
+          hint="Lowercase letters, numbers and hyphens. Made from the name when empty. It cannot be changed later."
+          value={f.id}
+          invalid={!!err('id')}
+          error={err('id')}
+          onInput={(e) => set({ id: inputValue(e) })}
+        />
+      )}
       <ChoiceGroup legend="What they are to ZurichJS" error={err('kinds')} class="flex flex-wrap gap-2">
         {PARTNER_KINDS.map((k) => (
           <label key={k} class={optionClass(!!err('kinds'))}>
@@ -575,7 +571,6 @@ function Fields({
           value={f.tier}
           invalid={!!err('tier')}
           error={err('tier')}
-          class="max-w-form"
           onChange={(e) => set({ tier: inputValue(e) as Form['tier'] })}
         >
           <option value="">No tier</option>
@@ -636,15 +631,7 @@ function Fields({
           onInput={(e) => set({ venueNames: inputValue(e) })}
         />
       )}
-      <TextArea
-        label={optional('Meetups they supported')}
-        hint="One per line: the end of the meetup's address and a role (venue, food, sponsor or community). For example sep-2026: sponsor."
-        rows={3}
-        value={f.supportedEvents}
-        invalid={!!err('supportedEvents')}
-        error={err('supportedEvents')}
-        onInput={(e) => set({ supportedEvents: inputValue(e) })}
-      />
+      <SupportedMeetups value={f.supportedEvents} onChange={(supportedEvents) => set({ supportedEvents })} error={err('supportedEvents')} onSignedOut={onSignedOut} />
     </>
   );
 }
@@ -653,6 +640,8 @@ const FIELDS = ['id', 'name', 'url', 'kinds', 'tier', 'description', 'blurb', 'v
 
 function EditPartner({ partner: p, hasRunning, onSaved, onSignedOut }: { partner: PartnerView; hasRunning: boolean; onSaved: (p: PartnerView) => void; onSignedOut: () => void }) {
   const [f, setF] = useState(() => formOf(p));
+  const form = useRef<HTMLFormElement>(null);
+  const focusError = useFocusFirstError(form);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const [done, setDone] = useState('');
@@ -664,6 +653,7 @@ function EditPartner({ partner: p, hasRunning, onSaved, onSignedOut }: { partner
         Details
       </Heading>
       <form
+        ref={form}
         class={cardClass('outline', 'lg')}
         noValidate
         onSubmit={async (e) => {
@@ -675,12 +665,15 @@ function EditPartner({ partner: p, hasRunning, onSaved, onSignedOut }: { partner
           const { status, body } = await post<{ partner: PartnerView }>(`${BASE}/${encodeURIComponent(p.id)}`, payload(f));
           setBusy(false);
           if (status === 401) return onSignedOut();
-          if (status !== 200 || !body.partner) return setError({ field: body.field, message: body.error ?? 'Could not save the partner.' });
+          if (status !== 200 || !body.partner) {
+            setError({ field: body.field, message: body.error ?? 'Could not save the partner.' });
+            return focusError();
+          }
           setDone('Saved. The site follows after the next rebuild.');
           onSaved(body.partner);
         }}
       >
-        <Fields f={f} set={(patch) => setF((x) => ({ ...x, ...patch }))} err={err} hasRunning={hasRunning} />
+        <Fields f={f} set={(patch) => setF((x) => ({ ...x, ...patch }))} err={err} hasRunning={hasRunning} onSignedOut={onSignedOut} />
         <p class="m-0 text-meta text-grey-text">Id: {p.id}</p>
         {error && !FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
         {done && <Notice kind="done">{done}</Notice>}
@@ -694,6 +687,8 @@ function EditPartner({ partner: p, hasRunning, onSaved, onSignedOut }: { partner
 
 function AddPartner({ focus, onBack, onAdded, onSignedOut }: { focus: boolean; onBack: () => void; onAdded: (id: string) => void; onSignedOut: () => void }) {
   const [f, setF] = useState(() => formOf());
+  const form = useRef<HTMLFormElement>(null);
+  const focusError = useFocusFirstError(form);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const heading = useArrival(focus);
@@ -708,6 +703,7 @@ function AddPartner({ focus, onBack, onAdded, onSignedOut }: { focus: boolean; o
         Add a partner
       </Heading>
       <form
+        ref={form}
         class={cardClass('outline', 'lg')}
         noValidate
         onSubmit={async (e) => {
@@ -718,11 +714,14 @@ function AddPartner({ focus, onBack, onAdded, onSignedOut }: { focus: boolean; o
           const { status, body } = await post<{ partner: PartnerView }>(BASE, { ...payload(f), ...(f.id.trim() ? { id: f.id.trim() } : {}) });
           setBusy(false);
           if (status === 401) return onSignedOut();
-          if (status !== 200 || !body.partner) return setError({ field: body.field, message: body.error ?? 'Could not add the partner.' });
+          if (status !== 200 || !body.partner) {
+            setError({ field: body.field, message: body.error ?? 'Could not add the partner.' });
+            return focusError();
+          }
           onAdded(body.partner.id);
         }}
       >
-        <Fields f={f} set={(patch) => setF((x) => ({ ...x, ...patch }))} err={err} isNew />
+        <Fields f={f} set={(patch) => setF((x) => ({ ...x, ...patch }))} err={err} isNew onSignedOut={onSignedOut} />
         {error && !FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
         <div class="flex flex-wrap gap-3">
           <SubmitButton busy={busy} grow>

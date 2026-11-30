@@ -17,3 +17,21 @@ export async function upcomingMeetups(env: Env, fetchImpl?: typeof fetch): Promi
   );
   return rows.map((r) => ({ id: r._id, title: r.title, date: zurichDay(r.datetime) }));
 }
+
+export interface PublishedMeetup {
+  /** The end of its address: /events/<slug>. */
+  slug: string;
+  title: string;
+  date: string | null;
+}
+
+/** Every published meetup, newest first. */
+export async function publishedMeetups(env: Env, fetchImpl?: typeof fetch): Promise<PublishedMeetup[]> {
+  const rows = await groqQuery(
+    env,
+    fetchImpl,
+  )<{ slug: string; title: string; datetime: string | null }[]>(
+    `*[_type == "events" && defined(id.current) && defined(title)] | order(datetime desc){"slug": id.current, title, datetime}`,
+  );
+  return rows.map((r) => ({ slug: r.slug, title: r.title, date: r.datetime ? zurichDay(r.datetime) : null }));
+}

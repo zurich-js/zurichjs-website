@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAddPartner, handleAdminPartners } from '../src/pages/api/membership/admin/partners/index.ts';
 import { handleAdminPartner, handleUpdatePartner } from '../src/pages/api/membership/admin/partners/[id]/index.ts';
 import { handlePartnerLogoRemove, handlePartnerLogoUpload } from '../src/pages/api/membership/admin/partners/[id]/logos/[variant].ts';
+import { handlePublishedMeetups } from '../src/pages/api/membership/admin/meetups.ts';
 import { handleAddSponsor } from '../src/pages/api/membership/admin/sponsors/index.ts';
 import { handleAdminSponsor, handleUpdateSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
 import { handlePartnerLogo } from '../src/pages/api/partner-logo/[file].ts';
@@ -174,6 +175,27 @@ describe('partner records', () => {
       { supportedEvents: [null] },
     ])
       expect((await handleUpdatePartner(post(bad), 'fin', deps())).status).toBe(400);
+  });
+
+  it('gives the form every published meetup, and one role per meetup', async () => {
+    const rows = [
+      { slug: 'dec-2026', title: 'December', datetime: '2026-12-09T23:30:00Z' },
+      { slug: 'early', title: 'First', datetime: null },
+    ];
+    const fetchMeetups = (async () => Response.json({ result: rows })) as typeof fetch;
+    expect((await body<{ meetups: unknown }>(handlePublishedMeetups(get(), { ...deps(), fetch: fetchMeetups }))).meetups).toEqual([
+      { slug: 'dec-2026', title: 'December', date: '2026-12-10' },
+      { slug: 'early', title: 'First', date: null },
+    ]);
+    expect((await handlePublishedMeetups(new Request('https://zurichjs.com/x'), deps())).status).toBe(401);
+    await add();
+    const none = await body(handleUpdatePartner(post({ supportedEvents: [{ event: 'dec-2026', role: '' }] }), 'fin', deps()));
+    expect(none).toMatchObject({ field: 'supportedEvents', error: 'Choose a role for each meetup, or remove it.' });
+    const twice = [
+      { event: 'dec-2026', role: 'venue' },
+      { event: 'dec-2026', role: 'food' },
+    ];
+    expect((await body<{ partner: PartnerView }>(handleUpdatePartner(post({ supportedEvents: twice }), 'fin', deps()))).partner.supportedEvents).toEqual([twice[1]]);
   });
 
   it('links or makes the partner record when a sponsor is invited', async () => {

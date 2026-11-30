@@ -15,6 +15,7 @@ Three parts of the site take payments through one Stripe account: [donations](/d
 - **Plain `fetch`, no SDK:** `apps/web/src/server/stripe.ts` (form encoding, the `stripe()` helper, `verifyStripeSignature`). Each part has its own module on top: `apps/web/src/server/membership-stripe.ts`, `apps/web/src/server/sponsor-stripe.ts`, and the donation endpoints.
 - **Every Checkout session and subscription carries a `source` in its metadata** (for example `zurichjs.com/donate`, `zurichjs.com/membership`), which is how events find their part.
 - **`STRIPE_API_BASE`** points the calls at `tools/mock-stripe.mjs` for tests and e2e; it is ignored in production, so the secret key only goes to `api.stripe.com`. `just up` uses Stripe's real test mode instead ([Local development](/systems/local-development.md)).
+- **Sponsorship upgrades** ask Stripe with `payment_behavior=error_if_incomplete`. HTTP 402 is a refusal: nothing changed, and the next confirmation uses a new idempotency key. Any other failure is an unknown outcome and keeps its key, so a retry cannot charge twice. A fee plan's key is `sponsor-plan:<confirmation attempt, or the quote id>`; an ordinary upgrade's is `sponsor-upgrade:<subscription>:<price>`, numbered after each settled attempt. Because Stripe repeats the first answer for a key, the live plan is read again before an upgrade is recorded ([Fees](/domains/sponsorship/fees.md)).
 
 ## The one webhook
 

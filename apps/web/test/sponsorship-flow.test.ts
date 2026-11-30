@@ -39,6 +39,8 @@ import { checkContract, checkLogo, type LogoStore } from '../src/server/sponsor-
 import { stripeAddress } from '../src/server/sponsor-stripe.ts';
 import type { MembershipSlack } from '../src/server/membership-slack.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
+import type { SponsorPolicy } from '../src/server/sponsor-policy.ts';
+import { OFF } from './policy.ts';
 
 const WHSEC = 'whsec_sponsor_test';
 const ADMIN = 'admin-password-for-tests';
@@ -304,8 +306,8 @@ describe('sponsorship flow', () => {
   let store: SponsorStore;
   let fees: FeeStore;
   let w: ReturnType<typeof world>;
-  const user = (u = grace) => ({ env, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => u, now: () => NOW });
-  const adminDeps = (e: Record<string, string> = env) => ({ env: e, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, now: NOW.getTime() });
+  const user = (u = grace) => ({ env, policy: OFF, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => u, now: () => NOW });
+  const adminDeps = (policy: SponsorPolicy = OFF) => ({ env, policy, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, now: NOW.getTime() });
   // Sponsor events arrive on the site's one webhook, next to memberships and donations.
   const webhook = (req: Request) =>
     handleStripeWebhook(req, { env, sponsorStore: store, fees, memberStore: memoryMembers({ now: () => NOW }), fetch: w.f, slack: w.slack, now: NOW.getTime() });
@@ -644,13 +646,13 @@ describe('sponsorship flow', () => {
       { kind: 'board', id: 'admin' },
     );
     await store.addDocument(s.id, { blobKey: 'k', filename: 'c.pdf', bytes: 10, signedOn: null, uploadedBy: 'board' }, { kind: 'board', id: 'admin' });
-    const link = (body: Record<string, unknown>, e: Record<string, string> = env) =>
+    const link = (body: Record<string, unknown>, p: SponsorPolicy = OFF) =>
       handlePaymentLink(
         post('/x', { requestId: crypto.randomUUID(), expectTotalMinor: body.feeChoice === 'pass_through' ? 103018 : 100000, ...body }, { authorization: `Bearer ${ADMIN}` }),
         s.id,
-        adminDeps(e),
+        adminDeps(p),
       );
-    const policy = { ...env, SPONSOR_FEE_POLICY_VERSION: 'surcharge-2026-12' };
+    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'surcharge-2026-12' } };
 
     // Default: ZurichJS covers the fees. The quote is still the record of what they pay.
     const requestId = crypto.randomUUID();
@@ -764,17 +766,17 @@ describe('sponsorship flow', () => {
   });
 
   it('passes recurring fees on only with the gate open, the sponsor’s tick, and their confirmation; renewals carry the line', async () => {
-    const policy = { ...env, SPONSOR_FEE_POLICY_VERSION: 'surcharge-2026-12' };
+    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'surcharge-2026-12' } };
     await fees.addTariff({ version: 't-1', method: 'card', currency: 'chf', ratePpm: 29_000, fixedMinor: 30, note: null, enteredBy: 'board' });
     const { sponsor: s } = await store.create(base({ tier: 'friend', cycle: 'quarterly' }), { email: grace.email, name: 'Grace', role: 'primary' }, { kind: 'board', id: 'admin' });
-    const feesRoute = (body?: unknown, e: Record<string, string> = policy) =>
-      handleSponsorFees(body === undefined ? asAdmin(`/x`) : asAdmin('/x', body), s.id, adminDeps(e)).then(async (r) => ({
+    const feesRoute = (body?: unknown, p: SponsorPolicy = policy) =>
+      handleSponsorFees(body === undefined ? asAdmin(`/x`) : asAdmin('/x', body), s.id, adminDeps(p)).then(async (r) => ({
         status: r.status,
         body: (await r.json()) as Record<string, any>,
       }));
 
     // Gate closed without the owner's policy; with it, a pending offer for the current plan.
-    expect((await feesRoute({ feeChoice: 'pass_through' }, env)).status).toBe(409);
+    expect((await feesRoute({ feeChoice: 'pass_through' }, OFF)).status).toBe(409);
     const offered = await feesRoute({ feeChoice: 'pass_through' });
     // (84'000 + 30) / 0.971 = 86'539.6… → 86'540: CHF 25.40 a quarter on CHF 840.
     expect(offered.body.open).toMatchObject({ interval: 'quarter', per: 'a quarter', base: 'CHF 840.00', surcharge: 'CHF 25.40', total: 'CHF 865.40' });
@@ -850,7 +852,7 @@ describe('sponsorship flow', () => {
   });
 
   async function sponsorWithFee() {
-    const policy = { ...env, SPONSOR_FEE_POLICY_VERSION: 'test-surcharge', SPONSOR_FEE_PRORATION_MODE: 'stripe_items', SPONSOR_FEE_PRORATION_POLICY_VERSION: 'test-proration' };
+    const policy: SponsorPolicy = { ...OFF, surcharge: { version: 'test-surcharge' }, feeProration: { version: 'test-proration' } };
     const actor = { kind: 'board', id: 'admin' } as const;
     const { sponsor: s } = await store.create(base({ status: 'active' }), { name: 'Grace', email: grace.email, role: 'primary' }, actor);
     await store.linkStripe(s.id, { subscriptionId: 'sub_acme' }, actor);
@@ -867,7 +869,7 @@ describe('sponsorship flow', () => {
     const suggest = (now = NOW) => handleSuggest(asAdmin('/x', { kind: 'plan', ...target }), s.id, { ...adminDeps(policy), now: now.getTime() });
     expect((await suggest()).status).toBe(200);
     const offer = (await me()).fees.toConfirm;
-    const confirm = (id: string, now = NOW) => handlePlan(post('/x', { ...full, ...target, quoteId: id, acceptFee: true }), { ...user(), now: () => now, env: policy });
+    const confirm = (id: string, now = NOW) => handlePlan(post('/x', { ...full, ...target, quoteId: id, acceptFee: true }), { ...user(), now: () => now, policy });
     const send = w.f;
     const keys: (string | null)[] = [];
     w.invoice.failUpdate = fault === 'cached 500';
@@ -943,7 +945,7 @@ describe('sponsorship flow', () => {
     const suggest = (now = NOW) => handleSuggest(asAdmin('/x', { kind: 'plan', ...target }), s.id, { ...adminDeps(policy), now: now.getTime() });
     expect((await suggest()).status).toBe(200);
     const offer = (await me()).fees.toConfirm;
-    const confirm = (id: string, now = NOW) => handlePlan(post('/x', { ...full, ...target, quoteId: id, acceptFee: true }), { ...user(), now: () => now, env: policy });
+    const confirm = (id: string, now = NOW) => handlePlan(post('/x', { ...full, ...target, quoteId: id, acceptFee: true }), { ...user(), now: () => now, policy });
     const send = w.f;
     let posts = 0;
     w.invoice.failUpdate = fault === 'cached 500';
@@ -991,19 +993,21 @@ describe('sponsorship flow', () => {
     };
     const { policy, s, prior } = await sponsorWithFee();
     const target = { tier: 'builder', cycle: operation === 'upgrade' ? 'quarterly' : 'yearly' };
-    const suggest = (e: Record<string, string>) => handleSuggest(asAdmin('/x', { kind: 'plan', ...target }), s.id, adminDeps(e));
+    const suggest = (p: SponsorPolicy) => handleSuggest(asAdmin('/x', { kind: 'plan', ...target }), s.id, adminDeps(p));
     if (operation === 'upgrade') {
-      expect((await suggest({ ...env, SPONSOR_FEE_POLICY_VERSION: 'test-surcharge' })).status).toBe(503);
+      expect((await suggest({ ...policy, feeProration: null })).status).toBe(503);
       expect(await fees.openQuote(s.id, 'sponsorship', null)).toBeNull();
     }
     expect((await suggest(policy)).status).toBe(200);
     let offer = (await me()).fees.toConfirm;
     expect(offer.plan).toMatchObject({ ...target, timing: operation === 'upgrade' ? 'now' : 'renewal', dueNow: operation === 'upgrade' ? 'CHF 123.45' : 'CHF 0.00' });
-    const confirm = (id: string, now = NOW) =>
-      handlePlan(post('/x', { ...full, ...target, quoteId: id, confirmationAttempt: offer.plan.attempt, acceptFee: true }), { ...user(), now: () => now, env: policy });
+    const confirm = (id: string, now = NOW, p = policy) =>
+      handlePlan(post('/x', { ...full, ...target, quoteId: id, confirmationAttempt: offer.plan.attempt, acceptFee: true }), { ...user(), now: () => now, policy: p });
     expect((await confirm(prior)).status).toBe(409);
     expect((await handleConfirmFee(post('/x', { quoteId: offer.id, confirm: true }), user())).status).toBe(409);
     if (operation === 'upgrade') {
+      // The proration policy changed or ended since the offer.
+      for (const feeProration of [{ version: 'other-proration' }, null]) expect((await confirm(offer.id, NOW, { ...policy, feeProration })).status).toBe(503);
       w.invoice.due++;
       expect((await confirm(offer.id)).status).toBe(503);
       expect((await fees.quote(offer.id))?.applyingBy).toBeFalsy();

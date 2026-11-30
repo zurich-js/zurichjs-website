@@ -36,7 +36,6 @@ import {
   loadAdminView,
   raffleStore,
   rulesGate,
-  retentionSchedule,
   approvedHttps,
   sharingGate,
   termsGate,
@@ -58,14 +57,14 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
   sponsorAdminRoute(
     request,
     deps,
-    async ({ env, store, lifecycle, origin }) => {
+    async ({ env, store, lifecycle, origin, policy }) => {
       const raffles = deps.raffles ?? raffleStore(env);
       const fees = deps.fees ?? feeStore(env);
       const r = await raffles.get(id);
       if (!r) return fail(404, 'No such raffle.');
       const body = (await readJsonObject(request)) ?? {};
       const now = deps.now === undefined ? new Date() : new Date(deps.now);
-      const answer = async (x: Raffle) => json(200, { ok: true, raffle: await loadAdminView(x, raffles, fees, origin, env) });
+      const answer = async (x: Raffle) => json(200, { ok: true, raffle: await loadAdminView(x, raffles, fees, origin, policy) });
       const stop = async (to: 'on_hold' | 'cancelled', reason: string) => {
         if (!reason) return fail(400, 'Give a reason; the sponsor sees it.', { field: 'reason' });
         let out = await raffles.moveStage(r.id, { from: r.stage, to, actor: BOARD, reason });
@@ -87,7 +86,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           return answer(r);
         }
         case 'offer': {
-          const gate = termsGate(env);
+          const gate = termsGate(policy);
           if (!gate.open) throw new RaffleRuleError(gate.reason, 'gate');
           const s = await store.get(r.sponsorId);
           if (!s) return fail(404, 'No such sponsor.');
@@ -99,7 +98,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           if (amount === null || amount < 100 || amount > 1_000_000) return fail(400, 'Enter the amount in francs, from 1 to 10’000.', { field: 'amountChf' });
           const choice = body.feeChoice ?? 'absorb';
           if (!isFeeChoice(choice)) return fail(400, 'Choose who covers the fees.', { field: 'feeChoice' });
-          const figures = quoteFigures(amount, choice, await currentGate(fees, env));
+          const figures = quoteFigures(amount, choice, await currentGate(fees, policy));
           await closeRafflePaymentLink(r, lifecycle.stripe);
           if (r.paymentLinkId) await raffles.linkPayment(r.id, null, BOARD);
           return answer(
@@ -183,7 +182,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           );
         }
         case 'open': {
-          const terms = termsGate(env);
+          const terms = termsGate(policy);
           if (!terms.open || r.acceptedVersion !== terms.version || r.termsVersion !== terms.version)
             throw new RaffleRuleError('The currently approved raffle agreement must be accepted.');
           if (r.flags.length) throw new RaffleRuleError('Resolve outstanding reviews before opening entries.');
@@ -191,14 +190,14 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           if (!sponsor) return fail(404, 'No such sponsor.');
           assertEligible(sponsor, now);
           await requireHost(r.eventId, env, { ...deps, fetch: lifecycle.fetch }, now);
-          const gate = rulesGate(env);
+          const gate = rulesGate(policy);
           if (!gate.open) throw new RaffleRuleError(gate.reason, 'gate');
           const closes = typeof body.closesAt === 'string' ? new Date(body.closesAt) : null;
           if (!closes || Number.isNaN(closes.getTime()) || closes <= now) return fail(400, 'Choose when entries close, in the future.', { field: 'closesAt' });
           if (closes.toISOString().slice(0, 10) > r.eventDate) return fail(400, 'Entries must close by the end of the meetup day.', { field: 'closesAt' });
           let sharing: { purpose: string; privacyUrl: string; version: string; noticeUrl: string } | null = null;
           if (body.sharing && typeof body.sharing === 'object') {
-            const share = sharingGate(env, r);
+            const share = sharingGate(policy, r);
             if (!share.open) throw new RaffleRuleError(share.reason, 'gate');
             const sb = body.sharing as Record<string, unknown>;
             const purpose = text(sb.purpose, 300);
@@ -214,7 +213,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
               closesAt: closes.toISOString(),
               actor: BOARD,
               sharing,
-              retentionDays: retentionSchedule(env),
+              retentionDays: policy.raffleRetentionDays,
             }),
           );
         }

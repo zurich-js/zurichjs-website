@@ -12,11 +12,14 @@ import { CONTACT_EMAIL, fail, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import { raffleStore } from './raffle.ts';
 import { sponsorStore } from './sponsor.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
 
 export interface RaffleRouteDeps {
   env?: Env;
   raffles?: RaffleStore;
   sponsors?: SponsorStore;
+  /** Approved raffle and fee policies (sponsor-policy.ts). */
+  policy?: SponsorPolicy;
   fetch?: typeof fetch;
   now?: () => Date;
   log?: (m: string) => void;
@@ -27,6 +30,7 @@ export interface RaffleCtx {
   env: Env;
   raffles: RaffleStore;
   sponsors: SponsorStore;
+  policy: SponsorPolicy;
   origin: string;
   now: Date;
 }
@@ -40,6 +44,7 @@ export async function raffleRoute(request: Request, deps: RaffleRouteDeps, fn: (
       env,
       raffles: deps.raffles ?? raffleStore(env),
       sponsors: deps.sponsors ?? sponsorStore(env),
+      policy: deps.policy ?? SPONSOR_POLICY,
       origin: siteOrigin(env),
       now: deps.now?.() ?? new Date(),
     });

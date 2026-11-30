@@ -3,12 +3,12 @@ type: Domain
 title: Processing fees
 description: Who covers card processing fees on a board offer, the fee gate that keeps "Sponsor covers the fees" off until a tariff and an owner-approved surcharge policy exist, and the frozen quote every payment link records.
 tags: [sponsorship, stripe, fees]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-11-30T00:00:00Z'
 ---
 
 # Processing fees
 
-Source: `packages/sponsorship/src/fees.ts` (the arithmetic, pure), `packages/sponsorship/src/fee-store.ts` (tariffs and quotes in memory and Postgres), `apps/web/src/server/sponsor-fees.ts`, the migration `apps/web/database/migrations/20261124100000_fee_quotes.sql`, the admin route `apps/web/src/pages/api/membership/admin/fees.ts` the payment link route `apps/web/src/pages/api/membership/admin/sponsors/[id]/payment-link.ts`, the recurring routes `apps/web/src/pages/api/membership/admin/sponsors/[id]/fees.ts` and `apps/web/src/pages/api/sponsorship/fees.ts`, and the migration `apps/web/database/migrations/20261124120000_recurring_quotes.sql`.
+Source: `packages/sponsorship/src/fees.ts` (the arithmetic, pure), `packages/sponsorship/src/fee-store.ts` (tariffs and quotes in memory and Postgres), `apps/web/src/server/sponsor-fees.ts`, `apps/web/src/server/sponsor-policy.ts` (the approved policies), the migration `apps/web/database/migrations/20261124100000_fee_quotes.sql`, the admin route `apps/web/src/pages/api/membership/admin/fees.ts` the payment link route `apps/web/src/pages/api/membership/admin/sponsors/[id]/payment-link.ts`, the recurring routes `apps/web/src/pages/api/membership/admin/sponsors/[id]/fees.ts` and `apps/web/src/pages/api/sponsorship/fees.ts`, and the migration `apps/web/database/migrations/20261124120000_recurring_quotes.sql`.
 
 ## Who covers the fees
 
@@ -18,12 +18,12 @@ For each offer the board sends, it chooses **ZurichJS covers the fees** (the def
 
 "Sponsor covers the fees" is refused, with the reason on the board's screen, until both exist:
 
-| Needs                        | Where                                                                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A card tariff                | `/admin/sponsors` › Processing fees › Add a tariff: a version, the rate per card payment and the fixed fee. Tariffs are never edited                                |
-| An approved surcharge policy | `SPONSOR_FEE_POLICY_VERSION`, set in the environment by the owner once they approved a policy version ([Environment variables](/systems/operations/environment.md)) |
+| Needs                        | Where                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A card tariff                | `/admin/sponsors` › Processing fees › Add a tariff: a version, the rate per card payment and the fixed fee. Tariffs are never edited |
+| An approved surcharge policy | `surcharge` in `apps/web/src/server/sponsor-policy.ts`: a version the owner approved, or null                                        |
 
-The code ships no tariff and no policy. Turning the gate on is an owner configuration action, not part of a deploy.
+The code ships no tariff, and `surcharge` is null: Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees ([Mastercard's notice](https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf), as of that notice). Turning the gate on is a reviewed change to that file.
 
 ## Quotes
 
@@ -47,7 +47,7 @@ A recurring quote names its interval (month, quarter or year) and is worked out 
 - **Running by card:** the board offers either fee choice. The offer queues a change invitation. The sponsor confirms the displayed quote ID. Stripe updates the identified processing fee item without proration. A retry verifies the item against its quote before recording acceptance. An unrecognised subscription line requires board reconciliation.
 - **Renewals and receipts** carry the fee as its own line. The sponsorship price identifies the base plan and its billing period.
 - **Changing plans with a fee in force.** The board sends a quote for the new base price, surcharge and billing interval. The sponsor sees the renewal total and the amount due on confirmation. Confirming a renewal schedules both price lines together. The previous quote stays in force until Stripe applies the new plan. Keeping the current plan cancels the scheduled offer.
-- **Prorated upgrades.** An immediate upgrade requires an explicitly approved treatment. Set both `SPONSOR_FEE_PRORATION_MODE=stripe_items` and `SPONSOR_FEE_PRORATION_POLICY_VERSION` only if the owner approves prorating the base and surcharge together using Stripe. The offer freezes Stripe’s CHF invoice preview and its timestamp. Confirmation checks the preview again before charging. A different treatment requires implementation before enabling it.
+- **Prorated upgrades.** An immediate upgrade requires an explicitly approved treatment: `feeProration` in `apps/web/src/server/sponsor-policy.ts`, set only if the owner approves prorating the base and surcharge together using Stripe. It is null. The offer freezes Stripe’s CHF invoice preview and its timestamp. Confirmation checks the preview again before charging. A different treatment requires implementation before enabling it.
 - **Retrying a quoted upgrade.** A definite card refusal releases that confirmation. The sponsor can review and confirm the offer again, or the board can replace it. An unknown response keeps the same signer and Stripe key. The board sees that confirmation is in progress until Stripe answers. If Stripe applied both price lines, the sponsor’s retry records the accepted quote even after the billing period ends. If the subscription renewed on the previous plan and fee instead, the offer expired: the sponsor’s retry or the board’s next offer voids it, and the board can send a new one.
 
 ## Draft surcharge policy (for the owner to review, not approved)
@@ -59,7 +59,7 @@ Open for the owner: whether a surcharge is allowed for each card type under Swis
 ## Related concepts
 
 - [Sponsorship](/domains/sponsorship/overview.md), [Sponsorship payments and API](/domains/sponsorship/api.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)
-- [Stripe](/systems/stripe.md), [Environment variables](/systems/operations/environment.md)
+- [Stripe](/systems/stripe.md)
 
 # Related specs
 

@@ -20,7 +20,7 @@ export const handleEnter = (request: Request, deps: RaffleRouteDeps = {}) =>
   raffleRoute(
     request,
     deps,
-    async ({ env, raffles, sponsors, origin, now, fetch }) => {
+    async ({ env, raffles, sponsors, policy, origin, now, fetch }) => {
       if (rateLimited('raffle-enter', clientKey(request), 10, 10 * 60_000)) return fail(429, 'Too many entries from here. Wait a few minutes, then try again.');
       const body = (await readJsonObject(request)) ?? {};
       if (typeof body.company === 'string' && body.company) return json(200, { ok: true });
@@ -45,7 +45,7 @@ export const handleEnter = (request: Request, deps: RaffleRouteDeps = {}) =>
       if (!r || !r.openedAt) return fail(404, 'No such raffle.');
       if (r.stage !== 'open' || !r.closesAt || now.toISOString() >= r.closesAt) throw new RaffleRuleError('Entries for this raffle are closed.');
 
-      const gate = sharingGate(env, r);
+      const gate = sharingGate(policy, r);
       const noticeDecision = gate.open && r.sharingVersion ? body.share === true && body.noticeVersion === r.sharingVersion : undefined;
       if (body.share === true && gate.open && r.sharingVersion && noticeDecision !== true) return fail(409, 'Review the current sharing notice before entering.');
       const { nonce, hash } = managementGrant(env);

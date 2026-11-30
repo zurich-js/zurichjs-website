@@ -1,0 +1,69 @@
+/** The approved raffle and fee policies: the values in code are well formed, and nothing reads the old environment variables. */
+import { spawnSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import { memoryRaffleStore } from '@zurichjs/raffle';
+import { memoryFeeStore, memoryStore } from '@zurichjs/sponsorship';
+import { handleAdminRaffles } from '../src/pages/api/membership/admin/raffles/index.ts';
+import { SPONSOR_POLICY } from '../src/server/sponsor-policy.ts';
+
+const REMOVED = [
+  ...[
+    'TERMS_VERSION',
+    'TERMS_URL',
+    'RULES_VERSION',
+    'RULES_URL',
+    'SHARING_POLICY_VERSION',
+    'SHARING_NOTICE_URL',
+    'SHARING_TERMS_VERSION',
+    'RETENTION_DAYS',
+    'RETENTION_ANCHOR',
+  ].map((n) => `RAFFLE_${n}`),
+  ...['POLICY_VERSION', 'PRORATION_MODE', 'PRORATION_POLICY_VERSION'].map((n) => `SPONSOR_FEE_${n}`),
+];
+/** Files in the repository (tracked or new) that name any of the words. The log keeps its history. */
+const filesNaming = (words: string[]) =>
+  spawnSync('git', ['grep', '--untracked', '--full-name', '-lwE', words.join('|'), '--', ':/', ':(top,exclude)docs/log.md'], { encoding: 'utf8' })
+    .stdout.split('\n')
+    .filter(Boolean);
+
+describe('the sponsor policy', () => {
+  const { raffleTerms, raffleRules, raffleSharing, raffleRetentionDays, surcharge, feeProration } = SPONSOR_POLICY;
+
+  it('names each approved version plainly and links published text over https', () => {
+    const versions = [raffleTerms, raffleRules, raffleSharing, surcharge, feeProration].flatMap((p) => (p ? [p.version] : []));
+    for (const v of raffleSharing ? [...versions, raffleSharing.termsVersion] : versions) expect(v).toMatch(/^[A-Za-z0-9._-]{1,40}$/);
+    for (const u of [raffleTerms?.url, raffleRules?.url, raffleSharing?.noticeUrl]) {
+      if (u === undefined) continue;
+      const { protocol, username, password } = new URL(u);
+      expect({ protocol, username, password }).toEqual({ protocol: 'https:', username: '', password: '' });
+    }
+  });
+
+  it('keeps entries for a whole number of days', () => {
+    expect(raffleRetentionDays).toBe(90);
+  });
+
+  it('leaves sharing, surcharges and prorated surcharges off', () => {
+    expect({ raffleSharing, surcharge, feeProration }).toEqual({ raffleSharing: null, surcharge: null, feeProration: null });
+  });
+
+  it('is what the handlers use when no other policy is given, whatever the environment says', async () => {
+    const env = { ADMIN_PASSWORD: 'admin-password-for-tests', ...Object.fromEntries(REMOVED.map((n) => [n, 'from-the-environment'])) };
+    const r = await handleAdminRaffles(new Request('https://zurichjs.com/x', { headers: { authorization: 'Bearer admin-password-for-tests' } }), {
+      env,
+      store: memoryStore(),
+      raffles: memoryRaffleStore(),
+      fees: memoryFeeStore(),
+    });
+    expect(await r.json()).toMatchObject({
+      terms: raffleTerms ? { open: true, version: raffleTerms.version } : { open: false, reason: 'The raffle terms are not approved yet. Proposals can wait as drafts.' },
+      rules: raffleRules ? { open: true, version: raffleRules.version } : { open: false, reason: 'The raffle rules for entrants are not approved yet.' },
+      fees: { open: false, reason: 'No surcharge policy is approved. ZurichJS covers the fees.' },
+    });
+  });
+
+  it('is never read from the environment: no file names the old variables', () => {
+    expect(filesNaming(['SPONSOR_POLICY'])).toContain('apps/web/src/server/sponsor-policy.ts');
+    expect(filesNaming(REMOVED)).toEqual([]);
+  });
+});

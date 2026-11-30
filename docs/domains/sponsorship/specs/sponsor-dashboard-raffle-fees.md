@@ -50,16 +50,16 @@ These are conservative starting rules. Each is a single setting or check, so cha
 - **Entry:** free, no account, name and email only. The draw never depends on the sharing choice.
 - **Sharing:** off until its gate is configured.
 
-## Gates (configuration, not code)
+## Gates
 
-Two features stay off until a person configures them. The code reads the configuration and refuses the feature without it, with a plain message on the board screen.
+Two features stay off until the owner approves them. Each approval is reviewed code (`apps/web/src/server/sponsor-policy.ts`; owner, 30th November 2026), never an environment variable. The code refuses the feature without it, with a plain message on the board screen.
 
 | Gate             | Turns on                     | Needs                                                                                                                                         |
 | ---------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Fee pass-through | "Sponsor covers the fees"    | a tariff version entered by the board (percentage and fixed fee per payment method), and the owner's approval of a surcharge policy, recorded |
 | Entrant sharing  | the opt-in box and the share | an approved raffle notice version, a retention period, a recipient policy, and a new agreement version that sponsors accept                   |
 
-The code never ships a default tariff, retention period, refund deduction or legal text. The PR that adds each gate includes draft wording for the owner to review, and it never edits `apps/web/src/content/policies`.
+The code never ships a default tariff, refund deduction or unapproved legal text. The PR that adds each gate includes draft wording for the owner to review, and it never edits `apps/web/src/content/policies`.
 
 ## Fee quotes
 

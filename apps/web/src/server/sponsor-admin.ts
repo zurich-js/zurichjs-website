@@ -40,6 +40,7 @@ import { isDate, parseDetails, parsePrice, type Parsed } from './sponsor-input.t
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
 import { closeCheckout } from './sponsor-stripe.ts';
 import { StripeUnavailable } from './stripe.ts';
 import type { RaffleStore } from '@zurichjs/raffle';
@@ -57,12 +58,15 @@ export interface SponsorAdminDeps {
   fees?: FeeStore;
   /** Raffle add-ons (raffle.ts); the database by default. */
   raffles?: RaffleStore;
+  /** Approved raffle and fee policies (sponsor-policy.ts). */
+  policy?: SponsorPolicy;
 }
 
 export interface SponsorAdminCtx {
   env: Env;
   store: SponsorStore;
   origin: string;
+  policy: SponsorPolicy;
   lifecycle: LifecycleDeps;
 }
 
@@ -77,11 +81,13 @@ export async function sponsorAdminRoute(request: Request, deps: SponsorAdminDeps
     const store = deps.store ?? sponsorStore(env);
     const origin = siteOrigin(env);
     const now = deps.now === undefined ? undefined : () => new Date(deps.now!);
+    const policy = deps.policy ?? SPONSOR_POLICY;
     return await fn({
       env,
       store,
       origin,
-      lifecycle: lifecycleDeps(env, store, origin, { fetch: deadline(REQUEST_BUDGET_MS).fetch(deps.fetch), slack: deps.slack, log: deps.log, fees: deps.fees, now }),
+      policy,
+      lifecycle: lifecycleDeps(env, store, origin, { fetch: deadline(REQUEST_BUDGET_MS).fetch(deps.fetch), slack: deps.slack, log: deps.log, fees: deps.fees, now, policy }),
     });
   } catch (cause) {
     const known = knownFailure(cause);

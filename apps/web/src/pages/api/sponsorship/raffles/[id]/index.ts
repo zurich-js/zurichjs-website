@@ -21,7 +21,7 @@ export const handleRaffleAnswer = (request: Request, id: string, deps: SponsorRo
   signedInSponsor(
     request,
     deps,
-    async ({ sponsor: s, contact, env, user, origin, lifecycle }) => {
+    async ({ sponsor: s, contact, env, user, origin, policy, lifecycle }) => {
       if (!s || !contact) return fail(404, 'No sponsorship for this email.');
       const raffles = deps.raffles ?? raffleStore(env);
       const fees = deps.fees ?? feeStore(env);
@@ -45,7 +45,7 @@ export const handleRaffleAnswer = (request: Request, id: string, deps: SponsorRo
       if (body.action !== 'accept') return fail(400, 'Unknown action.', { field: 'action' });
       if (body.confirm !== true) return fail(400, 'Tick the box to accept the raffle terms.', { field: 'confirm' });
       if (r.stage !== 'offered') throw new RaffleRuleError('There is no offer to accept for this raffle.');
-      const gate = termsGate(env);
+      const gate = termsGate(policy);
       if (!gate.open || gate.version !== r.termsVersion || body.termsVersion !== r.termsVersion)
         throw new RaffleRuleError('The raffle terms changed since this offer. We will send you a new offer.');
       assertEligible(s, deps.now?.() ?? new Date());

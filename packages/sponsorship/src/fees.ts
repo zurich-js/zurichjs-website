@@ -42,11 +42,10 @@ export interface Tariff {
 export type FeeGate = { open: true; tariff: Tariff; policyVersion: string } | { open: false; reason: string };
 
 /** Pass-through is allowed only with a tariff and an approved policy version. */
-export function feeGate(tariff: Tariff | null, policyVersion: string | null | undefined): FeeGate {
-  const policy = policyVersion?.trim();
-  if (!policy) return { open: false, reason: 'No surcharge policy is approved (SPONSOR_FEE_POLICY_VERSION is not set). ZurichJS covers the fees.' };
+export function feeGate(tariff: Tariff | null, policyVersion: string | null): FeeGate {
+  if (!policyVersion) return { open: false, reason: 'No surcharge policy is approved. ZurichJS covers the fees.' };
   if (!tariff) return { open: false, reason: 'No card tariff is entered yet. ZurichJS covers the fees.' };
-  return { open: true, tariff, policyVersion: policy };
+  return { open: true, tariff, policyVersion };
 }
 
 /** What a quote freezes. `formula` names the arithmetic, so a later formula never rereads old quotes. */

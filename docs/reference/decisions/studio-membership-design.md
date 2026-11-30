@@ -233,3 +233,9 @@ None.
 
 - Web Zurich is a community partner on the site again: nothing is lost by listing it. This replaces its removal of 19th November 2026.
 - Svelte Society Zurich stays where it is named, on `/about/why-zurichjs`.
+
+## Raffle and fee policies are code (owner, 30th November 2026)
+
+- The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
+- Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
+- Card surcharges and prorated surcharges stay off: Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees.

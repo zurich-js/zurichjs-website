@@ -23,7 +23,7 @@ export const handleRaffles = (request: Request, deps: SponsorRouteDeps = {}) =>
   signedInSponsor(
     request,
     deps,
-    async ({ sponsor: s, contact, env, user, lifecycle }) => {
+    async ({ sponsor: s, contact, env, user, policy, lifecycle }) => {
       if (!s || !contact) return fail(404, 'No sponsorship for this email.');
       const raffles = deps.raffles ?? raffleStore(env);
       const now = deps.now?.() ?? new Date();
@@ -49,7 +49,7 @@ export const handleRaffles = (request: Request, deps: SponsorRouteDeps = {}) =>
         );
         const tasks = await Promise.all(list.map((r) => raffles.deletionTasks(r.id, contact.id)));
         const e = eligibility(s, zurichDay(now));
-        const gate = termsGate(env);
+        const gate = termsGate(policy);
         return json(200, {
           ok: true,
           raffles: list.map((r, i) => ({ ...raffleView(r, quotes[i] ?? null, counts[i] ?? null, codes[i] ?? null), shares: shares[i] ?? [], deletionTasks: tasks[i] })),

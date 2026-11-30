@@ -143,7 +143,7 @@ export async function dailyCheck(deps: LifecycleDeps & { deadline?: { remaining(
     }
   }
 
-  const first = unpaid.length ? dayNumber(today) % unpaid.length : 0;
+  const first = unpaid.length ? Math.floor(dayNumber(today) / 2) % unpaid.length : 0;
   const unpaidWork = [...unpaid.slice(first), ...unpaid.slice(0, first)].map((s) => ({
     id: s.id,
     run: async () => {

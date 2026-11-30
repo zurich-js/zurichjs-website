@@ -318,6 +318,23 @@ describe('sponsorship flow', () => {
     resetRateLimits();
   });
 
+  it('does not record a repeated Stripe answer as the plan when the plan has changed since', async () => {
+    const actor = { kind: 'board', id: 'board' } as const;
+    const { sponsor } = await store.create(base({ status: 'active' }), { name: 'Grace', email: grace.email, role: 'primary' }, actor);
+    await store.linkStripe(sponsor.id, { subscriptionId: 'sub_acme' }, actor);
+    const send = w.f;
+    w.f = async (url, init) => {
+      if (init?.method !== 'POST' || new URL(String(url)).pathname !== '/v1/subscriptions/sub_acme') return send(url, init);
+      // Stripe repeats the first Builder answer; meanwhile another request moved it to Champion.
+      w.sub.lookupKey = 'sponsor_champion_quarterly';
+      return Response.json({ id: 'sub_acme' });
+    };
+    const stale = await handlePlan(post('/x', { ...full, tier: 'builder', cycle: 'quarterly' }), user());
+    expect(stale.status).toBe(409);
+    expect(await store.get(sponsor.id)).toMatchObject({ tier: 'friend' });
+    expect((await store.events(sponsor.id)).some((e) => e.type === 'upgrade_settled')).toBe(false);
+  });
+
   it('reuses the ordinary upgrade key after a lost response and rotates it once for concurrent cached declines', async () => {
     const actor = { kind: 'board', id: 'board' } as const;
     const { sponsor } = await store.create(base({ status: 'active' }), { name: 'Grace', email: grace.email, role: 'primary' }, actor);
@@ -453,6 +470,7 @@ describe('sponsorship flow', () => {
       ['GET', 'prices'],
       ['POST', 'subscription_schedules/sub_sched_1/release'],
       ['POST', 'subscriptions/sub_acme'],
+      ['GET', 'subscriptions/sub_acme'],
     ]);
     const upgrade = w.calls.find((c) => c.params.get('proration_behavior') === 'always_invoice')!;
     expect(upgrade.params.get('payment_behavior')).toBe('error_if_incomplete');

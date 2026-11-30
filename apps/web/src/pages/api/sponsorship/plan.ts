@@ -62,9 +62,9 @@ export const handlePlan = (request: Request, deps: SponsorRouteDeps = {}) =>
             timing: terms.charge.timing,
             from: terms.charge.timing === 'renewal' ? new Date(terms.periodEnd * 1000).toISOString().slice(0, 10) : null,
           });
-        if (q.status === 'accepted') return response(sponsor);
         if ((body.confirmationAttempt ?? null) !== (q.confirmationAttempt ?? null))
           return fail(409, 'This confirmation has ended. Review the offer again.', { field: 'confirmationAttempt' });
+        if (q.status === 'accepted') return response(sponsor);
         if (q.applyingBy && q.applyingBy !== contact.id) return fail(409, 'Another contact is confirming this quote.');
         if (q.status === 'void') return fail(409, 'This offer is no longer available. Review the current quote.', { field: 'quoteId' });
         if (q.status !== 'open' || (await fees.acceptedQuote(sponsor.id))?.id !== terms.previousQuote) return fail(409, 'This offer was replaced. Review the current quote.');

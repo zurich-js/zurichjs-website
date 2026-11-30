@@ -181,6 +181,20 @@ describe('the daily sponsorship check under a time budget', () => {
     expect(new Set(read)).toEqual(new Set(ids));
   });
 
+  it('starts each unpaid one on days that retry closes first and on days that do not', async () => {
+    const clock = { ms: 0 };
+    const { slow, add, read } = await slowStore(9_000, clock);
+    const ids = [(await add('U1')).id, (await add('U2')).id];
+    const first: Record<number, string[]> = { 0: [], 1: [] };
+    for (let d = 0; d < 4; d++) {
+      read.length = 0;
+      const now = new Date(Date.parse('2026-11-24T08:00:00Z') + d * 86_400_000);
+      await run(slow, clock, now);
+      first[Math.floor(now.getTime() / 86_400_000) % 2]!.push(read[0]!);
+    }
+    for (const parity of [0, 1]) expect(new Set(first[parity])).toEqual(new Set(ids));
+  });
+
   it('does not end an unpaid sponsorship when its meetup read left too little time to close its payment page', async () => {
     const clock = { ms: 0 };
     const { store, slow, add } = await slowStore(18_000, clock);

@@ -217,7 +217,7 @@ d('fee store on Postgres', () => {
     expect(await fees.claimRecurring(upgrade.id, contact, { ...signer, attempt })).toBe(true);
     expect(await fees.releaseDeclinedPlan(upgrade.id, contact, null)).toBe(false);
     expect(await fees.voidQuote(upgrade.id)).toBeNull();
-    await expect(fees.createQuote(immediate)).rejects.toThrow(/confirming/);
+    await expect(fees.createQuote(immediate)).rejects.toBeInstanceOf(QuoteBusy);
     expect(await fees.voidExpiredPlan(upgrade.id, contact, null)).toBe(false);
     expect(await fees.voidExpiredPlan(upgrade.id, 'other', attempt)).toBe(false);
     const expire = () => fees.voidExpiredPlan(upgrade.id, contact, attempt);
@@ -245,7 +245,7 @@ d('fee store on Postgres', () => {
     const winner = claims[0] ? 'a' : 'b';
     expect(await fees.claimRecurring(quote.id, winner, signature)).toBe(true);
     expect((await pool.query('select count(*)::int as n from sponsor_agreements where id=$1', [quote.id])).rows[0].n).toBe(1);
-    await expect(fees.createQuote(next)).rejects.toThrow(/confirming/);
+    await expect(fees.createQuote(next)).rejects.toBeInstanceOf(QuoteBusy);
     expect(pgdb.fails(`update payment_quotes set plan_change='{}' where id='${quote.id}'`)).toMatch(/frozen/);
     expect(await fees.voidExpiredPlan(quote.id, winner, null)).toBe(false);
     expect(await fees.savePlanSchedule(quote.id, 'sched_one')).toBe(true);

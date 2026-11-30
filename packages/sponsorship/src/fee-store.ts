@@ -106,6 +106,9 @@ export class DuplicateTariff extends Error {
   }
 }
 
+/** What freeze_payment_quote raises (P0001) while a confirmation holds the offer. */
+const BUSY_IN_DATABASE = 'The sponsor is confirming this offer. Retry after confirmation.';
+
 export class QuoteBusy extends Error {
   constructor() {
     super('The sponsor is confirming this offer and Stripe has not answered yet. Try again later.');
@@ -478,7 +481,7 @@ export function postgresFeeStore(db: Pick<Queryable, 'query'>): FeeStore {
     async createQuote(n, o = {}) {
       const statement = n.planChange ? 'select * from freeze_plan_quote($1::jsonb, $2)' : 'select * from freeze_payment_quote($1::jsonb, $2)';
       const result = (await one(statement, [JSON.stringify({ ...n, requestId: o.requestId, invitation: o.invitation }), o.reuse === true]).catch((cause: unknown) => {
-        if (cause instanceof Error && 'code' in cause && cause.code === 'P0001' && cause.message === new QuoteBusy().message) throw new QuoteBusy();
+        if (cause instanceof Error && 'code' in cause && cause.code === 'P0001' && cause.message === BUSY_IN_DATABASE) throw new QuoteBusy();
         throw cause;
       }))!;
       return {

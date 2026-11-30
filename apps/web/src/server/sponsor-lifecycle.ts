@@ -336,6 +336,9 @@ async function applyCardUpgrade(
       const renewal = dropped ? ' The change scheduled for renewal was cancelled.' : '';
       throw new SponsorshipError(`Stripe could not complete the payment.${renewal} Update your payment method, then confirm the upgrade again.`, 402);
     }
+    // Stripe repeats the first answer for a repeated key, also when the plan has changed since.
+    if ((await readPlanSubscription(card.id, deps.stripe)).item?.price?.id !== card.price)
+      throw new SponsorshipError('The plan changed while this was confirmed. Reload the page and check it.', 409);
   }
   await deps.store.log(s.id, 'upgrade_settled', actor, { base, key, generation, outcome: 'applied' });
   return dropped;

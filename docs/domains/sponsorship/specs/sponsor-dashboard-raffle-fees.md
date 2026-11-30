@@ -33,7 +33,7 @@ Facts from the code at the time of writing:
 - **Payment links** belong to the sponsorship: `createPaymentLink` stores one link id on the sponsor row and closes the earlier one (`apps/web/src/server/sponsor-stripe.ts`).
 - **Webhook routing:** the sponsorship part handles `checkout.session.completed` when the metadata `source` is `zurichjs.com/partners` or when the session came from a payment link, and looks the sponsor up by that link (`apps/web/src/server/sponsor-webhook.ts`). A raffle payment must therefore carry its own `source` and its own link record, or it could start a sponsorship.
 - **The sponsorship agreement** (`apps/web/src/pages/partners/agreement.astro`, approved 18th November 2026) says ZurichJS does not give attendee data for a sponsorship, and that a sponsor organises and pays for its own opt-ins, such as a raffle, and is responsible for that data. A raffle that ZurichJS runs, and contact sharing by ZurichJS, need a new agreement version. That is the owner's decision.
-- **The privacy policy** (`apps/web/src/content/policies/privacy-policy.md`) covers event and membership data. It does not describe raffle entries, sharing with a named sponsor, or raffle retention. The legal pages are owner-only.
+- **The privacy policy** (`apps/web/src/content/policies/privacy-policy.md`) covers event and membership data. It describes raffle entries and their retention (owner, 30th November 2026), not sharing with a named sponsor. The legal pages are owner-only.
 - **No raffle code exists.** A search for "raffle" and "giveaway" finds only the agreement text above.
 
 ## Defaults until the owner decides otherwise
@@ -161,6 +161,5 @@ Relative sizes, not dates. Each step is its own PR, in this order, because later
 - **Tariff and surcharge policy:** the rates per payment method, and whether a surcharge is allowed for each method under Swiss rules and the card and Stripe terms.
 - **Eligibility beyond the default:** whether every tier can buy a raffle, and whether a paid raffle goes ahead after its sponsorship ends.
 - **Host meetups:** which meetups can host a raffle, and whether one meetup can have more than one.
-- **Legal text:** the raffle rules, the raffle notice, the retention period, the recipient policy, a data-use agreement with sponsors, and transfers to sponsors outside Switzerland.
-- **The agreement:** a new version that allows ZurichJS-run raffles and contact sharing.
-- **Presence:** whether the winner must be at the meetup, and the redraw timing.
+- **Legal text:** the raffle notice, the recipient policy, a data-use agreement with sponsors, and transfers to sponsors outside Switzerland.
+- **The agreement:** a new version that allows contact sharing. ZurichJS-run raffles have their own terms, and the agreement stays in force ([Raffle add-ons](/domains/sponsorship/raffles.md)).

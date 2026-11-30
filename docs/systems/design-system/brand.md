@@ -3,7 +3,7 @@ type: Reference
 title: Brand rules
 description: The binding ZurichJS brand rules in detail, with the colour roles; changing any of them needs the owner.
 tags: [design-system, brand, binding]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-11-30T00:00:00Z'
 ---
 
 # Brand rules
@@ -41,7 +41,7 @@ These rules are binding. Changing any of them needs the owner's approval. The ru
 - **Surfaces on black** use `ink` and `ink-2`. **Supporting light surfaces** use `grey` and `grey-soft`.
 - **Text colours:** `ink-2` for secondary text on white, `grey-text` for hints, and `grey-light` for secondary text on black.
 - **Errors** use `danger`, with `danger-soft` as the background, and only for errors (owner, 3rd November 2026). Never signal an error by colour alone: always add a message.
-- **Success** uses `success` (text) and `success-soft` (panel background): confirmations after a form is sent or an action is done, nothing else (owner, 3rd November 2026).
+- **Success** uses `success` (text) and `success-soft` (panel background): confirmations after a form is sent or an action is done (owner, 3rd November 2026), and an account whose status is in order (`StatusBanner`; owner, 30th November 2026). Nothing else.
 - **Social links** use one scheme everywhere: white or outlined, with each network's mark in the text colour (black on white, white on black), never its brand colours.
 
 ## Related concepts

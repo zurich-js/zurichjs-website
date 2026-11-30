@@ -34,6 +34,8 @@ const PAGES = [
   '/membership/account',
   '/partners/account',
   '/partners/agreement',
+  '/partners/raffle-terms',
+  '/raffle/rules',
 ];
 
 const axe = async (page: Page) => {

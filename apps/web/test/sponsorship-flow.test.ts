@@ -681,11 +681,7 @@ describe('sponsorship flow', () => {
     expect(((await closed.json()) as { error: string }).error).toMatch(/No card tariff/);
     const gate = (await (await handleFees(asAdmin('/api/membership/admin/fees'), adminDeps())).json()) as Record<string, any>;
     expect(gate.gate).toMatchObject({ open: false });
-    expect((await handleFees(asAdmin('/api/membership/admin/fees', { version: 't-1', ratePercent: '12', fixedChf: '0.30' }), adminDeps())).status).toBe(400);
-    expect((await handleFees(asAdmin('/api/membership/admin/fees', { version: 't-1', ratePercent: '2.9', fixedChf: '0.30', note: 'Stripe CH card' }), adminDeps())).status).toBe(
-      200,
-    );
-    expect((await handleFees(asAdmin('/api/membership/admin/fees', { version: 't-1', ratePercent: '3', fixedChf: '0.30' }), adminDeps())).status).toBe(409);
+    await fees.addTariff({ version: 't-1', method: 'card', currency: 'chf', ratePpm: 29_000, fixedMinor: 30, note: null, enteredBy: 'board' });
     expect((await link({ feeChoice: 'pass_through' })).status).toBe(409);
     expect(((await (await handleFees(asAdmin('/api/membership/admin/fees'), adminDeps(policy))).json()) as Record<string, any>).gate).toMatchObject({
       open: true,

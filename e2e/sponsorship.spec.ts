@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { SPONSOR_POLICY } from '../apps/web/src/server/sponsor-policy.ts';
 import { AGREEMENT } from '../packages/sponsorship/src/agreement.ts';
 import { CYCLES, TIERS, feeLabel } from '../packages/sponsorship/src/tiers.ts';
 
@@ -227,7 +228,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
       await route.fulfill({ json: { status: true } });
     });
     await page.goto(ACCOUNT);
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in to see your sponsorship' })).toBeVisible();
     const email = page.getByLabel('Work email');
     const submit = page.getByRole('button', { name: 'Email me a sign-in link' });
 
@@ -254,7 +255,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
       await route.fulfill({ json: { ok: true, checked: true, meetups: [] } });
     });
     await page.goto(ACCOUNT);
-    const status = page.getByRole('region', { name: 'Meetups you sponsor' }).getByRole('status');
+    const status = page.getByRole('region', { name: 'Meetups', exact: true }).getByRole('status');
     await expect(status).toHaveText('Loading your meetups…');
     const original = await status.elementHandle();
     release();
@@ -280,7 +281,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
           }),
     );
     await page.goto(ACCOUNT);
-    const section = page.getByRole('region', { name: 'Meetups you sponsor' });
+    const section = page.getByRole('region', { name: 'Meetups', exact: true });
     await expect(section.getByText('We couldn’t load your meetups right now.')).toBeVisible();
     // The rest of the account still shows.
     await expect(page.getByText(`Signed in as ${EMAIL}`)).toBeVisible();
@@ -358,7 +359,8 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await submit.click();
 
     // The (stubbed) Stripe page sends them back without paying.
-    await expect(page.getByText('Payment not completed. Nothing was charged.')).toBeVisible();
+    const failed = page.getByRole('region', { name: 'Your payment did not go through' });
+    await expect(failed.getByRole('alert')).toContainText('Nothing was charged.');
     expect(sent).toEqual([
       {
         companyName: 'Acme AG',
@@ -388,13 +390,17 @@ test.describe('the sponsorship page (/partners/account)', () => {
     });
     await page.goto(ACCOUNT);
 
-    const card = page.getByRole('region', { name: 'Acme AG' });
-    await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
-    const row = (term: string) => card.locator('dl > div', { has: page.locator('dt', { hasText: new RegExp(`^${term}$`) }) }).locator('dd');
-    await expect(row('Tier')).toHaveText('Community Friend');
-    await expect(row('Fee')).toHaveText('CHF 3’000 a year');
+    const card = page.getByRole('region', { name: 'Overview' });
+    const active = page.getByRole('region', { name: 'Your sponsorship is active' });
+    await expect(active.getByText('Paid through 1st November 2027.')).toBeVisible();
+    const row = (term: string, group = card) => group.locator('dl > div', { has: page.locator('dt', { hasText: new RegExp(`^${term}$`) }) }).locator('dd');
+    await expect(row('Company')).toHaveText('Acme AG');
+    await expect(row('Plan')).toHaveText('Community Friend');
+    await expect(row('Price')).toHaveText('CHF 3’000 a year');
     await expect(row('How often you pay')).toHaveText('Yearly');
-    await expect(row('Payment')).toHaveText('By card');
+    const payments = page.getByRole('region', { name: 'Payments' });
+    await expect(row('How you pay', payments)).toHaveText('By card');
+    await expect(row('Paid through', payments)).toHaveText('1st November 2027');
     await expect(card.getByRole('button', { name: 'Change tier or how often you pay' })).toBeVisible();
 
     const end = page.getByRole('region', { name: 'End sponsorship' });
@@ -413,18 +419,17 @@ test.describe('the sponsorship page (/partners/account)', () => {
     // Nothing is lost: the form is still open and ticked, and the sponsorship still shows as active.
     await expect(tick).toBeChecked();
     await expect(confirm).toBeEnabled();
-    await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
+    await expect(active.getByText('Paid through 1st November 2027.')).toBeVisible();
 
     await page.reload();
-    await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
+    await expect(active.getByText('Paid through 1st November 2027.')).toBeVisible();
     await end.getByRole('button', { name: 'End sponsorship' }).click();
     await tick.check();
     fail = false;
     await confirm.click();
     await expect(end.getByRole('status')).toHaveText('Done. Your sponsorship ends after 1st November 2027. Nothing more is charged, and you can keep it until then.');
     await expect(end.getByRole('alert')).toHaveCount(0);
-    await expect(card.getByText('Ending on 1st November 2027')).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Keep the sponsorship' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Your sponsorship ends on 1st November 2027' }).getByRole('button', { name: 'Keep the sponsorship' })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Change tier or how often you pay' })).toHaveCount(0);
     const signed = { confirm: true, agreementVersion: AGREEMENT.version };
     expect(sent).toEqual([signed, signed]);
@@ -446,7 +451,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
       return route.fulfill({ json: { ok: true } });
     });
     await page.goto(ACCOUNT);
-    const card = page.getByRole('region', { name: 'Acme AG' });
+    const card = page.getByRole('region', { name: 'Overview' });
     await card.getByRole('button', { name: 'Change tier or how often you pay' }).click();
     const form = page.locator('#panel-change');
     await form.getByRole('radio', { name: 'Monthly' }).check();
@@ -501,7 +506,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await confirm();
     await expect(panel.getByRole('alert')).toHaveText('The payment was not confirmed.');
     await expect(panel.getByRole('status')).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Acme AG' })).toContainText('Community Friend');
+    await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Community Friend');
     for (const tick of await panel.getByRole('checkbox').all()) await tick.check();
     await submit.press('Enter');
     await expect(page.getByText(/Your sponsorship is now Community Builder, CHF 1’442.13 a quarter/)).toBeVisible();
@@ -523,13 +528,55 @@ test.describe('the sponsorship page (/partners/account)', () => {
     const notice = page.getByRole('alert').filter({ hasText: 'This offer expired. Ask the board for a new one.' });
     await expect(notice).toBeFocused();
     await expect(panel).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Acme AG' })).toContainText('Community Friend');
+    await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Community Friend');
     await expect(page).toHaveURL(new RegExp(ACCOUNT + '$'));
+  });
+
+  test('a raffle offer links the raffle terms the sponsor accepts', async ({ page }) => {
+    await mockMe(page, () => ({ ...me(sponsor()), rafflesShown: true }));
+    const terms = { open: true, ...SPONSOR_POLICY.raffleTerms };
+    await page.route('**/api/sponsorship/raffles', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          eligible: true,
+          reason: null,
+          terms,
+          raffles: [
+            {
+              id: 'r-1',
+              eventTitle: 'ZurichJS Meetup December',
+              eventDateLabel: '9th December 2026',
+              prize: 'Mechanical keyboard',
+              quantity: 1,
+              fulfilment: 'zurichjs',
+              stage: 'offered',
+              stageLabel: 'Offered, waiting for you',
+              funding: 'unpaid',
+              termsVersion: terms.version,
+              accepted: false,
+              quote: { id: 'q-1', base: 'CHF 500.00', surcharge: null, total: 'CHF 500.00' },
+              payUrl: null,
+              reason: null,
+              entries: null,
+              shares: [],
+              deletionTasks: [],
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(ACCOUNT);
+    const offer = page.locator('#raffle-r-1');
+    await expect(offer.getByRole('link', { name: 'raffle terms' })).toHaveAttribute('href', terms.url);
+    await expect(offer.getByText('(version 2026-11-30)')).toBeVisible();
+    await expect(offer.getByRole('button', { name: 'Accept the offer' })).toBeDisabled();
+    expect(await axe(page)).toEqual([]);
   });
 
   test('retrying the raffle meetup list preserves the proposal', async ({ page }) => {
     let reads = 0;
-    await mockMe(page, () => me(sponsor()));
+    await mockMe(page, () => ({ ...me(sponsor()), rafflesShown: true }));
     await page.route('**/api/sponsorship/raffles', (route) => route.fulfill({ json: { ok: true, eligible: true, raffles: [], terms: { open: true } } }));
     await page.route('**/api/sponsorship/meetups', (route) =>
       ++reads === 1
@@ -588,15 +635,16 @@ test.describe('the sponsorship page (/partners/account)', () => {
       await route.fulfill({ json: { ok: true, sponsor: current } });
     });
     await page.goto(ACCOUNT);
-    const card = page.getByRole('region', { name: 'Acme AG' });
-    await expect(card.getByText('Ending on 1st November 2027')).toBeVisible();
+    const ending = page.getByRole('region', { name: 'Your sponsorship ends on 1st November 2027' });
+    await expect(ending).toBeVisible();
     // Nothing to end twice.
     await expect(page.getByRole('heading', { name: 'End sponsorship' })).toHaveCount(0);
 
-    await card.getByRole('button', { name: 'Keep the sponsorship' }).click();
-    await expect(card.getByRole('status')).toHaveText('Done. Your sponsorship continues as before, and it renews as usual.');
-    await expect(card.getByText('Active, paid through 1st November 2027')).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Keep the sponsorship' })).toHaveCount(0);
+    await ending.getByRole('button', { name: 'Keep the sponsorship' }).click();
+    const done = page.getByRole('status').filter({ hasText: 'Done. Your sponsorship continues as before, and it renews as usual.' });
+    await expect(done).toBeFocused();
+    await expect(page.getByRole('region', { name: 'Your sponsorship is active' })).toContainText('Paid through 1st November 2027');
+    await expect(page.getByRole('button', { name: 'Keep the sponsorship' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'End sponsorship' })).toBeVisible();
     expect(undone).toBe(1);
   });
@@ -604,8 +652,352 @@ test.describe('the sponsorship page (/partners/account)', () => {
   test('the signed-in page has no axe violations', async ({ page }) => {
     await mockMe(page, () => me(sponsor()));
     await page.goto(ACCOUNT);
-    await expect(page.getByRole('heading', { name: 'Agreements and contracts' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible();
     expect(await axe(page)).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ the status of a sponsorship */
+
+const PENDING = { status: 'pending', statusLabel: 'waiting for payment', startedAt: null, paidUntil: null, paidThrough: null, hasStripeCustomer: false, hasSubscription: false };
+const INVITED = { ...PENDING, source: 'invited', billingAddress: null };
+const TRANSFER = { paymentMode: 'manual', paymentLabel: 'By bank transfer to ZurichJS', hasStripeCustomer: false, hasSubscription: false };
+const BUNDLE = {
+  ...INVITED,
+  cycle: 'once',
+  cycleLabel: 'One-time',
+  hasContract: true,
+  pricePerMeetup: 375,
+  feeLabel: 'CHF 750 for 2 meetups (CHF 375 each)',
+  meetups: [
+    { eventId: 'a', title: 'December meetup', date: '2026-12-10' },
+    { eventId: 'b', title: 'January meetup', date: '2027-01-13' },
+  ],
+};
+const quote = (over: Record<string, unknown> = {}) => ({
+  id: 'q',
+  purpose: 'Community Friend for 2 meetups',
+  plan: null,
+  interval: null,
+  per: null,
+  feeChoice: 'pass_through',
+  base: 'CHF 750.00',
+  surcharge: 'CHF 22.65',
+  total: 'CHF 772.65',
+  ...over,
+});
+const yearly = quote({ interval: 'year', per: 'a year', base: 'CHF 3’000.00', surcharge: 'CHF 90.00', total: 'CHF 3’090.00' });
+const LOGO = { id: 'l', filename: 'acme.svg', contentType: 'image/svg+xml', bytes: 90, uploadedBy: EMAIL, uploadedAt: '2026-11-03T10:00:00Z' };
+/** An account with its logo, so that nothing but the state under test asks for something. */
+const withLogo = (s: Record<string, unknown> | null, over: Record<string, unknown> = {}) => ({ ...me(s && sponsor(s)), logos: s ? [LOGO] : [], ...over });
+
+type Status = { state: string; data: unknown; search?: string; code?: number; tone: string; title: string; action?: string; role?: 'link' | 'button' };
+const STATUSES: Status[] = [
+  {
+    state: 'checkout cancelled',
+    data: withLogo(PENDING),
+    search: '?checkout=cancelled',
+    tone: 'danger',
+    title: 'Your payment did not go through',
+    action: 'Pay CHF 3’000 by card',
+    role: 'link',
+  },
+  { state: 'card payment failed', data: withLogo({ status: 'past_due' }), tone: 'danger', title: 'Your payment failed', action: 'Update your card', role: 'button' },
+  { state: 'bank transfer overdue', data: withLogo({ ...TRANSFER, status: 'past_due' }), tone: 'danger', title: 'Your payment is overdue', action: 'Email us', role: 'link' },
+  {
+    state: 'payment link ready',
+    data: withLogo(BUNDLE, { offer: { quote: quote(), payUrl: 'https://pay.example/1', preparing: false } }),
+    tone: 'action',
+    title: 'Payment needed',
+    action: 'Pay CHF 772.65 by card',
+    role: 'link',
+  },
+  {
+    state: 'payment link being prepared',
+    data: withLogo(BUNDLE, { offer: { quote: quote(), payUrl: null, preparing: true } }),
+    tone: 'waiting',
+    title: 'We are preparing your payment link',
+  },
+  {
+    state: 'invited, nothing signed',
+    data: withLogo(INVITED, { signedCurrent: false, signer: null }),
+    tone: 'action',
+    title: 'Finish setting up: sign and pay',
+    action: 'Go to sign and pay',
+    role: 'link',
+  },
+  { state: 'invited, contract on file', data: withLogo({ ...INVITED, hasContract: true }), tone: 'action', title: 'Finish setting up: pay', action: 'Go to payment', role: 'link' },
+  {
+    state: 'a plan to confirm',
+    data: withLogo({}),
+    search: '?change=builder-yearly',
+    tone: 'action',
+    title: 'Please confirm your new plan',
+    action: 'Review the new plan',
+    role: 'link',
+  },
+  {
+    state: 'the end to confirm',
+    data: withLogo({}),
+    search: '?change=end',
+    tone: 'action',
+    title: 'Please confirm the end of your sponsorship',
+    action: 'Review the end',
+    role: 'link',
+  },
+  {
+    state: 'a fee to confirm',
+    data: withLogo({}, { fees: { inForce: null, toConfirm: yearly } }),
+    tone: 'action',
+    title: 'Please confirm your new fee',
+    action: 'Review the new fee',
+    role: 'link',
+  },
+  {
+    state: 'ending',
+    data: withLogo({ status: 'ending', endsAt: '2027-11-02', lastDay: '2027-11-01' }),
+    tone: 'action',
+    title: 'Your sponsorship ends on 1st November 2027',
+    action: 'Keep the sponsorship',
+    role: 'button',
+  },
+  {
+    state: 'adding a card cancelled',
+    data: withLogo(TRANSFER),
+    search: '?checkout=cancelled',
+    tone: 'action',
+    title: 'Your card was not added',
+    action: 'Add a card',
+    role: 'button',
+  },
+  {
+    state: 'paid time ending, by transfer',
+    data: withLogo({ ...TRANSFER, paidUntil: '2026-12-10', paidThrough: '2026-12-09' }),
+    tone: 'action',
+    title: 'Your paid time ends on 9th December 2026',
+    action: 'Add a card',
+    role: 'button',
+  },
+  {
+    state: 'active, a change scheduled',
+    data: withLogo({}, { pendingChange: { tier: 'builder', cycle: 'yearly', from: '2027-11-02' } }),
+    tone: 'good',
+    title: 'Your sponsorship is active',
+  },
+  { state: 'active, no logo', data: withLogo({}, { logos: [] }), tone: 'good', title: 'Your sponsorship is active', action: 'Add your logo', role: 'link' },
+  { state: 'active', data: withLogo({}), tone: 'good', title: 'Your sponsorship is active' },
+  { state: 'active, one-time', data: withLogo({ ...BUNDLE, status: 'active', hasStripeCustomer: true }), tone: 'good', title: 'Your sponsorship is active' },
+  {
+    state: 'ended',
+    data: withLogo({ status: 'ended', endedReason: 'cancelled', lastDay: '2026-10-31' }),
+    tone: 'neutral',
+    title: 'Your sponsorship ended on 31st October 2026',
+    action: 'Sponsor again',
+    role: 'button',
+  },
+  {
+    state: 'ended by ZurichJS',
+    data: withLogo({ status: 'ended', endedReason: 'terminated' }),
+    tone: 'neutral',
+    title: 'Your sponsorship has ended',
+    action: 'Email us',
+    role: 'link',
+  },
+  {
+    state: 'invited by a colleague',
+    data: withLogo(null, { invitation: { company: 'Acme AG', tierName: 'Community Friend' } }),
+    tone: 'action',
+    title: 'Join Acme AG’s sponsorship',
+    action: 'Join',
+    role: 'button',
+  },
+  { state: 'no sponsorship yet', data: withLogo(null), tone: 'action', title: 'You have no sponsorship yet', action: 'Choose a plan', role: 'link' },
+  { state: 'payment being confirmed', data: withLogo(PENDING), search: '?checkout=done', tone: 'waiting', title: 'Your payment is being confirmed' },
+  { state: 'signed out', data: { ok: false }, code: 401, tone: 'neutral', title: 'Sign in to see your sponsorship' },
+  { state: 'signed out, an expired link', data: { ok: false }, code: 401, search: '?link=invalid', tone: 'danger', title: 'That sign-in link no longer works' },
+  { state: 'not loaded', data: { ok: false, error: 'Try later.' }, code: 502, tone: 'danger', title: 'Your sponsorship did not load', action: 'Try again', role: 'button' },
+  { state: 'not available', data: { ok: false }, code: 503, tone: 'neutral', title: 'Not available yet' },
+];
+
+test.describe('the status on the sponsorship page', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/sponsorship/coverage', (r) => r.fulfill({ json: { ok: true, once: false, checked: true, meetups: [] } }));
+    await page.route('**/api/sponsorship/meetups', (r) => r.fulfill({ json: { ok: true, meetups: [] } }));
+    await page.route('**/api/sponsorship/logo/*', (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
+  });
+
+  for (const { state, data, search = '', code = 200, tone, title, action, role } of STATUSES) {
+    test(`${state}: “${title}” comes first, with one action, on the first screen`, async ({ page }) => {
+      await page.route('**/api/sponsorship/me', (r) => r.fulfill({ status: code, json: data }));
+      const status = page.locator('[data-status]');
+      for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 1280, height: 800 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page.goto(ACCOUNT + search);
+        await expect(status).toHaveAttribute('data-status', tone);
+        await expect(status.getByRole('heading', { level: 2 })).toHaveText(title);
+        // The whole status with its action, without scrolling, before anything else on the page.
+        await expect(status).toBeInViewport({ ratio: 1 });
+        expect(await page.evaluate(() => scrollY)).toBe(0);
+        expect(await page.locator('#sponsor-account h2').first().textContent()).toBe(title);
+        if (action && role) {
+          await expect(status.getByRole(role, { name: action, exact: true })).toBeInViewport({ ratio: 1 });
+          // Not offered twice.
+          await expect(
+            page
+              .locator('main')
+              .getByRole('button', { name: action, exact: true })
+              .or(page.locator('main').getByRole('link', { name: action, exact: true })),
+          ).toHaveCount(1);
+        } else {
+          await expect(status.locator('button')).toHaveCount(0);
+        }
+        // The yellow button is the one action of a status that waits for them.
+        const yellow = await page
+          .locator('main a, main button')
+          .evaluateAll((all) => all.filter((e) => getComputedStyle(e).backgroundColor === 'rgb(241, 226, 113)').map((e) => e.textContent));
+        expect(yellow).toEqual(tone === 'action' ? [action] : []);
+      }
+      expect(await axe(page)).toEqual([]);
+      for (const width of [390, 768, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      }
+    });
+  }
+
+  const open = async (page: Page, data: unknown, search = '') => {
+    await mockMe(page, () => data);
+    await page.goto(ACCOUNT + search);
+  };
+  const status = (page: Page) => page.locator('[data-status]');
+
+  test('the action leads where it says: the payment link, the card page, the form, the review, the logo', async ({ page }) => {
+    await open(page, withLogo(BUNDLE, { offer: { quote: quote(), payUrl: 'https://pay.example/1', preparing: false } }));
+    await expect(status(page).getByRole('link')).toHaveAttribute('href', 'https://pay.example/1');
+    await expect(page.getByRole('region', { name: 'Your offer' })).toContainText('CHF 772.65');
+    await expect(page.locator('#start form')).toHaveCount(0);
+
+    await page.route('**/api/sponsorship/portal', (r) => r.fulfill({ status: 503, json: { ok: false, error: 'Card and receipts are not available right now.' } }));
+    await open(page, withLogo({ status: 'past_due' }));
+    await status(page).getByRole('button', { name: 'Update your card' }).press('Enter');
+    await expect(page.getByRole('alert')).toHaveText('Card and receipts are not available right now.');
+    await expect(status(page).getByRole('button', { name: 'Update your card' })).toBeEnabled();
+    // The email about a failed payment says to look for "Card and receipts".
+    await expect(page.getByRole('heading', { name: 'Card and receipts' })).toBeVisible();
+
+    for (const [data, search, heading] of [
+      [withLogo(INVITED, { signedCurrent: false }), '', 'Set up your sponsorship'],
+      [withLogo({}), '?change=builder-yearly', 'Change tier or how often you pay'],
+      [withLogo({}), '?change=end', 'End sponsorship'],
+      [withLogo({}, { fees: { inForce: null, toConfirm: yearly } }), '', 'Processing fee to confirm'],
+      [withLogo(TRANSFER), '?checkout=cancelled', 'Add a card'],
+      [withLogo({ ...TRANSFER, paidUntil: '2026-12-10' }), '', 'Add a card'],
+      [withLogo({ status: 'ended', endedReason: 'cancelled' }), '', 'Sponsor again'],
+      [withLogo({}, { logos: [] }), '', 'Logo'],
+    ] as const) {
+      await page.goto('about:blank');
+      await open(page, data, search);
+      await status(page).getByRole('link').or(status(page).getByRole('button')).press('Enter');
+      await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeFocused();
+      await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeInViewport();
+    }
+    await expect(page.getByLabel('Upload your logo')).toBeVisible();
+  });
+
+  test('the steps of a sponsorship being set up follow what is done, and the form is grouped by them', async ({ page }) => {
+    await open(page, withLogo(INVITED, { signedCurrent: false, signer: null, logos: [] }));
+    const steps = page.getByRole('list', { name: 'Steps' }).getByRole('listitem');
+    await expect(steps).toHaveText(['1. PlanDone', '2. Company and billingNow', '3. Sign the agreementLater', '4. PayLater', '5. Add your logoLater']);
+    await expect(page.locator('[aria-current="step"]')).toHaveText('2. Company and billingNow');
+    await expect(page.locator('form legend').filter({ hasText: /^\d\./ })).toHaveText(['1. Plan', '2. Company and billing', '3. Sign the agreement', '4. Pay']);
+    // The menu of the page has no payments yet, and nothing to end.
+    const contents = page.getByRole('navigation', { name: 'On this page' });
+    await expect(contents.locator('a[href="#h-payments"], a[href="#h-end"]')).toHaveCount(0);
+
+    await page.goto('about:blank');
+    await open(page, withLogo(PENDING, { logos: [] }));
+    await expect(steps).toHaveText(['1. PlanDone', '2. Company and billingDone', '3. Sign the agreementDone', '4. PayNow', '5. Add your logoLater']);
+    await expect(page.getByRole('group', { name: '4. Pay' }).getByRole('checkbox', { name: /^Confirm as Ana Muster/ })).toBeVisible();
+  });
+
+  test('the contents lead to every section by keyboard and say where you are', async ({ page, isMobile }) => {
+    await open(page, withLogo({ status: 'past_due' }, { logos: [] }));
+    const contents = page.getByRole('navigation', { name: 'On this page' });
+    const names = ['Overview', 'Payments', 'Meetups', 'Logo', 'People', 'Documents', 'End sponsorship'];
+    if (isMobile) {
+      const button = contents.getByRole('button', { name: 'On this page' });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await expect(contents.getByRole('menuitem')).toHaveText([
+        'Overview',
+        'Payments: Action needed',
+        'Meetups',
+        'Logo: Missing',
+        'People: 1 person',
+        'Documents',
+        'End sponsorship',
+      ]);
+      await expect(contents.getByRole('menuitem').first()).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(button).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(contents.getByRole('menuitem').first()).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeFocused();
+    } else {
+      await expect(contents.getByRole('link')).toHaveText(['Overview', 'PaymentsAction needed', 'Meetups', 'LogoMissing', 'People1 person', 'Documents', 'End sponsorship']);
+      for (const [i, name] of names.entries()) {
+        const link = contents.getByRole('link').nth(i);
+        await link.focus();
+        await page.keyboard.press('Enter');
+        const heading = page.getByRole('heading', { name, exact: true });
+        await expect(heading).toBeFocused();
+        await expect(heading).toBeInViewport();
+        // Below the sticky header, not under it.
+        expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(80);
+        await expect(contents.locator('[aria-current="location"]')).toHaveText(new RegExp(`^${name}`));
+        // The list stays in view.
+        await expect(link).toBeInViewport({ ratio: 1 });
+      }
+      await page.evaluate(() => scrollTo(0, 0));
+      await expect(contents.locator('[aria-current="location"]')).toHaveText('Overview');
+      // It scrolls with the page on its own, without a key or a click.
+      await page.getByRole('heading', { name: 'People', exact: true }).evaluate((h) => scrollTo(0, h.getBoundingClientRect().top + scrollY - 100));
+      await expect(contents.locator('[aria-current="location"]')).toHaveText(/^People/);
+    }
+  });
+
+  test('raffles show and load only when the board set them up', async ({ page }) => {
+    let reads = 0;
+    await page.route('**/api/sponsorship/raffles', (r) => {
+      reads++;
+      return r.fulfill({ json: { ok: true, eligible: true, raffles: [], terms: { open: true } } });
+    });
+    const meetups = [{ eventId: 'e', title: 'December meetup', date: '2026-12-10', state: 'upcoming', url: null, raffles: [{ id: 'r', prize: 'Keyboard' }] }];
+    await page.route('**/api/sponsorship/coverage', (r) => r.fulfill({ json: { ok: true, once: false, checked: true, meetups } }));
+    for (const rafflesShown of [undefined, false, 'true', 1]) {
+      await page.goto('about:blank');
+      await open(page, withLogo({}, { rafflesShown }));
+      await expect(page.getByRole('region', { name: 'Meetups', exact: true }).getByText('December meetup')).toBeVisible();
+      await expect(page.locator('main')).not.toContainText(/raffle/i);
+    }
+    expect(reads).toBe(0);
+    await page.goto('about:blank');
+    await open(page, withLogo({}, { rafflesShown: true }));
+    await expect(page.getByRole('region', { name: 'Raffle add-ons' }).getByRole('button', { name: 'Propose a raffle' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Meetups and raffles' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Raffle: Keyboard' })).toBeVisible();
+    expect(reads).toBe(1);
+    expect(await axe(page)).toEqual([]);
+    // Not before the sponsorship has started.
+    await page.goto('about:blank');
+    await open(page, withLogo(INVITED, { rafflesShown: true }));
+    await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    expect(reads).toBe(1);
   });
 });
 
@@ -1475,6 +1867,36 @@ test('the sponsorship agreement: one h1, every tier with the fees of the fees mo
   await expect(tiers.filter({ hasText: 'Community Champion' })).toContainText('CHF 750 a month, CHF 2’100 a quarter, CHF 7’500 a year, CHF 1’000 for one meetup.');
 });
 
+const RAFFLE_PAGES = [
+  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'The total in the offer is what the sponsor pays'],
+  [
+    'Raffle rules',
+    SPONSOR_POLICY.raffleRules.url,
+    ['privacy policy', '/policies/privacy-policy#raffle-entries'],
+    '90 days after the prize is delivered or the raffle is cancelled',
+  ],
+] as const;
+for (const [title, url, [linkText, href], text] of RAFFLE_PAGES)
+  test(`${title}: one h1, the approved version, not indexed, no horizontal scroll, no axe violations`, async ({ page }) => {
+    const path = new URL(url).pathname;
+    expect((await page.goto(path))?.status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', url);
+    await expect(page.getByText('Version of 30th November 2026.')).toBeVisible();
+    const main = page.getByRole('main');
+    await expect(main).toContainText(text);
+    await expect(main.locator(`a[href="${href}"]`)).toHaveText(new RegExp(`^${linkText}$`, 'i'));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(await axe(page)).toEqual([]);
+  });
+
+test('the privacy policy covers raffle entries, where the raffle rules link to it', async ({ page }) => {
+  await page.goto('/policies/privacy-policy#raffle-entries');
+  await expect(page.getByRole('heading', { name: 'Raffle Entries', exact: true })).toBeInViewport();
+  expect(await axe(page)).toEqual([]);
+});
+
 test('a raffle entry page: entering needs a name, an email and the rules; the answer never says whether the email entered before; no axe violations', async ({ page }) => {
   const sent: Record<string, unknown>[] = [];
   await page.route('**/api/raffle/info?*', (route) =>
@@ -1490,7 +1912,7 @@ test('a raffle entry page: entering needs a name, an email and the rules; the an
           sponsorName: 'Acme AG',
           state: 'open',
           closesAt: '2026-12-09T19:30:00.000Z',
-          rulesUrl: 'https://zurichjs.com/raffle-rules',
+          rulesUrl: SPONSOR_POLICY.raffleRules.url,
           winningCodes: [],
         },
       },
@@ -1503,6 +1925,7 @@ test('a raffle entry page: entering needs a name, an email and the rules; the an
   await page.goto('/raffle?r=r-1');
   await expect(page.getByRole('heading', { name: 'Mechanical keyboard' })).toBeVisible();
   await expect(page.getByText('Raffle supported by Acme AG.')).toBeVisible();
+  await expect(page.locator(`a[href="${SPONSOR_POLICY.raffleRules.url}"]`)).toHaveText(['Raffle rules', 'raffle rules']);
   const submit = page.getByRole('button', { name: 'Enter', exact: true });
   await submit.click();
   await expect(page.getByText('Accept the raffle rules to enter.', { exact: true })).toBeVisible();

@@ -238,4 +238,13 @@ None.
 
 - The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
 - Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
+- The privacy policy covers raffle entries, and winners are normally drawn in person at the meetup.
 - Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it. ZurichJS charges no surcharge of its own. An immediate upgrade prorates the passed-on fee with the base.
+
+## The sponsor account opens with its status (owner, 30th November 2026)
+
+- `/partners/account` opens with a status banner: the state of the sponsorship and the one thing to do, with colour codes and clear separation, and contents beside the groups. A failed payment or a payment that is needed was hard to see.
+- Success colours (`success`, `success-soft`) may mark an account in order, for account status only. Before, green was only for confirmations.
+- Its opening is short: the least height of an opening does not apply to this page, so the status is on the first screen.
+- Raffles do not show to a sponsor unless the board set them up for that sponsor.
+- Layout: one page with a sticky contents list, not tabs. Two prototypes were compared in three states at 390 and 1280 px: the status reads the same in both, but tabs cut off four or five of seven section names on a phone and hide the billing details from scrolling and page search.

@@ -74,7 +74,7 @@ export function Raffles({ contactEmail, onSignedOut }: { contactEmail: string; o
 
   return (
     <section aria-labelledby="h-raffles" aria-busy={!data && !error} class={cardClass('outline', 'lg')}>
-      <Heading id="h-raffles" size="subsection" focus class="scroll-mt-header">
+      <Heading as="h3" id="h-raffles" size="card" focus class="scroll-mt-header">
         Raffle add-ons
       </Heading>
       <p class={body}>
@@ -249,7 +249,7 @@ function RaffleItem({ r, terms, onSignedOut, onChanged }: { r: SponsorRaffle; te
         ))}
       {r.payUrl && r.accepted && (
         <div>
-          <a class={buttonClass({ variant: 'cta' })} href={r.payUrl} rel="noopener">
+          <a class={buttonClass({ variant: 'primary' })} href={r.payUrl} rel="noopener">
             Pay {q?.total} by card
           </a>
         </div>
@@ -318,7 +318,7 @@ function Propose({ onSignedOut, onCancel, onDone }: { onSignedOut: () => void; o
 
   return (
     <form class="flex flex-col gap-4" noValidate onSubmit={submit}>
-      <Heading as="h3" size="card">
+      <Heading as="h4" size="card">
         Propose a raffle
       </Heading>
       <SelectField

@@ -40,7 +40,7 @@ A sponsor the board set up, whose sponsorship is `active`, or `ending` and still
 
 ## The raffle terms gate
 
-The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. They are approved in code: `raffleTerms` in `apps/web/src/server/sponsor-policy.ts`, a version and the URL where sponsors read it. While it is null, sponsors can propose and the board can review, but nothing can be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer.
+The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. They are approved in code: `raffleTerms` in `apps/web/src/server/sponsor-policy.ts`, a version and the URL where sponsors read it (`/partners/raffle-terms`, `apps/web/src/pages/partners/raffle-terms.astro`). If it were null, sponsors could propose and the board could review, but nothing could be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer.
 
 ## Stages and funding
 
@@ -77,7 +77,7 @@ Cancelling or pausing a raffle with money in flags it `refund_review`. The board
 
 ## Entering
 
-- **The entrant rules gate:** entries open only under an entrant rules version the owner approved and published (`raffleRules` in `apps/web/src/server/sponsor-policy.ts`). Opening freezes on the raffle the rules version and URL, the closing time (by the end of the meetup day), the prize and the meetup; the database refuses later changes to them.
+- **The entrant rules gate:** entries open only under an entrant rules version the owner approved and published (`raffleRules` in `apps/web/src/server/sponsor-policy.ts`; the page is `/raffle/rules`, `apps/web/src/pages/raffle/rules.astro`). Opening freezes on the raffle the rules version and URL, the closing time (by the end of the meetup day), the prize and the meetup; the database refuses later changes to them.
 - **The entry page** `/raffle?r=<raffle id>` (noindex) shows the prize, the meetup, "Raffle supported by" the sponsor, the closing time and the rules. Entry is free and needs no account: a name or nickname, an email and the rules box. One entry per email per raffle, checked on the server, with rate limits per address and per connection and a honeypot. The answer is the same for a new and a repeated email, so nobody learns whether an address entered. A link alone does not prove someone was at the meetup.
 - **The entry email** has the claim code and the entrant's own link, `/raffle/manage#t=…` (the token is in the fragment and kept only as a SHA-256 hash). Opening the link shows the entry; the email counts as verified only when its owner clicks Confirm, so a mail scanner cannot confirm it. The entry counts either way. Entry, recovery and winner messages are queued durably and retried using the same provider key. Entrants can request another private link on the raffle page. The management page clears its token from the address bar and omits third-party analytics.
 
@@ -85,6 +85,7 @@ Cancelling or pausing a raffle with money in flags it `refund_review`. The board
 
 - **Once:** closing the entries freezes them; drawing is a compare-and-set from `closed` to `drawn` in one statement with the draw row. A second click returns the same winner. The winner is chosen uniformly from all entries (32-bit `crypto.getRandomValues`, rejection sampling), in entry order.
 - **Auditable:** each draw keeps its number, the eligible count, the index drawn, a SHA-256 fingerprint of the entries' ids in draw order, who drew and when. Draws are append-only.
+- **In person:** the winner is normally drawn at the meetup. The board closes the entries, draws, records the claim and records the delivery, in that order and without a waiting time. The winner is emailed at the draw in any case. The 14 days a winner has to reply are in the rules; the board records the expiry by hand.
 - **Redraw:** needs a reason, which is kept with the draw, and excludes earlier winners. It follows the rules published before entries opened.
 - **The winner** is emailed privately and the board sees the winner's name and email to arrange the prize. The entry page shows the winning claim code, never a name or email. The board records the claim before recording delivery. The delivery note stays private. A redraw requires a recorded expiry against the reviewed draw and a reason under the published rules. Retrying the same redraw returns the recorded result.
 
@@ -99,7 +100,7 @@ Off unless the owner approved all of it. Entering and the draw never depend on i
 - **Release:** the board previews the entrants whose permission counts now, selects rows, picks one confirmed sponsor contact, the fields (name, email) and 1 to 30 days, and confirms with a tick. The share is the selection narrowed to valid permission at that moment: the board narrows, never widens. Each release is logged with the recipient, purpose, fields, entry ids and expiry.
 - **Access:** only the named contact, signed in, until expiry, while the gate is open. Every read is narrowed again to permission valid at that moment, so a withdrawal before access removes the row, and records exactly which entry references that recipient received. Withdrawal creates an outstanding deletion or suppression request against each delivery. Recipients see these requests in their account after expiry or when sharing is off. The board can see which requests the recipient acknowledged. One sponsor can never read another's share. Releases can be withdrawn by the board.
 - **Copies cannot be recalled.** The sponsor page says so; the recipient policy says what the sponsor must delete or stop using after a withdrawal.
-- **Retention.** At opening, the raffle freezes the approved number of days (`raffleRetentionDays` in `apps/web/src/server/sponsor-policy.ts`, 90). Fulfilment or cancellation starts that clock. The daily job or the board can erase expired entrant records independently of sharing. Erasure removes contact information, management access, outstanding mail and private delivery notes. Draws, pseudonymous delivery references and deletion acknowledgements remain. Existing raffles without a frozen schedule require an owner decision.
+- **Retention.** At opening, the raffle freezes the approved number of days (`raffleRetentionDays` in `apps/web/src/server/sponsor-policy.ts`, 90; the raffle rules and the privacy policy name it, and a test fails when they differ). Fulfilment or cancellation starts that clock. The daily job or the board can erase expired entrant records independently of sharing. Erasure removes contact information, management access, outstanding mail and private delivery notes. Draws, pseudonymous delivery references and deletion acknowledgements remain. Existing raffles without a frozen schedule require an owner decision.
 
 ## Slack and data
 
@@ -113,17 +114,9 @@ Slack gets the company, the meetup, amounts, entry counts and release counts. Ne
 
 Open for the owner: transfers to sponsors outside Switzerland, the deletion deadline for recipients, and whether a policy change needs every sponsor to accept again.
 
-## Draft entrant rules (for the owner to review, not approved)
+## Open questions
 
-> Entry is free and open to anyone; no purchase or sign-up is needed. Enter once, with a name or nickname and an email, before the closing time shown on the entry page. The winner is drawn at random from all entries after entries close, and is announced on the entry page by claim code only. ZurichJS emails the winner, who replies within (number) days to claim the prize; otherwise ZurichJS draws again. The prize cannot be exchanged for cash. ZurichJS uses the name and email only to run this raffle (the entry email, the draw and contacting the winner) and deletes them (retention period) after the raffle. The sponsor named on the page funds the prize and receives no entrant data. Rules version: (set by the owner).
-
-The current privacy policy does not describe raffle entries. These rules, or a change to the privacy policy (a legal page, owner), must say how entry data is used and kept before entries open.
-
-## Draft raffle terms (for the owner to review, not approved)
-
-> A raffle add-on is an optional, separately paid addition to a ZurichJS sponsorship. The sponsor proposes a prize for a meetup it sponsors; ZurichJS confirms the meetup and the amount in an offer. ZurichJS runs the raffle: it buys and delivers the prize with the sponsor's payment (or receives the prize the sponsor sends), publishes the rules before entries open, draws the winner at random and contacts the winner. Entry is free and does not depend on agreeing to any marketing. ZurichJS gives the sponsor no entrant data unless a separate, approved sharing policy applies and each entrant agreed to it. If the meetup is cancelled or the raffle cannot go ahead, ZurichJS and the sponsor agree a new date or a refund. Terms version: (set by the owner).
-
-Open for the owner: the reply window and redraw timing, whether the winner must be at the meetup, the retention period for entries; underspend, overspend and shipping costs; refunds and deductions; whether every tier can buy a raffle; whether a raffle goes ahead after its sponsorship ends; whether a meetup can host more than one raffle; VAT and accounting with the treasurer.
+Open for the owner: whether every tier can buy a raffle; whether a raffle goes ahead after its sponsorship ends; whether a meetup can host more than one raffle; VAT and accounting with the treasurer.
 
 ## Related concepts
 

@@ -3,7 +3,7 @@ title: Privacy policy
 tab: Privacy
 order: 2
 description: 'How ZurichJS and the Swiss JavaScript Group collect, use and protect your personal data at our events, on this website and as a member of the association.'
-updated: 2026-11-11
+updated: 2026-11-30
 ---
 
 ## Introduction
@@ -61,6 +61,22 @@ We use these service providers, who process the data on our behalf:
 - **An AI model provider** (currently Anthropic) when board members ask our Slack assistant about members. It receives names, organisations, membership level, status and dates, but never email addresses, notes or payment details.
 
 Some of these providers are based in the United States, so your data may be transferred there. We only use providers that protect it with safeguards recognised under Swiss data protection law, such as the Swiss-US Data Privacy Framework or standard contractual clauses.
+
+## Raffle Entries
+
+If you enter a ZurichJS raffle, we process this data to run it under the [raffle rules](/raffle/rules):
+
+- **Raffle Data:** your name or nickname, your email address, your claim code, and the times you entered and confirmed your email address. If you win, we also keep a note on how you received the prize.
+
+We use this data only to run the raffle. We send you your claim code and your own link, draw the winner, and contact you if you win. We do not share your name or email address with sponsors. The sponsor sees the number of entries and the winning claim code.
+
+We use these service providers, who process the data on our behalf:
+
+- **Resend** to send emails.
+- **Netlify** to host this website.
+- **Neon** to host the database of entries.
+
+We delete your name, your email address and the note on the prize 90 days after the prize is delivered or the raffle is cancelled. We keep a record of the raffle and its draws without your name or email address. It includes the claim codes, the number of entries, and the times of entries and draws.
 
 ## Data Security
 

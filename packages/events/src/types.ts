@@ -193,6 +193,11 @@ export interface Partner {
   /** Only an organiser marks a partner current; everyone else is a past supporter. */
   current: boolean;
   /**
+   * A past sponsor that has other roles too: a host, a community. `kinds` keeps Sponsor, and `current`
+   * says whether the other roles are current (sponsorships.ts in @zurichjs/content sets it).
+   */
+  pastSponsor?: boolean;
+  /**
    * A current sponsor through one-time sponsorships only: the ids of the meetups it sponsors. It is
    * thanked on those events, never as a season sponsor on the others.
    */

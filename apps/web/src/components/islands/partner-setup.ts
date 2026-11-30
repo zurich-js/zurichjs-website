@@ -19,26 +19,35 @@ export const flagsOf = (s: Shown): Flags => ({ current: s === 'current', deliste
 
 /**
  * What their sponsorships decide (applySponsorships in packages/content): a running one makes them
- * current; one that ran and ended makes a partner who is only a sponsor a past one. `waiting`: an
- * invitation made the partner, and nothing is chosen until the sponsorship starts.
+ * current. Someone who is only a sponsor is a past one without it: it ended (`ended`), it has not
+ * started (`starting`), or there is none (`none`). `waiting`: an invitation made the partner, and
+ * nothing is chosen until the sponsorship starts. Null: the board chooses, for their other roles.
  */
-export type Decided = 'running' | 'ended' | 'waiting' | null;
-export function decidedBy(kinds: readonly PartnerKind[], sponsorships: readonly { status: Status; ran: boolean }[]): Decided {
+export type Decided = 'running' | 'ended' | 'starting' | 'none' | 'waiting' | null;
+type Linked = readonly { status: Status; ran: boolean }[];
+export function decidedBy(kinds: readonly PartnerKind[], sponsorships: Linked): Decided {
   if (sponsorships.some((s) => isRunning(s.status))) return 'running';
-  if (sponsorships.some((s) => s.status === 'ended' && s.ran)) return kinds.every((k) => k === 'sponsor') ? 'ended' : null;
-  return kinds.length === 0 && sponsorships.some((s) => s.status === 'pending') ? 'waiting' : null;
+  if (!kinds.every((k) => k === 'sponsor')) return null;
+  if (sponsorships.some((s) => s.status === 'ended' && s.ran)) return 'ended';
+  const pending = sponsorships.some((s) => s.status === 'pending');
+  if (kinds.length === 0) return pending ? 'waiting' : null;
+  return pending ? 'starting' : 'none';
 }
+
+/** A sponsorship is missing: they are a sponsor, or were one, and none runs or waits. */
+export const needsSponsorship = (kinds: readonly PartnerKind[], sponsorships: Linked) =>
+  sponsorships.every((s) => s.status === 'ended') && (kinds.includes('sponsor') || sponsorships.some((s) => s.ran));
+
+/** The add-sponsor form (SponsorsAdmin.tsx), with this partner and company filled in. */
+export const addSponsorshipHref = (p: Pick<PartnerView, 'id' | 'name'>) => `/admin/sponsors?${new URLSearchParams({ add: 'new', partner: p.id, company: p.name })}`;
 
 /** How the site shows them now; null while it shows them nowhere. */
 export function shownNow(p: Flags & { kinds: readonly PartnerKind[] }, decided: Decided): Shown | null {
   if (p.delisted) return 'hidden';
   if (decided === 'running') return 'current';
-  if (decided === 'ended') return 'past';
+  if (decided === 'ended' || decided === 'starting' || decided === 'none') return 'past';
   return p.kinds.length === 0 ? null : shownOf(p);
 }
-
-/** Only a current sponsor without a sponsorship of its own has a tier the board chooses. */
-export const hasTier = (kinds: readonly PartnerKind[], shown: Shown | '', decided: Decided) => !decided && shown === 'current' && kinds.includes('sponsor');
 
 /** The meetups these names make a partner the host of, those another partner is already the host of, and those with their own hosts in Sanity. */
 export function hostOf(id: string, names: string[], meetups: readonly PublishedMeetup[], partners: readonly PartnerView[]) {

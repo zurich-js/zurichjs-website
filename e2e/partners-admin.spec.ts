@@ -190,19 +190,14 @@ test('host names show the meetups they match as they are typed, and who is the h
 });
 
 test('how they are shown is one choice, and a running sponsorship makes it', async ({ page }) => {
-  const acme = partner({ id: 'acme', name: 'Acme', kinds: ['sponsor'], tier: 'builder' });
+  const acme = partner({ id: 'acme', name: 'Acme', kinds: ['community'] });
   const { sent } = await mock(page, { partners: [acme] });
   await page.goto('/admin/partners?id=acme');
-  await expect(page.getByLabel('Sponsorship tier (optional)')).toHaveValue('builder');
   await option(page, 'Hidden').check();
   await expect(page.getByText('They are only named on past meetups they hosted.')).toBeVisible();
-  await expect(page.getByText('Saving removes their Community Builder tier.')).toBeVisible();
-  await option(page, 'Current supporter').check();
-  await expect(page.getByText('Saving removes their')).toHaveCount(0);
-  await option(page, 'Hidden').check();
   await page.getByRole('button', { name: 'Save details' }).click();
   await expect(setup(page)).toContainText('This partner is hidden. There is nothing to set up.');
-  expect(sent[0]!.body).toMatchObject({ current: false, delisted: true, tier: null });
+  expect(sent[0]!.body).toMatchObject({ current: false, delisted: true });
 
   await page.unrouteAll();
   const running = await mock(page, {
@@ -212,7 +207,7 @@ test('how they are shown is one choice, and a running sponsorship makes it', asy
   await page.goto('/admin/partners?id=acme');
   await expect(page.getByText('They are a current supporter while their sponsorship runs.')).toBeVisible();
   await expect(page.getByRole('radio')).toHaveCount(0);
-  await expect(page.getByLabel('Sponsorship tier (optional)')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Add their sponsorship' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Hide them instead' }).click();
   await page.getByRole('button', { name: 'Show them again' }).click();
   await page.getByLabel('Website (optional)').fill('acme.example');
@@ -341,7 +336,7 @@ test('a refused logo says why, and the next file can be chosen at once', async (
 });
 
 test('two tabs: only what changed is sent, a save of an old partner is refused, and Reload brings both together', async ({ page, context }) => {
-  const partners = [partner({ kinds: ['sponsor'] })];
+  const partners = [partner()];
   const { sent } = await mock(page, { partners });
   const other = await context.newPage();
   await mock(other, { partners });
@@ -533,20 +528,91 @@ test('Enter in a field never adds a partner with answers missing', async ({ page
   await page.getByLabel('Name', { exact: true }).fill('Acme Labs');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Choose at least one.')).toBeVisible();
-  await option(page, 'Sponsor').check();
+  await option(page, 'Community').check();
   await page.getByLabel('Website (optional)').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByText('Choose how they are shown.')).toBeVisible();
   expect(sent).toEqual([]);
 });
 
-test('Sponsor taken away: the tier goes with it, and the form says so', async ({ page }) => {
-  const { sent } = await mock(page, { partners: [partner({ kinds: ['sponsor', 'venue'], tier: 'builder', current: false })] });
-  await page.goto('/admin/partners?id=getyourguide');
-  await option(page, 'Sponsor').uncheck();
-  await expect(page.getByText('Saving removes their Community Builder tier.')).toBeVisible();
+test('only a sponsor: their sponsorship decides, with one button to add it and no tier or choice', async ({ page }) => {
+  const stripe = { id: 'stripe', name: 'Stripe & Co', kinds: ['sponsor'], tier: 'builder', current: true };
+  const add = page.getByRole('link', { name: 'Add their sponsorship' });
+  const { sent } = await mock(page, { partners: [partner(stripe)] });
+  await page.goto('/admin/partners?id=stripe');
+  // Whatever the record says.
+  await expect(page.getByText('They are a past sponsor until a sponsorship runs.')).toBeVisible();
+  await expect(setup(page)).toContainText('Shown as a past supporter.');
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(page.getByLabel(/tier/i)).toHaveCount(0);
+  await expect(add).toHaveCount(1);
+  await expect(add).toHaveAttribute('href', '/admin/sponsors?add=new&partner=stripe&company=Stripe+%26+Co');
+  expect(await axe(page)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await page.getByLabel('Website (optional)').fill('stripe.example');
   await page.getByRole('button', { name: 'Save details' }).click();
-  await expect.poll(() => sent.at(-1)?.body).toMatchObject({ kinds: ['venue'], tier: null });
+  await expect(page.getByText('Saved. The site shows it after a few minutes.')).toBeVisible();
+  expect(Object.keys(sent[0]!.body)).toEqual(['url', 'updatedAt']);
+  await page.getByRole('button', { name: 'Hide them instead' }).click();
+  await expect(add).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show them again' }).click();
+
+  // A role of their own brings the choice back, for that role.
+  await option(page, 'Community').check();
+  await expect(page.getByText('This is for their other roles: only a running sponsorship makes them a current sponsor.')).toBeVisible();
+  await expect(add).toHaveCount(1);
+  expect(await axe(page)).toEqual([]);
+
+  for (const [status, text, offered] of [
+    ['pending', 'They are a past sponsor until their sponsorship starts.', 0],
+    ['ended', 'Their sponsorship has ended, so they are a past sponsor.', 1],
+  ] as const) {
+    await page.unrouteAll();
+    await page.evaluate(() => sessionStorage.clear());
+    await mock(page, { partners: [partner(stripe)], sponsorships: [{ id: 's-1', companyName: 'Stripe', status, tierName: 'Builder', ran: status === 'ended' }] });
+    await page.goto('/admin/partners?id=stripe');
+    await expect(page.getByText(text)).toBeVisible();
+    await expect(add).toHaveCount(offered);
+  }
+});
+
+test('a host whose sponsorship ended: what they are as a host stays the board’s choice', async ({ page }) => {
+  const { sent } = await mock(page, {
+    partners: [partner({ kinds: ['sponsor', 'venue'] })],
+    sponsorships: [{ id: 's-1', companyName: 'GetYourGuide', status: 'ended', tierName: 'Builder', ran: true }],
+  });
+  await page.goto('/admin/partners?id=getyourguide');
+  await expect(option(page, 'Current supporter')).toBeChecked();
+  await expect(page.getByText('only a running sponsorship makes them a current sponsor')).toBeVisible();
+  await option(page, 'Past supporter').check();
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect.poll(() => sent.at(-1)?.body).toMatchObject({ current: false, delisted: false });
+  await expect(page.getByRole('link', { name: 'Add their sponsorship' })).toHaveCount(1);
+
+  // The same for a host whose record does not say Sponsor.
+  await page.unrouteAll();
+  await mock(page, { sponsorships: [{ id: 's-1', companyName: 'GetYourGuide', status: 'ended', tierName: 'Builder', ran: true }] });
+  await page.goto('/admin/partners?id=getyourguide');
+  await expect(page.getByText('only a running sponsorship makes them a current sponsor')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Add their sponsorship' })).toHaveCount(1);
+});
+
+test('adding a partner who is only a sponsor asks for no status, and sends none', async ({ page }) => {
+  const { sent } = await mock(page);
+  await page.goto('/admin/partners?add=1');
+  await page.getByLabel('Name', { exact: true }).fill('Acme Labs');
+  await option(page, 'Community').check();
+  await option(page, 'Current supporter').check();
+  await option(page, 'Community').uncheck();
+  await option(page, 'Sponsor').check();
+  await expect(page.getByText('They are a past sponsor until a sponsorship runs.')).toBeVisible();
+  await expect(page.getByText('You add the logo and their sponsorship next.')).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Add partner' }).click();
+  await expect(page.getByRole('heading', { name: 'Acme Labs' })).toBeFocused();
+  expect(sent[0]!.body).toEqual({ name: 'Acme Labs', url: '', kinds: ['sponsor'] });
+  await expect(page.getByRole('link', { name: 'Add their sponsorship' })).toBeVisible();
 });
 
 test('without the meetups the host name can still be saved, and setup does not claim it is done', async ({ page }) => {
@@ -565,11 +631,12 @@ test('a partner is added with the keyboard alone', async ({ page }) => {
   await page.keyboard.type('keys.example');
   await page.keyboard.press('Tab');
   await expect(option(page, 'Sponsor')).toBeFocused();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Space');
-  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
   await page.keyboard.press('ArrowDown');
   await expect(option(page, 'Past supporter')).toBeChecked();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Keys' })).toBeFocused();
-  expect(sent[0]!.body).toMatchObject({ name: 'Keys', kinds: ['sponsor'], current: false, delisted: false });
+  expect(sent[0]!.body).toMatchObject({ name: 'Keys', kinds: ['venue'], current: false, delisted: false });
 });

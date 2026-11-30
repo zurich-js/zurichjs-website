@@ -1,7 +1,7 @@
 /**
  * One partner record for the admin area.
  *   GET  → { ok, partner, sponsorships: [{ id, companyName, status, tierName, ran }] } (the sponsorships linked to it)
- *   POST { name?, url?, kinds?, tier?, current?, delisted?, description?, blurb?, allowReferrer?, logoBackground?,
+ *   POST { name?, url?, kinds?, current?, delisted?, description?, blurb?, allowReferrer?, logoBackground?,
  *          venueNames?, supportedEvents?, updatedAt? } → { ok, partner } · 400 { error, field } · 409 { error, field, partner } the name is another partner's
  *        · 409 { error, stale: true } it was saved since `updatedAt`. Fields that are not sent stay as they are.
  */

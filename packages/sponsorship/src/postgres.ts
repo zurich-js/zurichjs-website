@@ -393,6 +393,13 @@ export function postgresStore(db: Queryable): SponsorStore {
       for (const r of logos) of(r.sponsor_id).latestLogo = camel<Logo>(r);
       return out;
     },
+    async everRan(sponsorIds) {
+      const ids = [...new Set(sponsorIds.map((id) => id.toLowerCase()))].filter((id) => UUID.test(id));
+      if (!ids.length) return new Set();
+      const rows = await q<{ sponsor_id: string }>(`select distinct sponsor_id from sponsor_events where sponsor_id = any($1::uuid[]) and to_status = 'active'`, [ids]);
+      const ran = new Set(rows.map((r) => r.sponsor_id));
+      return new Set(sponsorIds.filter((id) => ran.has(id.toLowerCase())));
+    },
     async setMeetups(sponsorId, list, actor) {
       const unique = [...new Map(list.map((m) => [m.eventId, m])).values()];
       // One statement: take off the covered meetups not in the list (the row stays), upsert the

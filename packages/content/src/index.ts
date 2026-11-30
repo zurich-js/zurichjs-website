@@ -36,6 +36,8 @@ export interface SiteContent {
   events: Event[];
   speakers: Speaker[];
   partners: Partner[];
+  /** The partners are records of the database, at least one: then only running sponsorships make a current sponsor (sponsorships.ts). */
+  partnersInDatabase?: true;
   rating: RatingRecord | null;
   award: AwardRecord;
   conference: { state: ConferenceState; copy: ConferenceCopy; url: string };
@@ -280,7 +282,7 @@ export async function withPartners(content: SiteContent, env: Env, source: Partn
   // Until the table holds the whole list, a partner it does not have yet stays as it is.
   const ids = new Set(rows.map((p) => p.id));
   const partners = [...rows, ...content.partners.filter((p) => !ids.has(p.id))];
-  return { ...content, partners: partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)) };
+  return { ...content, partners: partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)), partnersInDatabase: true };
 }
 
 /**
@@ -290,7 +292,7 @@ export async function withPartners(content: SiteContent, env: Env, source: Partn
 export async function withSponsorships(content: SiteContent, env: Env, source: SponsorshipSource | undefined, guard: Guard = {}): Promise<SiteContent> {
   const rows = await readDatabase(source, env, 'Sponsors and tiers come from the partner list alone.', guard);
   if (!rows) return content;
-  const { partners, events, notes } = applySponsorships(content.partners, rows, content.events);
+  const { partners, events, notes } = applySponsorships(content.partners, rows, content.events, { decide: content.partnersInDatabase });
   for (const n of notes) (guard.log ?? console.warn)(`[content] sponsorships: ${n}`);
   return { ...content, partners, events };
 }

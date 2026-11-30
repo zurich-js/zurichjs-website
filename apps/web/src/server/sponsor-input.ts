@@ -106,6 +106,8 @@ export const isRealDay = (v: unknown): v is string => isDate(v) && v >= '2000' &
 export const CHECK_DAY = 'Check this date.';
 export const PAID_BEFORE_START = 'The last paid day is before the start.';
 export const STARTS_LATER = 'The start is in the future.';
+/** An import: the last paid day, or the last meetup of a one-time one, has passed. */
+export const PAID_OVER = 'Their paid time is over.';
 
 /** A price per meetup in whole CHF (1 to 100’000), or null for the list price. */
 export function parsePrice(v: unknown): Parsed<number | null> {

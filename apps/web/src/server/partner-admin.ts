@@ -11,8 +11,8 @@ import {
   DuplicatePartner,
   PARTNER_KINDS,
   SUPPORTER_ROLES,
+  StalePartner,
   isRunning,
-  isTier,
   partnerIdFor,
   partnerLogoFile,
   postgresPartners,
@@ -84,12 +84,9 @@ export type PartnerView = ReturnType<typeof partnerView>;
 /** A sponsorship, and whether it ever ran: one that ended without running says nothing (PUBLIC_SPONSORSHIPS_SQL). */
 type Linked = Sponsor & { ran: boolean };
 export async function sponsorships(store: SponsorStore): Promise<Linked[]> {
-  return Promise.all(
-    (await store.search({ limit: 5000 })).map(async (s) => ({
-      ...s,
-      ran: isRunning(s.status) || (s.status === 'ended' && !!s.partnerId && (await store.events(s.id)).some((e) => e.toStatus === 'active')),
-    })),
-  );
+  const all = await store.search({ limit: 5000 });
+  const ran = await store.everRan(all.filter((s) => s.status === 'ended' && s.partnerId).map((s) => s.id));
+  return all.map((s) => ({ ...s, ran: isRunning(s.status) || ran.has(s.id) }));
 }
 
 export interface PartnerGroup {
@@ -106,6 +103,8 @@ export function partnerGroups(partners: PartnerWithLogos[], linked: Linked[]): P
   const site = applySponsorships(
     partners.map((p) => ({ ...sitePartner(p, LOGO_BASE.dev), ...(partnerView(p).delisted ? { current: false, delisted: true } : {}) })),
     rows,
+    [],
+    { decide: true },
   ).partners;
   const { sponsorsByTier: _tiers, ...lists } = groupPartners(site);
   const hidden = site.filter((p) => p.delisted);
@@ -146,6 +145,38 @@ export async function addPartner(partners: PartnerStore, p: NewPartner) {
   }
 }
 
+/**
+ * A company whose sponsorship is over, as a past sponsor: the partner it has, or a new one. There is
+ * no sponsorship and no email. Other roles stay as they are. `saved`: what was saved, if anything.
+ */
+export async function addPastSponsor(partners: PartnerStore, p: NewPartner, id?: string) {
+  let had = id ? await partners.get(id) : await partnerNamed(partners, p.name);
+  if (id && !had) return { refused: fail(400, 'This partner does not exist. Choose another.', { field: 'partnerId' }) };
+  if (!had) {
+    const refused = refusedByLock(p, p);
+    if (refused) return { refused };
+    const { created, taken } = await addPartner(partners, p);
+    if (created) return { partner: { ...created, logos: {} }, saved: 'partner added' };
+    had = taken;
+  }
+  // A hidden partner stays as it is.
+  const patch: PartnerPatch =
+    had.delisted || isLocked(had)
+      ? {}
+      : {
+          ...(had.kinds.includes('sponsor') ? {} : { kinds: ['sponsor', ...had.kinds] }),
+          ...(had.current && had.kinds.every((k) => k === 'sponsor') ? { current: false } : {}),
+        };
+  if (Object.keys(patch).length === 0) return { partner: had };
+  try {
+    await partners.update(had.id, patch, had.updatedAt);
+  } catch (cause) {
+    if (!(cause instanceof StalePartner)) throw cause;
+    return { refused: fail(409, 'Someone else changed this partner just now. Try again.') };
+  }
+  return { partner: (await partners.get(had.id))!, saved: 'partner changed' };
+}
+
 const WITHDRAWN = (name: string) => `ZurichJS stopped showing ${name}. Only a developer can bring them back.`;
 /** A change the site would ignore, because a withdrawn partner stays hidden. */
 export function refusedByLock(p: Pick<PartnerWithLogos, 'id' | 'name'>, patch: PartnerPatch, before?: Pick<PartnerWithLogos, 'id' | 'name'>) {
@@ -174,10 +205,8 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
     if (body.kinds.length === 0) return no(NO_KIND, 'kinds');
     out.kinds = PARTNER_KINDS.filter((k) => (body.kinds as unknown[]).includes(k)) as PartnerKind[];
   }
-  if ('tier' in body) {
-    if (body.tier && !isTier(body.tier)) return no('Choose a tier, or none.', 'tier');
-    out.tier = isTier(body.tier) ? body.tier : null;
-  }
+  // Only a sponsorship gives a tier; the stored one is the seed's.
+  if (body.tier) return no('Their sponsorship sets the tier. Add it under Sponsors.', 'tier');
   for (const k of ['current', 'delisted', 'allowReferrer', 'logoKnockout'] as const) {
     if (!(k in body)) continue;
     if (typeof body[k] !== 'boolean') return no('Send yes or no.', k);
@@ -231,7 +260,7 @@ export function parseNewPartner(body: Record<string, unknown>): Parsed<NewPartne
       name: p.name,
       url: p.url ?? null,
       kinds: p.kinds,
-      tier: p.tier ?? null,
+      tier: null,
       current: p.current ?? false,
       delisted: p.delisted ?? false,
       description: p.description ?? null,

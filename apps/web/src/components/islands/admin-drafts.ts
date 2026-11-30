@@ -27,6 +27,12 @@ export function clearDrafts() {
   }
 }
 
+/** A form that is done: its draft is gone and leaving asks nothing. */
+export function forget(form: string) {
+  unsaved.delete(form);
+  clearDraft(form);
+}
+
 /** Asks before unsaved changes are left; true to stay. Leaving forgets them. */
 export function stay(): boolean {
   if (unsaved.size > 0 && !window.confirm(LEAVE)) return true;

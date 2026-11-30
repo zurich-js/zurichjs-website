@@ -155,6 +155,16 @@ describe('memory store', () => {
       expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
     expect(summaries.get(a.id)?.latestLogo?.filename).toBe('new.png');
   });
+
+  it('says which sponsorships ever ran', async () => {
+    const store = memoryStore();
+    const add = async (email: string) => (await store.create(acme, { email, name: 'A', role: 'primary' }, board)).sponsor.id;
+    const [ran, withdrawn, pending] = [await add('a@x.ch'), await add('b@x.ch'), await add('c@x.ch')];
+    await store.transition(ran, { to: 'active', actor: board });
+    for (const id of [ran, withdrawn]) await store.transition(id, { to: 'ended', reason: id === ran ? 'terminated' : 'withdrawn', actor: board });
+    expect(await store.everRan([ran, withdrawn, pending, 'nobody'])).toEqual(new Set([ran]));
+    expect(await store.everRan([])).toEqual(new Set());
+  });
 });
 
 describe('partner names', () => {

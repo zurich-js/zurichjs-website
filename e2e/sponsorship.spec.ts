@@ -924,6 +924,119 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     expect(sent[0]).toMatchObject({ mode: 'import', startedAt: '2026-11-19', paidUntil: '2027-01-01', newPartner: true });
   });
 
+  test('adding a sponsor who paid: a paid time that is over is refused as it is typed, and offered as a past sponsor', async ({ page }) => {
+    const sent = await mockAdd(page, (_, r) => saved(r));
+    const past: Record<string, unknown>[] = [];
+    let lost = true;
+    await page.route('**/api/membership/admin/partners', (r) => {
+      if (r.request().method() !== 'POST') return r.fallback();
+      past.push(r.request().postDataJSON());
+      if (!lost) return r.fulfill({ json: { ok: true, partner: partner('initech', 'Initech') } });
+      lost = false;
+      return r.abort('connectionreset');
+    });
+    await page.route('**/admin/partners?id=*', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>The partner</h1>' }));
+    const offer = page.getByRole('button', { name: 'Add as a past sponsor' });
+    const error = page.getByText('Their paid time is over.', { exact: true });
+    await page.goto(`${ADMIN}?add=import`);
+    await fill(page, 'Initech');
+    await plan(page);
+    await page.getByLabel('Started on').fill('2025-11-01');
+    // The clock is at 19th November 2026: today is paid for, yesterday is over.
+    await page.getByLabel('Last day they paid for').fill('2026-11-19');
+    await expect(offer).toHaveCount(0);
+    await page.getByLabel('Last day they paid for').fill('2026-11-18');
+    await expect(error).toBeVisible();
+    await expect(next(page)).toHaveText('Their paid time is over. Add them as a past sponsor: no sponsorship, and nobody is emailed.');
+    expect(await axe(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByLabel('Last day they paid for')).toBeFocused();
+
+    // One-time: over once its meetups are, so there is none left to choose.
+    await page.getByRole('radio', { name: 'Once, for chosen meetups' }).check();
+    await expect(page.getByText('Only meetups still to come. If theirs are over, add them as a past sponsor below.')).toBeVisible();
+    await expect(offer).toBeVisible();
+    await page.getByRole('checkbox', { name: /December meetup/ }).check();
+    await expect(offer).toHaveCount(0);
+    // An invitation is not about what was paid.
+    await page.getByRole('radio', { name: /^Yearly/ }).check();
+    await page.getByRole('radio', { name: 'They will pay online' }).check();
+    await expect(offer).toHaveCount(0);
+    await page.getByRole('radio', { name: 'They already paid us' }).check();
+
+    await offer.click();
+    await expect(page.getByRole('alert')).toHaveText('We don’t know if this worked. Try again: nobody is added twice.');
+    await offer.dblclick();
+    await expect(page).toHaveURL(/\/admin\/partners\?id=initech$/);
+    expect(past).toEqual([
+      { pastSponsor: true, name: 'Initech' },
+      { pastSponsor: true, name: 'Initech' },
+    ]);
+    expect(sent).toEqual([]);
+    // Done: the next one starts empty.
+    await page.goto(`${ADMIN}?add=import`);
+    await expect(page.getByLabel('Company')).toHaveValue('');
+  });
+
+  test('adding a sponsor who paid: the server’s refusal offers the same, and one that was sent can be sent again', async ({ page }) => {
+    const over = { ok: false, error: 'Their paid time is over.', field: 'paidUntil' };
+    const sent = await mockAdd(page, (n, r) =>
+      n === 1
+        ? r.fulfill({ status: 400, json: over })
+        : n === 2
+          ? r.abort('connectionreset')
+          : r.fulfill({ status: 409, json: { ok: false, error: `${EMAIL} already belongs to a sponsorship.`, field: 'contactEmail', sponsorId: BOLT.id } }),
+    );
+    await page.goto(`${ADMIN}?add=import`);
+    await fill(page, 'GetYourGuide');
+    await plan(page);
+    await page.getByLabel('Started on').fill('2025-11-01');
+    await page.getByLabel('Last day they paid for').fill('2026-11-19');
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByLabel('Last day they paid for')).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Add as a past sponsor' })).toBeVisible();
+    await page.getByLabel('Last day they paid for').fill('2026-11-20');
+    await page.getByLabel('Last day they paid for').fill('2026-11-19');
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    // Midnight passes: what may be saved can still be found.
+    await page.clock.setFixedTime('2026-11-20T10:00:00+01:00');
+    await page.getByRole('button', { name: 'Add and email Ana' }).click();
+    await expect(page.getByRole('button', { name: 'Open that sponsorship' })).toBeVisible();
+    expect(sent).toHaveLength(3);
+  });
+
+  test('adding a sponsorship from a partner: the partner and company are filled in, over a reload and when the list fails', async ({ page }) => {
+    const sent = await mockAdd(page, (_, r) => saved(r));
+    await page.goto(`${ADMIN}?add=new&partner=gyg&company=Get+Your+Guide+Holding`);
+    await page.getByRole('radio', { name: 'They will pay online' }).check();
+    await expect(page.getByLabel('Company')).toHaveValue('Get Your Guide Holding');
+    await expect(page.getByText('We’ll use GetYourGuide’s logo and link.')).toBeVisible();
+    await expect(page.getByText('We kept what you typed.')).toHaveCount(0);
+    await expect(page).toHaveURL(/add=invite&partner=gyg/);
+    await page.getByLabel('Contact name').fill('Ana Muster');
+    await page.reload();
+    await expect(page.getByText('We kept what you typed.')).toBeVisible();
+    await expect(page.getByLabel('Contact name')).toHaveValue('Ana Muster');
+    await page.getByRole('button', { name: 'Start again' }).click();
+    await expect(page.getByLabel('Company')).toHaveValue('Get Your Guide Holding');
+    await expect(page.getByLabel('Contact name')).toHaveValue('');
+    expect(await axe(page)).toEqual([]);
+
+    await page.unrouteAll();
+    const again = await mockAdd(page, (_, r) => saved(r), 'failed');
+    await page.reload();
+    await expect(page.getByText('We’ll use the partner you chose.')).toBeVisible();
+    await page.getByLabel('Contact name').fill('Ana Muster');
+    await page.getByLabel('Contact email').fill(EMAIL);
+    await plan(page);
+    await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
+    await expect(page).toHaveURL(/id=/);
+    expect(sent).toEqual([]);
+    expect(again[0]).toMatchObject({ partnerId: 'gyg', companyName: 'Get Your Guide Holding' });
+  });
+
   test('adding a sponsor: the first empty field is focused, a failed send keeps the form, and a used contact can be opened', async ({ page }) => {
     const sent = await mockAdd(page, (n, r) =>
       n === 1

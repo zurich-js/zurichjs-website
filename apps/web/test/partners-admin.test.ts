@@ -160,11 +160,11 @@ describe('partner records', () => {
     for (const url of ['fin', 'mailto:a@fin.ch', 'data:text/html,x']) expect(await body(handleUpdatePartner(post({ url }), 'fin', deps()))).toMatchObject({ field: 'url' });
   });
 
-  it('saves the hover colour in lowercase and refuses anything that is not a hex colour, kind or tier', async () => {
+  it('saves the hover colour in lowercase and refuses anything that is not a hex colour or kind', async () => {
     await add();
-    const saved = await body<{ partner: PartnerView }>(handleUpdatePartner(post({ logoBackground: '#635BFF', tier: 'builder', current: true }), 'fin', deps()));
-    expect(saved.partner).toMatchObject({ logoBackground: '#635bff', tier: 'builder', current: true, name: 'FIN' });
-    for (const bad of [{ logoBackground: 'purple' }, { kinds: ['investor'] }, { tier: 'platinum' }, { url: 'javascript:alert(1)' }, { current: 'yes' }])
+    const saved = await body<{ partner: PartnerView }>(handleUpdatePartner(post({ logoBackground: '#635BFF', current: true }), 'fin', deps()));
+    expect(saved.partner).toMatchObject({ logoBackground: '#635bff', current: true, name: 'FIN' });
+    for (const bad of [{ logoBackground: 'purple' }, { kinds: ['investor'] }, { tier: 'builder' }, { url: 'javascript:alert(1)' }, { current: 'yes' }])
       expect((await handleUpdatePartner(post(bad), 'fin', deps())).status).toBe(400);
     expect((await body<{ partner: PartnerView }>(handleUpdatePartner(post({ logoBackground: '' }), 'fin', deps()))).partner.logoBackground).toBeNull();
     expect((await handleUpdatePartner(post({ name: 'x' }), 'nobody', deps())).status).toBe(404);
@@ -345,6 +345,142 @@ describe('partner records', () => {
     expect(rebuilds.filter((r) => r === 'partner added')).toHaveLength(1);
   });
 
+  it('never takes a tier from the board, and keeps the one the seed wrote', async () => {
+    for (const tier of ['builder', 'platinum', 1])
+      expect(await body(add({ tier }))).toMatchObject({ field: 'tier', error: 'Their sponsorship sets the tier. Add it under Sponsors.' });
+    expect(await partners.get('fin')).toBeNull();
+    await partners.create({ ...newPartner('Stripe'), tier: 'builder', current: true });
+    expect(await body(handleUpdatePartner(post({ tier: 'champion' }), 'stripe', deps()))).toMatchObject({ field: 'tier' });
+    // An older form sends none; the stored tier stays, for a build that cannot read the sponsorships.
+    expect((await handleUpdatePartner(post({ tier: null, url: 'stripe.com' }), 'stripe', deps())).status).toBe(200);
+    expect(await partners.get('stripe')).toMatchObject({ tier: 'builder', current: true, url: 'https://stripe.com/' });
+    const { groups } = await body<{ groups: PartnerGroup[] }>(handleAdminPartners(get(), deps()));
+    expect(groups.find((g) => g.key === 'pastSponsors')!.members).toContainEqual({ id: 'stripe', name: 'Stripe', tier: null, current: false });
+  });
+
+  describe('an import whose paid time is over', () => {
+    const meetup = (date: string) => ({ id: `m-${date}`, title: 'Meetup', date });
+    const emails: string[] = [];
+    const imported = (over: Record<string, unknown> = {}, at = NOW) =>
+      handleAddSponsor(
+        post({
+          mode: 'import',
+          companyName: 'Over AG',
+          contactName: 'Ada',
+          contactEmail: 'ada@over.ch',
+          tier: 'friend',
+          cycle: 'yearly',
+          startedAt: '2025-11-01',
+          paidUntil: '2026-11-23',
+          newPartner: true,
+          ...over,
+        }),
+        {
+          ...deps(),
+          now: at.getTime(),
+          env: { ...env, RESEND_API_KEY: 're_test' },
+          fetch: (async (url: string) => (emails.push(String(url)), Response.json({ id: 'e' }))) as never,
+          slack: async () => undefined,
+          meetups: async () => [meetup('2026-11-22'), meetup('2026-11-23'), meetup('2026-12-09')],
+        } as never,
+      );
+    const past = (over: Record<string, unknown>) => handleAddPartner(post({ pastSponsor: true, ...over }), deps());
+    beforeEach(() => void (emails.length = 0));
+
+    it('is refused and saves nothing: no sponsorship, no partner, no email', async () => {
+      // `paidUntil` is the first day not paid for: the last paid day was yesterday.
+      const res = await imported();
+      expect(res.status).toBe(400);
+      expect(await body(res)).toMatchObject({ field: 'paidUntil', error: 'Their paid time is over.' });
+      expect(await store.search({})).toEqual([]);
+      expect((await partners.list()).map((p) => p.id)).toEqual(['seeded']);
+      expect(emails).toEqual([]);
+    });
+
+    it('is not over on the last day they paid for', async () => {
+      expect((await imported({ paidUntil: '2026-11-24' })).status).toBe(200);
+      expect(emails.length).toBeGreaterThan(0);
+    });
+
+    it('is over after the last meetup, when it is one-time', async () => {
+      const once = (days: string[]) => imported({ cycle: 'once', paidUntil: undefined, eventIds: days.map((d) => `m-${d}`) });
+      expect(await body(once(['2026-11-22']))).toMatchObject({ field: 'eventIds', error: 'Their paid time is over.' });
+      expect(await store.search({})).toEqual([]);
+      expect((await once(['2026-11-22', '2026-11-23'])).status).toBe(200);
+    });
+
+    it('is still the retry of one that was saved while it ran', async () => {
+      const first = await body<{ sponsor: { id: string } }>(imported({ paidUntil: '2026-11-24' }));
+      const sent = emails.length;
+      const again = await imported({ paidUntil: '2026-11-24' }, new Date('2026-11-24T10:00:00Z'));
+      expect(again.status).toBe(409);
+      expect(await body(again)).toMatchObject({ field: 'contactEmail', sponsorId: first.sponsor.id });
+      expect(await store.search({})).toHaveLength(1);
+      expect(emails).toHaveLength(sent);
+    });
+
+    it('does not stop an invitation', async () => {
+      expect((await imported({ mode: 'invite', startedAt: undefined, paidUntil: undefined })).status).toBe(200);
+    });
+
+    it('becomes a past sponsor instead: a new partner, without a sponsorship or an email', async () => {
+      const made = await body<{ partner: PartnerView }>(past({ name: 'Over AG' }));
+      expect(made.partner).toMatchObject({ id: 'over-ag', name: 'Over AG', kinds: ['sponsor'], current: false, delisted: false, tier: null });
+      expect(await store.search({})).toEqual([]);
+      expect(emails).toEqual([]);
+      expect(rebuilds).toEqual(['partner added']);
+      const { groups } = await body<{ groups: PartnerGroup[] }>(handleAdminPartners(get(), deps()));
+      expect(groups.find((g) => g.key === 'pastSponsors')!.members.map((m) => m.id)).toContain('over-ag');
+      // Again, after a lost answer or under another spelling: the same partner, unchanged.
+      expect((await body<{ partner: PartnerView }>(past({ name: 'over' }))).partner).toEqual(made.partner);
+      expect(rebuilds).toHaveLength(1);
+    });
+
+    it('opens the partner that is there: Sponsor is added, other roles stay as they are', async () => {
+      await partners.create({ ...newPartner('Host'), kinds: ['venue'], current: true });
+      expect((await body<{ partner: PartnerView }>(past({ name: 'Other words', partnerId: 'host' }))).partner).toMatchObject({
+        id: 'host',
+        kinds: ['sponsor', 'venue'],
+        current: true,
+      });
+      await partners.create({ ...newPartner('Stripe'), tier: 'builder', current: true });
+      expect((await body<{ partner: PartnerView }>(past({ name: 'Stripe' }))).partner).toMatchObject({ kinds: ['sponsor'], current: false });
+      await partners.create({ ...newPartner('Invited'), kinds: [] });
+      expect((await body<{ partner: PartnerView }>(past({ name: 'Invited' }))).partner).toMatchObject({ kinds: ['sponsor'], current: false });
+      const { update } = partners;
+      await partners.create({ ...newPartner('Busy'), kinds: ['food'] });
+      partners = { ...partners, update: async (id, patch, seen) => (await update(id, { url: 'https://busy.ch/' }), update(id, patch, seen)) };
+      expect((await past({ name: 'Busy' })).status).toBe(409);
+      expect((await partners.get('busy'))!.kinds).toEqual(['food']);
+      await partners.create({ ...newPartner('Gone'), kinds: ['venue'], delisted: true });
+      expect((await body<{ partner: PartnerView }>(past({ name: 'Gone' }))).partner).toMatchObject({ kinds: ['venue'], delisted: true });
+    });
+
+    it('is refused without a name, for a partner that is not there, before the list is seeded, and when withdrawn in code', async () => {
+      expect(await body(past({}))).toMatchObject({ field: 'name' });
+      expect(await body(past({ name: 'Over AG', partnerId: 'nobody' }))).toMatchObject({ field: 'partnerId' });
+      expect(await body(past({ name: 'DotJS' }))).toMatchObject({ field: 'name' });
+      expect((await partners.list()).map((p) => p.id)).toEqual(['seeded']);
+      partners = memoryPartners();
+      expect((await past({ name: 'Over AG' })).status).toBe(409);
+      expect(await partners.list()).toEqual([]);
+    });
+  });
+
+  it('reads which sponsorships ran in one store call', async () => {
+    for (const n of [1, 2, 3]) {
+      const { sponsor: s } = await store.create(sponsor, { email: `${n}@x.ch`, name: 'A', role: 'primary' }, BOARD, { partnerId: 'seeded' });
+      if (n > 1) await store.transition(s.id, { to: 'active', actor: BOARD });
+      await store.transition(s.id, { to: 'ended', reason: n > 1 ? 'terminated' : 'withdrawn', actor: BOARD });
+    }
+    let calls = 0;
+    const { events, everRan } = store;
+    store = { ...store, events: (id) => (calls++, events(id)), everRan: (ids) => (calls++, everRan(ids)) };
+    const { sponsorships } = await body<{ sponsorships: { ran: boolean }[] }>(handleAdminPartner(get(), 'seeded', deps()));
+    expect(sponsorships.map((s) => s.ran).sort()).toEqual([false, true, true]);
+    expect(calls).toBe(1);
+  });
+
   it('clears a tier left over without Sponsor', async () => {
     await partners.create({ ...newPartner('Left'), kinds: ['sponsor', 'venue'], tier: 'builder' });
     await handleUpdatePartner(post({ kinds: ['venue'] }), 'left', deps());
@@ -450,6 +586,8 @@ describe('partner records', () => {
       applySponsorships(
         (await partners.list()).map((p) => sitePartner(p, '/l')),
         rows,
+        [],
+        { decide: true },
       ).partners,
     );
     for (const [key, list] of Object.entries(site)) expect(ids(key), key).toEqual(list.map((p) => p.id));

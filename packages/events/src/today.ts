@@ -80,7 +80,9 @@ export const TIER_LABEL: Record<SponsorTier, string> = {
 /**
  * Partners grouped for display (/partners, the home page). Only partners marked current are ever called
  * current sponsors or partners; venues are "have hosted us", so they need no flag.
- * A tiered sponsor appears only with the sponsors, never again in a category.
+ * A current sponsor appears only with the sponsors, never again in a category. A past sponsor keeps its
+ * other roles, so it can be in `pastSponsors` and in one of them (`pastSponsor`); a page lists it once
+ * (`homePartners`, `previousPartners`).
  */
 export function groupPartners(partners: Partner[]) {
   const byTier = (a: Partner, b: Partner) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || a.name.localeCompare(b.name);
@@ -90,20 +92,42 @@ export function groupPartners(partners: Partner[]) {
   partners = partners.filter((p) => !p.delisted && p.kinds.length > 0);
   const has = (p: Partner, k: Partner['kinds'][number]) => p.kinds.includes(k);
   const sponsor = (p: Partner) => has(p, 'sponsor');
-  const currentSponsors = partners.filter((p) => sponsor(p) && p.current).sort(byTier);
-  const current = (k: Partner['kinds'][number]) => partners.filter((p) => p.current && !sponsor(p) && has(p, k)).sort(byName);
+  const host = (p: Partner) => has(p, 'venue') || has(p, 'food');
+  const sponsorNow = (p: Partner) => sponsor(p) && p.current && !p.pastSponsor;
+  const currentSponsors = partners.filter(sponsorNow).sort(byTier);
+  // A past sponsor is in one category: with the hosts, when it is one.
+  const current = (k: Partner['kinds'][number]) => partners.filter((p) => p.current && (p.pastSponsor ? !host(p) : !sponsor(p)) && has(p, k)).sort(byName);
   return {
     currentSponsors,
     /** Current sponsors by tier, highest first; sponsors without a tier last. Empty tiers are left out. */
     sponsorsByTier: [...TIERS, undefined].map((tier) => ({ tier, partners: currentSponsors.filter((p) => p.tier === tier) })).filter((g) => g.partners.length > 0),
-    pastSponsors: partners.filter((p) => sponsor(p) && !p.current).sort(byTier),
+    pastSponsors: partners.filter((p) => sponsor(p) && !sponsorNow(p)).sort(byTier),
     // A current sponsor that also hosted is listed with the sponsors only.
-    venues: partners.filter((p) => (has(p, 'venue') || has(p, 'food')) && !(sponsor(p) && p.current)).sort(byName),
+    venues: partners.filter((p) => host(p) && !sponsorNow(p)).sort(byName),
     conferences: current('conference'),
     communities: current('community').filter((p) => !has(p, 'conference')),
     supporting: current('supporting').filter((p) => !has(p, 'conference') && !has(p, 'community')),
-    pastPartners: partners.filter((p) => !p.current && !sponsor(p) && !has(p, 'venue') && !has(p, 'food')).sort(byName),
+    pastPartners: partners.filter((p) => !p.current && !sponsor(p) && !host(p)).sort(byName),
   };
+}
+
+/** The three rows of the home page. A past sponsor or host that is current in another role is not a past supporter. */
+export function homePartners(partners: Partner[]) {
+  const g = groupPartners(partners);
+  const past = [...g.pastSponsors, ...g.venues, ...g.pastPartners].filter((p) => !p.current);
+  return {
+    sponsors: [...g.currentSponsors, ...g.venues.filter((p) => p.current)],
+    partners: [...g.conferences, ...g.communities, ...g.supporting],
+    // Once each: a past sponsor that also hosted is one supporter.
+    past: [...new Map(past.map((p) => [p.id, p])).values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+/** "Previous partners and sponsors" on /partners: those no group above it lists. */
+export function previousPartners(partners: Partner[]) {
+  const g = groupPartners(partners);
+  const listed = new Set([...g.venues, ...g.conferences, ...g.communities, ...g.supporting]);
+  return [...g.pastSponsors, ...g.pastPartners].filter((p) => !listed.has(p));
 }
 
 /** "Since 2025", "2024–2025", or undefined when no dates are recorded. */

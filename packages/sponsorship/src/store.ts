@@ -108,6 +108,8 @@ export interface SponsorStore {
   acknowledgeMeetupRebuilds(versions: string[]): Promise<void>;
   /** Meetups, contract on file and newest logo for each id (every id gets an entry). Postgres: at most three queries. */
   summaries(sponsorIds: string[]): Promise<Map<string, SponsorSummary>>;
+  /** Those that were active at some time, whatever they are now. Postgres: at most one query. */
+  everRan(sponsorIds: string[]): Promise<Set<string>>;
   /**
    * Makes the covered meetups exactly `meetups` (the board moves or bundles them; a sponsor picks
    * one). Meetups not in the list are taken off, not deleted.
@@ -478,6 +480,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
           ];
         }),
       ),
+    everRan: async (ids) => new Set(ids.filter((sid) => log.some((e) => e.sponsorId === sid && e.toStatus === 'active'))),
     async setMeetups(sid, list, actor) {
       const s = must(sid);
       const old = new Set(covered(sid).map((m) => m.eventId));

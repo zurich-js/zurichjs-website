@@ -1,14 +1,19 @@
 /**
- * Paid sponsorships override the partner list (owner, 19th November 2026).
+ * Paid sponsorships decide who is a current sponsor (owner, 19th and 30th November 2026).
  *
  * The partner list (the `partners` table; the list in partners.ts for a build without the database)
  * owns each partner's logos, hover colour, link and words. The sponsorships database (docs/domains/sponsorship/overview.md) owns who
  * is a current sponsor and at which tier:
  *
  *   a running sponsorship linked to a partner   -> that partner is a current sponsor at the database's tier
- *   a linked sponsorship that has ended         -> that partner is a past sponsor, without a tier
  *   a running sponsorship without a partner     -> listed by company name, without a logo
- *   no sponsorship linked to a partner          -> the partner list stands as it is
+ *   a sponsor without a running one             -> a past sponsor, without a tier, whatever its record says;
+ *                                                  its other roles stay as they are (`pastSponsor`)
+ *   anyone else                                 -> as the partner record says, without a tier
+ *
+ * The last two hold only with `decide`: the partners are records of the database (at least one) and the
+ * sponsorships were read (index.ts). Otherwise a partner with an ended sponsorship, and no other kind, is
+ * a past sponsor without a tier, and the partner list stands as it is for everyone without a sponsorship.
  *
  * A one-time sponsorship (a sponsor of one or more meetups) is current for its paid term like any
  * other, but it is thanked on the meetups it sponsors, not as a season sponsor of every meetup: the
@@ -73,11 +78,24 @@ const webUrl = (s: string | null) => {
   }
 };
 
+/** A partner without a running sponsorship, where only those make a current sponsor. */
+function withoutRunning(p: Partner, ended: boolean): Partner {
+  const { tier: _tier, ...rest } = p;
+  if (!ended && !p.kinds.includes('sponsor')) return rest;
+  if (p.kinds.every((k) => k === 'sponsor')) return { ...rest, kinds: ['sponsor'], current: false };
+  return { ...rest, kinds: p.kinds.includes('sponsor') ? p.kinds : ['sponsor', ...p.kinds], pastSponsor: true };
+}
+
 /**
  * The partner list with the sponsorships applied. `notes` says what a person should look at
- * (a sponsor shown without a logo, a sponsor left out); the build logs them.
+ * (a sponsor shown without a logo, a sponsor left out); the build logs them. `decide`: see above.
  */
-export function applySponsorships(partners: Partner[], rows: SponsorshipRow[], events: Event[] = []): { partners: Partner[]; events: Event[]; notes: string[] } {
+export function applySponsorships(
+  partners: Partner[],
+  rows: SponsorshipRow[],
+  events: Event[] = [],
+  { decide = false }: { decide?: boolean } = {},
+): { partners: Partner[]; events: Event[]; notes: string[] } {
   const notes: string[] = [];
   const valid = rows.filter((r) => tierOf(r) >= 0);
   const key = (r: SponsorshipRow) => r.partnerId?.trim() || null;
@@ -87,7 +105,7 @@ export function applySponsorships(partners: Partner[], rows: SponsorshipRow[], e
   const out = partners.map((p): Partner => {
     const mine = linked(p.id);
     // Withdrawn from promotion by the owner: a sponsorship never brings them back.
-    if (mine.length === 0 || isDelisted(p)) return p;
+    if (isDelisted(p) || (mine.length === 0 && !decide)) return p;
     const running = mine.filter((r) => RUNNING.includes(r.status));
     if (running.length > 0) {
       const coverage = coverageOf(running);
@@ -99,7 +117,9 @@ export function applySponsorships(partners: Partner[], rows: SponsorshipRow[], e
         ...(coverage ? { coverage } : {}),
       };
     }
-    if (!mine.some((r) => r.status === 'ended')) return p;
+    const ended = mine.some((r) => r.status === 'ended');
+    if (decide) return withoutRunning(p, ended);
+    if (!ended) return p;
     // Ended: no tier any more. A partner who is also a host or another kind keeps its own current flag.
     const { tier: _tier, ...rest } = p;
     return p.kinds.every((k) => k === 'sponsor') ? { ...rest, kinds: ['sponsor'], current: false } : rest;
@@ -121,7 +141,9 @@ export function applySponsorships(partners: Partner[], rows: SponsorshipRow[], e
     } else if (names.has(norm(r.companyName))) {
       // The same company as a partner record, but not linked: never a second, logo-less entry.
       notes.push(
-        `"${r.companyName}" has a running sponsorship that is not linked to its partner record: choose its partner record in /admin/sponsors. The partner list is shown unchanged.`,
+        `"${r.companyName}" has a running sponsorship that is not linked to its partner record: choose its partner record in /admin/sponsors. ${
+          decide ? 'It is not shown as a current sponsor until then.' : 'The partner list is shown unchanged.'
+        }`,
       );
     } else {
       const coverage = coverageOf(group);

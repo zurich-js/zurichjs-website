@@ -366,6 +366,32 @@ d('sponsorship database', () => {
     expect(mixedCase.get(bare.id)).toEqual(summaries.get(bare.id));
   });
 
+  it('says which of many sponsorships ever ran in one query, as their own events do', async () => {
+    const add = async (n: number, path: ('active' | 'pending')[], reason: 'withdrawn' | 'completed') => {
+      const { sponsor: s } = await store.create({ ...acme, companyName: `Ran ${n}` }, { email: `ran-${n}@x.ch`, name: 'R', role: 'primary' }, board);
+      for (const to of path) {
+        if (to === 'pending') await store.transition(s.id, { to: 'ended', actor: board, reason: 'completed' });
+        await store.transition(s.id, { to, actor: board });
+      }
+      await store.transition(s.id, { to: 'ended', actor: board, reason });
+      return s.id;
+    };
+    const { sponsor: imported } = await store.create({ ...acme, companyName: 'Ran import', status: 'active' }, { email: 'ran-import@x.ch', name: 'R', role: 'primary' }, board);
+    const ids = [await add(1, ['active'], 'completed'), await add(2, [], 'withdrawn'), await add(3, ['active', 'pending'], 'withdrawn'), imported.id];
+    let queries = 0;
+    const counted = postgresStore({ query: (text, params) => (queries++, pool.query(text, params)) });
+    const ran = await counted.everRan([...ids, 'not-a-uuid']);
+    expect(queries).toBe(1);
+    const each = await Promise.all(ids.map(async (id) => (await store.events(id)).some((e) => e.toStatus === 'active')));
+    expect(each).toEqual([true, false, true, true]);
+    expect(ids.map((id) => ran.has(id))).toEqual(each);
+    expect(ran.has('not-a-uuid')).toBe(false);
+    expect(await counted.everRan([ids[0]!.toUpperCase()])).toEqual(new Set([ids[0]!.toUpperCase()]));
+    // Nothing to ask about: no query.
+    expect(await counted.everRan(['not-a-uuid'])).toEqual(new Set());
+    expect(queries).toBe(2);
+  });
+
   it('handles each Stripe event once, separately from memberships', async () => {
     expect(await store.stripeEventSeen('evt_9')).toBe(false);
     await store.markStripeEvent('evt_9', 'invoice.paid');

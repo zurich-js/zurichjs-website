@@ -41,7 +41,7 @@ import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { afterLastMeetup, emailSponsor, meetupLabel, note, planLabel, slackText, sponsorFee, sponsorStore, who, zurichDay } from './sponsor.ts';
-import { CHECK_DAY, PAID_BEFORE_START, STARTS_LATER, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, PAID_OVER, STARTS_LATER, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
@@ -277,7 +277,11 @@ export async function createSponsor(
   if (existing && !claimable) return { result: 'exists', contact: existing };
   const meetups = input.cycle === 'once' ? await resolveMeetups(input.eventIds, upcoming) : [];
   const imported = input.mode === 'import';
-  if (imported && input.startedAt && input.startedAt > zurichDay(deps.now?.() ?? new Date())) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
+  const today = zurichDay(deps.now?.() ?? new Date());
+  const paidUntil = imported ? (input.cycle === 'once' ? afterLastMeetup(meetups) : input.paidUntil) : null;
+  if (imported && input.startedAt && input.startedAt > today) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
+  // One that is over never ran here: it is a past sponsor (addPastSponsor). One saved while it ran was found above, by its contact.
+  if (paidUntil && paidUntil <= today) throw new SponsorshipError(PAID_OVER, 400, input.cycle === 'once' ? 'eventIds' : 'paidUntil');
   const partnerId = await linkedPartner(input, partners);
   const open = partnerId && !input.another ? (await store.search({ limit: 5000 })).find((s) => s.partnerId === partnerId && s.status !== 'ended') : undefined;
   if (open) return { result: 'open', sponsor: open };
@@ -292,7 +296,7 @@ export async function createSponsor(
         status: imported ? 'active' : 'pending',
         source: imported ? 'imported' : 'invited',
         startedAt: imported ? input.startedAt : null,
-        paidUntil: imported ? (input.cycle === 'once' ? afterLastMeetup(meetups) : input.paidUntil) : null,
+        paidUntil,
         pricePerMeetup: input.pricePerMeetup,
         notes: input.notes,
       },

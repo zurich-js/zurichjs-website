@@ -102,6 +102,8 @@ describe('sponsorship board actions that fail half-way', () => {
     const once = { cycle: 'once', eventIds: ['event-dec'], paidUntil: undefined };
     for (const [over, field] of [
       [{ paidUntil: '2026-06-01' }, 'paidUntil'],
+      // Over: it is a past sponsor (owner, 30th November 2026).
+      [{ paidUntil: '2026-06-02' }, 'paidUntil'],
       [{ paidUntil: '2026-02-30' }, 'paidUntil'],
       [{ paidUntil: undefined }, 'paidUntil'],
       [{ startedAt: '0026-06-01' }, 'startedAt'],
@@ -110,7 +112,7 @@ describe('sponsorship board actions that fail half-way', () => {
     ] as const)
       expect(await answer(await add(over))).toMatchObject({ status: 400, body: { field } });
     expect(await store.search({})).toHaveLength(0);
-    expect((await add({ startedAt: '2026-06-01', paidUntil: '2026-06-02' })).status).toBe(200);
+    expect((await add({ startedAt: '2026-11-18', paidUntil: '2026-11-19' })).status).toBe(200);
   });
 
   it('adds a sponsor in one write: a failure leaves nothing, and the same form again works', async () => {

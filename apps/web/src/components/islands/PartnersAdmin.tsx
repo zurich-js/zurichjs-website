@@ -11,16 +11,31 @@
 import type { ComponentChildren, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
-import { Checkbox, FileField, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
+import { Checkbox, FileField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass, optionClass, optionInput } from '@zurichjs/design/recipes';
-import { PARTNER_KINDS, TIERS, samePartnerName, tierInfo, type LogoVariant, type PartnerKind, type Status, type Tier } from '@zurichjs/sponsorship';
+import { PARTNER_KINDS, samePartnerName, tierInfo, type LogoVariant, type PartnerKind, type Status } from '@zurichjs/sponsorship';
 import type { PartnerGroup, PartnerView } from '../../server/partner-admin.ts';
 import { NOT_SEEDED } from '../../server/sponsor-input.ts';
 import { ADD_AGAIN, api, isUnknown, post } from './admin-api.ts';
 import { changedKeys, clearDraft, keepDraft, readDraft, rebase, same, stay, useDraft, useUnloadWarning, useUnsaved } from './admin-drafts.ts';
-import { SHOWN, SHOWN_LABEL, decidedBy, flagsOf, hasTier, hostOf, setupItems, shownNow, shownOf, titles, type Decided, type SetupItem, type Shown } from './partner-setup.ts';
+import {
+  SHOWN,
+  SHOWN_LABEL,
+  addSponsorshipHref,
+  decidedBy,
+  flagsOf,
+  hostOf,
+  needsSponsorship,
+  setupItems,
+  shownNow,
+  shownOf,
+  titles,
+  type Decided,
+  type SetupItem,
+  type Shown,
+} from './partner-setup.ts';
 import { SupportedMeetups, usePublishedMeetups, type Published, type Supported } from './SupportedMeetups.tsx';
 import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from './forms/shared.tsx';
 import { Notice, Restored, STATUS_LABEL, focusHeading, follow, inputChecked, inputValue, usePartners, type FieldError } from './sponsors-admin/shared.tsx';
@@ -119,6 +134,7 @@ function useArrival(focus: boolean, ready = true) {
 /** The lists of the site (groupPartners in packages/events), and the partners in none of them. */
 const FIRST_ROW = 'In the first moving row on the home page.';
 const SECOND_ROW = 'In the second moving row on the home page.';
+const PAST_SPONSORS = 'In the second moving row on the home page, unless they are a current host or partner.';
 const GROUP: Record<PartnerGroup['key'], { title: string; intro: string }> = {
   currentSponsors: { title: 'Current sponsors', intro: 'In colour on the home page. A higher tier is bigger.' },
   venues: { title: 'Hosts, food and drinks', intro: 'Current ones are in colour on the home page, past ones in the second moving row.' },
@@ -126,7 +142,7 @@ const GROUP: Record<PartnerGroup['key'], { title: string; intro: string }> = {
   communities: { title: 'Communities', intro: FIRST_ROW },
   supporting: { title: 'Supporting partners', intro: FIRST_ROW },
   notSetUp: { title: 'Not set up yet', intro: 'Added with a sponsor invitation. Shown while a sponsorship runs.' },
-  pastSponsors: { title: 'Past sponsors', intro: SECOND_ROW },
+  pastSponsors: { title: 'Past sponsors', intro: PAST_SPONSORS },
   pastPartners: { title: 'Past partners', intro: SECOND_ROW },
   hidden: { title: 'Hidden', intro: 'Only named on past meetups they hosted.' },
 };
@@ -576,7 +592,6 @@ interface Form {
   url: string;
   kinds: PartnerKind[];
   shown: Shown | '';
-  tier: '' | Tier;
   description: string;
   blurb: string;
   allowReferrer: boolean;
@@ -594,7 +609,6 @@ const formOf = (p?: PartnerView): Form => ({
   kinds: p?.kinds ?? [],
   // Nothing is chosen for a new partner, or for one without a kind.
   shown: !p || (p.kinds.length === 0 && !p.delisted) ? '' : shownOf(p),
-  tier: p?.tier ?? '',
   description: p?.description ?? '',
   blurb: p?.blurb ?? '',
   allowReferrer: p?.allowReferrer ?? false,
@@ -620,7 +634,7 @@ function missing(f: Form, decided: Decided): FieldError {
 function payload(f: Form, p: PartnerView, decided: Decided) {
   const was = formOf(p);
   const hidden = f.shown === 'hidden';
-  const { pick: _pick, shown: _shown, tier: _tier, kinds, ...rest } = tidy(f);
+  const { pick: _pick, shown: _shown, kinds, ...rest } = tidy(f);
   return {
     ...Object.fromEntries(changedKeys(rest, { ...rest, ...was }).map((k) => [k, rest[k]])),
     ...(decided !== 'waiting' && !same(kinds, was.kinds) ? { kinds } : {}),
@@ -629,12 +643,8 @@ function payload(f: Form, p: PartnerView, decided: Decided) {
       : decided && hidden !== p.delisted
         ? flagsOf(hidden ? 'hidden' : decided === 'running' ? 'current' : 'past')
         : {}),
-    ...(losesTier(f, p, decided) ? { tier: null } : hasTier(kinds, f.shown, decided) && f.tier !== was.tier ? { tier: f.tier || null } : {}),
   };
 }
-/** A tier that was theirs to choose and no longer is, or one left over without Sponsor. */
-const losesTier = (f: Form, p: PartnerView, decided: Decided) =>
-  !!p.tier && !hasTier(f.kinds, f.shown, decided) && (hasTier(p.kinds, shownOf(p), decided) || !f.kinds.includes('sponsor'));
 
 interface FieldsProps {
   f: Form;
@@ -650,11 +660,14 @@ function MainFields({
   decided,
   locked = false,
   before = '',
+  addSponsorship,
   match,
   onOpen,
   children,
 }: FieldsProps & {
   decided: Decided;
+  /** Where to add the sponsorship they miss. */
+  addSponsorship?: string | false;
   /** Withdrawn in code: they stay hidden. */
   locked?: boolean;
   /** How they were shown before they were hidden here. */
@@ -715,19 +728,42 @@ function MainFields({
         </ChoiceGroup>
       )}
       {children}
-      <ShownChoice f={f} set={set} err={err} decided={decided} locked={locked} before={before} />
+      <ShownChoice f={f} set={set} err={err} decided={decided} locked={locked} before={before} sponsored={!!addSponsorship || f.kinds.includes('sponsor')} />
+      {addSponsorship && !locked && f.shown !== 'hidden' && (
+        <div class="flex flex-wrap">
+          <Button variant="secondary" grow href={addSponsorship} external={false} onClick={(e) => !e.metaKey && !e.ctrlKey && !e.shiftKey && stay() && e.preventDefault()}>
+            Add their sponsorship
+          </Button>
+        </div>
+      )}
     </>
   );
 }
 
 const DECIDED_TEXT: Record<NonNullable<Decided>, string> = {
   running: 'They are a current supporter while their sponsorship runs.',
-  ended: 'Their sponsorship has ended. They are a past supporter.',
+  ended: 'Their sponsorship has ended, so they are a past sponsor.',
+  starting: 'They are a past sponsor until their sponsorship starts.',
+  none: 'They are a past sponsor until a sponsorship runs.',
   waiting: 'They are shown as a sponsor once their sponsorship starts. Nothing to choose yet.',
 };
 
 /** One choice; where their sponsorship makes it, a sentence, and hiding them is a step of its own. */
-function ShownChoice({ f, set, err, decided, locked, before }: FieldsProps & { decided: Decided; locked: boolean; before: Shown | '' }) {
+function ShownChoice({
+  f,
+  set,
+  err,
+  decided,
+  locked,
+  before,
+  sponsored,
+}: FieldsProps & {
+  decided: Decided;
+  locked: boolean;
+  before: Shown | '';
+  /** They are a sponsor, or were one. */
+  sponsored: boolean;
+}) {
   if (decided || locked) {
     const hidden = f.shown === 'hidden';
     return (
@@ -744,14 +780,12 @@ function ShownChoice({ f, set, err, decided, locked, before }: FieldsProps & { d
       </div>
     );
   }
+  const hint =
+    f.shown === 'hidden'
+      ? 'They are only named on past meetups they hosted.'
+      : sponsored && 'This is for their other roles: only a running sponsorship makes them a current sponsor.';
   return (
-    <ChoiceGroup
-      legend="How are they shown?"
-      radio
-      hint={f.shown === 'hidden' && 'They are only named on past meetups they hosted.'}
-      error={err('shown')}
-      class="flex flex-wrap gap-2"
-    >
+    <ChoiceGroup legend="How are they shown?" radio hint={hint} error={err('shown')} class="flex flex-wrap gap-2">
       {SHOWN.map((v) => (
         <label key={v} class={optionClass(!!err('shown'))}>
           <input type="radio" name="shown" value={v} checked={f.shown === v} onChange={() => set({ shown: v })} class={optionInput} />
@@ -847,13 +881,12 @@ function OtherSpellings({ f, set }: Pick<FieldsProps, 'f' | 'set'>) {
 
 const MAIN_FIELDS = ['name', 'url', 'kinds', 'shown'];
 const MORE_FIELDS = ['description', 'blurb', 'allowReferrer', 'venueNames'];
-const FIELDS = [...MAIN_FIELDS, ...MORE_FIELDS, 'tier', 'supportedEvents', 'pick', 'logoBackground'];
+const FIELDS = [...MAIN_FIELDS, ...MORE_FIELDS, 'supportedEvents', 'pick', 'logoBackground'];
 const FIELD_LABEL: Record<keyof Form, string> = {
   name: 'the name',
   url: 'the website',
   kinds: 'what they do',
   shown: 'how they are shown',
-  tier: 'the tier',
   description: 'the few words',
   blurb: 'their own words',
   allowReferrer: 'whether their website is told',
@@ -987,31 +1020,19 @@ function EditPartner({
             }}
           />
         )}
-        <MainFields f={f} set={set} err={err} decided={decided} locked={p.locked} before={p.delisted ? '' : formOf(p).shown} match={match} onOpen={onOpen}>
+        <MainFields
+          f={f}
+          set={set}
+          err={err}
+          decided={decided}
+          locked={p.locked}
+          before={p.delisted ? '' : formOf(p).shown}
+          addSponsorship={needsSponsorship(f.kinds, sponsorships) && addSponsorshipHref(p)}
+          match={match}
+          onOpen={onOpen}
+        >
           {host && decided !== 'waiting' && <HostName f={f} set={set} err={err} id={p.id} published={published} partners={partners} />}
         </MainFields>
-        {hasTier(f.kinds, f.shown, decided) && (
-          <SelectField
-            label={optional('Sponsorship tier')}
-            name="tier"
-            value={f.tier}
-            invalid={!!err('tier')}
-            error={err('tier')}
-            onChange={(e) => set({ tier: inputValue(e) as Form['tier'] })}
-          >
-            <option value="">No tier</option>
-            {TIERS.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.name}
-              </option>
-            ))}
-          </SelectField>
-        )}
-        {losesTier(f, p, decided) && p.tier && (
-          <p class="m-0 text-compact" role="status">
-            Saving removes their {tierInfo(p.tier).name} tier. Only current sponsors have one.
-          </p>
-        )}
         <SupportedMeetups
           value={f.supportedEvents}
           pick={pick}
@@ -1105,6 +1126,7 @@ function AddPartner({
   const heading = useArrival(focus);
   const { partners: loaded } = usePartners(true, onSignedOut);
   const partners = Array.isArray(loaded) ? loaded : [];
+  const decided = decidedBy(f.kinds, []);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const match = [...partners, ...(taken ? [taken] : [])].find((x) => samePartnerName(x.name, f.name));
 
@@ -1119,7 +1141,7 @@ function AddPartner({
   const add = () =>
     run(async () => {
       setError(null);
-      const open = missing(f, null);
+      const open = missing(f, decided);
       // A name that is taken is said first. A whole form is sent: the server knows one that was sent before.
       if (open) return refuse(match ? { field: 'name', message: `${match.name} is already a partner. Open it instead.` } : open);
       const { name, url, kinds, shown } = f;
@@ -1127,7 +1149,7 @@ function AddPartner({
         name,
         url,
         kinds,
-        ...(shown ? flagsOf(shown) : {}),
+        ...(shown && (!decided || shown === 'hidden') ? flagsOf(shown) : {}),
         ...(kinds.includes('venue') ? { venueNames: [name.trim().slice(0, 100)] } : {}),
       });
       if (status === 401) return onSignedOut();
@@ -1160,7 +1182,7 @@ function AddPartner({
           }}
         >
           {restored && <Restored onRestart={restart} />}
-          <MainFields f={f} set={set} err={err} decided={null} match={match} onOpen={(id) => onOpen(id, same({ ...f, name: '', venueNames: [] }, formOf()))} />
+          <MainFields f={f} set={set} err={err} decided={decided} match={match} onOpen={(id) => onOpen(id, same({ ...f, name: '', venueNames: [] }, formOf()))} />
           {error && !MAIN_FIELDS.includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
           <div class="flex flex-wrap gap-3">
             <SubmitButton busy={busy} grow>
@@ -1170,7 +1192,7 @@ function AddPartner({
               Cancel
             </Button>
           </div>
-          <p class="m-0 text-compact text-ink-2">You add the logo next.</p>
+          <p class="m-0 text-compact text-ink-2">{f.kinds.includes('sponsor') ? 'You add the logo and their sponsorship next.' : 'You add the logo next.'}</p>
         </form>
       )}
     </section>

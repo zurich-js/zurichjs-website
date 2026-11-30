@@ -1,7 +1,7 @@
 /** The rules of the partner form (components/islands/partner-setup.ts). */
 import type { Status } from '@zurichjs/sponsorship';
 import { describe, expect, it } from 'vitest';
-import { decidedBy, flagsOf, hasTier, hostOf, setupItems, shownNow, shownOf, titles, SHOWN } from '../src/components/islands/partner-setup.ts';
+import { addSponsorshipHref, decidedBy, flagsOf, hostOf, needsSponsorship, setupItems, shownNow, shownOf, titles, SHOWN } from '../src/components/islands/partner-setup.ts';
 import type { PartnerView } from '../src/server/partner-admin.ts';
 
 const partner = (over: Partial<PartnerView> = {}): PartnerView => ({
@@ -48,22 +48,28 @@ describe('how a partner is shown', () => {
     expect(decidedBy(['sponsor'], is('ended'))).toBe('ended');
     expect(decidedBy(['sponsor', 'venue'], is('ended'))).toBeNull();
     expect(decidedBy([], is('pending'))).toBe('waiting');
-    expect(decidedBy(['sponsor'], is('pending'))).toBeNull();
+    expect(decidedBy(['sponsor'], is('pending'))).toBe('starting');
+    expect(decidedBy(['sponsor'], [])).toBe('none');
+    expect(decidedBy(['sponsor', 'venue'], [])).toBeNull();
     expect(decidedBy([], [])).toBeNull();
     // Ended before it ran: the site does not count it, and nothing is waiting any more.
-    expect(decidedBy(['sponsor'], [{ status: 'ended', ran: false }])).toBeNull();
+    expect(decidedBy(['sponsor'], [{ status: 'ended', ran: false }])).toBe('none');
     expect(decidedBy([], [{ status: 'ended', ran: false }])).toBeNull();
     expect(shownNow(partner(), 'running')).toBe('current');
-    expect(shownNow(partner({ current: true }), 'ended')).toBe('past');
+    for (const decided of ['ended', 'starting', 'none'] as const) expect(shownNow(partner({ current: true }), decided)).toBe('past');
     expect(shownNow(partner({ delisted: true }), 'running')).toBe('hidden');
     expect(shownNow(partner({ kinds: [] }), null)).toBeNull();
   });
 
-  it('has a tier only as a current sponsor without a sponsorship', () => {
-    expect(hasTier(['sponsor'], 'current', null)).toBe(true);
-    expect(hasTier(['sponsor'], 'current', 'running')).toBe(false);
-    expect(hasTier(['sponsor'], 'past', null)).toBe(false);
-    expect(hasTier(['venue'], 'current', null)).toBe(false);
+  it('offers to add a sponsorship where one is missing, with the partner and company filled in', () => {
+    expect(needsSponsorship(['sponsor'], [])).toBe(true);
+    expect(needsSponsorship(['sponsor', 'venue'], is('ended'))).toBe(true);
+    // A host whose sponsorship ended.
+    expect(needsSponsorship(['venue'], is('ended'))).toBe(true);
+    for (const status of ['pending', 'active', 'past_due', 'ending'] as const) expect(needsSponsorship(['sponsor'], is('ended', status))).toBe(false);
+    expect(needsSponsorship(['venue'], [])).toBe(false);
+    expect(needsSponsorship(['venue'], [{ status: 'ended', ran: false }])).toBe(false);
+    expect(addSponsorshipHref({ id: 'fin', name: 'FIN & Söhne' })).toBe('/admin/sponsors?add=new&partner=fin&company=FIN+%26+S%C3%B6hne');
   });
 });
 

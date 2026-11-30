@@ -6,7 +6,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./partners": "./src/partners.ts"
+    "./partners": "./src/partners.ts",
+    "./sponsorships": "./src/sponsorships.ts",
+    "./venue": "./src/venue.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -2,8 +2,9 @@
  * The sponsorship page (/partners/account). Sign in with an emailed link (Better Auth, the same
  * sign-in as members; the session is an httpOnly cookie), then start a sponsorship, finish one we
  * set up with the sponsor, or manage a running one: the plan, payment by card (Stripe), ending
- * it, company details, the logo, colleagues, agreements and contracts. The API is
- * /api/sponsorship/* (each route's header comment is the contract).
+ * it, company details, the logo, people, agreements and contracts. The API is
+ * /api/sponsorship/* (each route's header comment is the contract). The status and its one action
+ * come first on the page (sponsor-account/status.ts).
  *
  * Signing (owner, 18th November 2026): the first binding step signs the sponsorship agreement in
  * full (name and role). Once the current version is signed, a change or an ending is one tick.
@@ -20,64 +21,36 @@ import { Checkbox, ChipGroup, FileField, SelectField, TextArea, TextField, isEma
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
-import { buttonClass, cardClass, cx, noticeClass, type ButtonVariant } from '@zurichjs/design/recipes';
+import { StatusBanner } from '@zurichjs/design/islands/StatusBanner';
+import type { ContentsItem } from '@zurichjs/design/islands/Contents';
+import { buttonClass, cardClass, cx, noticeClass, statusButton } from '@zurichjs/design/recipes';
 import { setSignedIn } from '@zurichjs/design/session';
 import { SPONSORSHIP_TIERS } from '@zurichjs/content/partners';
 import { AGREEMENT, CYCLES, RECURRING, TIERS, changeTiming, feeLabel, isCycle, isTier, renewalReference, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
 import { zurichDay } from '@zurichjs/events';
-import { longDate, shortDate, shortDateTime } from '../../server/dates.ts';
-import type { SponsorView, agreementView, contactView, documentView, logoView } from '../../server/sponsor.ts';
-import { api } from './admin-api.ts';
+import { longDate, shortDate, shortDateTime, zurichDay as zurichToday } from '../../server/dates.ts';
+import type { SponsorView } from '../../server/sponsor.ts';
 import { TextButton, optional, useFocusFirstError, useFocusWhen } from './forms/shared.tsx';
+import { AccountStatus } from './sponsor-account/AccountStatus.tsx';
 import { CoveredMeetups } from './sponsor-account/CoveredMeetups.tsx';
-import { Fees, type FeesView } from './sponsor-account/Fees.tsx';
-import { Offer, type OfferView } from './sponsor-account/Offer.tsx';
+import { Offer } from './sponsor-account/Offer.tsx';
+import { Overview } from './sponsor-account/Overview.tsx';
+import { Payments } from './sponsor-account/Payments.tsx';
 import { Raffles } from './sponsor-account/Raffles.tsx';
+import { SetupSteps } from './sponsor-account/SetupSteps.tsx';
+import { AccountPage, Group, type Account } from './sponsor-account/layout.tsx';
+import { Actions, Mail, ResultNotice, Rows, body, call, hint, inlineLink, useResult, type Fail, type Message } from './sponsor-account/shared.tsx';
+import { SECTION, accountStatus, canAddCard, canChange, paidByLink, planName, running, setupSteps, type SectionKey, type Step } from './sponsor-account/status.ts';
+import type { AgreementView, ContactView, Ctx, Link, Me } from './sponsor-account/types.ts';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
 
-type ContactView = ReturnType<typeof contactView>;
-type AgreementView = ReturnType<typeof agreementView>;
-type LogoView = ReturnType<typeof logoView>;
-type DocumentView = ReturnType<typeof documentView>;
 type Role = ContactView['role'];
-
-interface PendingChange {
-  tier: Tier;
-  cycle: Cycle;
-  /** The renewal it applies from (YYYY-MM-DD). */
-  from: string;
-}
-
-/** GET /api/sponsorship/me. */
-interface Me {
-  email: string;
-  agreementVersion: string;
-  contact: ContactView | null;
-  sponsor: SponsorView | null;
-  contacts?: ContactView[];
-  agreements?: AgreementView[];
-  logos?: LogoView[];
-  contracts?: DocumentView[];
-  pendingChange?: PendingChange | null;
-  /** Stripe could not be asked for a scheduled change: `pendingChange` says nothing. */
-  pendingChangeUnknown?: boolean;
-  signedCurrent?: boolean;
-  signer?: { name: string; title: string } | null;
-  invitation?: { company: string; tierName: string } | null;
-  /** Waiting for payment: the board's open offer, with base, fee and total. */
-  offer?: OfferView | null;
-  /** Recurring: the processing fee in force, and one the board offered to confirm. */
-  fees?: FeesView;
-}
 
 interface Meetup {
   id: string;
   title: string;
   date: string;
 }
-
-/** A change we agreed with the sponsor, opened from the link in our email. */
-type Link = { kind: 'plan'; tier: Tier; cycle: Cycle } | { kind: 'end' };
 
 type View =
   | { kind: 'loading' }
@@ -88,25 +61,10 @@ type View =
   | { kind: 'ready'; me: Me }
   | { kind: 'error'; message: string };
 
-type Fail = { error: string; field?: string };
-type Result<T> = ({ ok: true } & T) | ({ ok: false } & Fail);
-type Message = { tone: 'success' | 'danger' | 'note'; text: ComponentChildren };
-
-/** What every part of the page needs. */
-interface Ctx {
-  me: Me;
-  contactEmail: string;
-  onSignedOut: () => void;
-  reload: () => Promise<void>;
-}
-
-const body = 'm-0 text-body text-ink-2 text-pretty';
-const hint = 'm-0 text-compact text-grey-text text-pretty';
-/** A note that is neither a result nor an error (a payment not finished). */
+/** A note that is neither a result nor an error (no meetup to choose yet). */
 const note = noticeClass('note', 'm-0 text-body');
 const fieldset = 'm-0 flex min-w-0 flex-col gap-4 border-0 p-0';
 const legend = 'mb-2 p-0 text-card-title font-bold';
-const inlineLink = 'font-bold text-black';
 
 const ROLE_LABEL: Record<Role, string> = { primary: 'Primary contact', billing: 'Billing contact', other: 'Colleague' };
 const CONTEXT_LABEL: Record<AgreementView['context'], string> = { start: 'Sponsorship', change: 'Change' };
@@ -116,28 +74,7 @@ const LOGO_MAX = 2 * 1024 * 1024;
 const MAX_CONTACTS = 10;
 const POLLS = 10;
 
-const planName = (tier: Tier, cycle: Cycle) => `${tierInfo(tier).name}, ${feeLabel(tier, cycle)}`;
 const benefitsOf = (t: Tier) => SPONSORSHIP_TIERS.find((o) => o.id === t)?.perks ?? [];
-const running = (s: SponsorView) => s.status === 'active' || s.status === 'past_due';
-/** Tier and how often they pay change here only for a running recurring sponsorship. */
-const canChange = (s: SponsorView) => running(s) && s.cycle !== 'once';
-
-/** One JSON (or multipart) call to the API. 401 signs the page out; a network failure becomes an error sentence. */
-async function call<T extends object>(
-  path: string,
-  init: { method?: string; json?: unknown; form?: FormData },
-  ctx: Pick<Ctx, 'contactEmail' | 'onSignedOut'>,
-): Promise<Result<T> | null> {
-  const method = init.method ?? 'POST';
-  const payload = init.form ? { body: init.form } : method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(init.json ?? {}) } : {};
-  const { status, body: data } = await api<T>(path, { method, ...payload });
-  if (status === 401) {
-    ctx.onSignedOut();
-    return null;
-  }
-  if (status < 200 || status >= 300 || !data.ok) return { ok: false, error: data.error ?? `That did not work. Write to ${ctx.contactEmail}.`, field: data.field };
-  return { ...data, ok: true };
-}
 
 /** Removes query parameters from the address bar, keeping the rest. */
 function dropParams(...names: string[]) {
@@ -170,36 +107,7 @@ function useErrors() {
   return { tried, setTried, server, setServer, errorOf, general };
 }
 
-/** The result of an action, shown next to where it happened and focused so it is read out. */
-function useResult() {
-  const [message, setMessage] = useState<Message | null>(null);
-  const ref = useFocusWhen<HTMLDivElement>(!!message);
-  return { message, set: setMessage, ref };
-}
-
 /* ------------------------------------------------------------------ small pieces */
-
-function ResultNotice({ result }: { result: ReturnType<typeof useResult> }) {
-  return result.message ? <Notice tone={result.message.tone} live focusRef={result.ref} title={result.message.text} /> : null;
-}
-
-/** Buttons side by side from the breakpoint, full width (stacked) below it. */
-function Actions({ children }: { children: ComponentChildren }) {
-  return <div class="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">{children}</div>;
-}
-
-function Rows({ rows }: { rows: [string, ComponentChildren][] }) {
-  return (
-    <dl class="m-0 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
-      {rows.map(([k, v]) => (
-        <div key={k} class="flex min-w-0 flex-col gap-0.5">
-          <dt class="text-meta text-grey-text">{k}</dt>
-          <dd class="m-0 text-lead font-bold break-words">{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 /** What a tier includes, as /partners lists it, folded away. */
 function Benefits({ summary, items }: { summary: string; items: string[] }) {
@@ -213,43 +121,6 @@ function Benefits({ summary, items }: { summary: string; items: string[] }) {
         ))}
       </ul>
     </details>
-  );
-}
-
-function Mail({ email }: { email: string }) {
-  return (
-    <a href={`mailto:${email}`} class={inlineLink}>
-      {email}
-    </a>
-  );
-}
-
-/** Stripe's billing portal: the card, the billing email and receipts. */
-function PortalButton({ ctx, variant = 'secondary' }: { ctx: Ctx; variant?: ButtonVariant }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const open = async () => {
-    setBusy(true);
-    setError('');
-    const r = await call<{ url: string }>('/api/sponsorship/portal', {}, ctx);
-    if (!r) return;
-    if (!r.ok) {
-      setBusy(false);
-      return setError(r.error);
-    }
-    location.assign(r.url);
-  };
-  return (
-    <>
-      <Button variant={variant} disabled={busy} onClick={() => void open()}>
-        {busy ? 'Opening Stripe…' : 'Card and receipts'}
-      </Button>
-      {error && (
-        <div class="md:basis-full">
-          <Notice tone="danger" live title={error} />
-        </div>
-      )}
-    </>
   );
 }
 
@@ -315,7 +186,20 @@ function AgreementLink({ children = 'sponsorship agreement' }: { children?: Comp
  * The signature block. A `field: 'agreement'` error from the server after ticking means the
  * agreement changed since the page loaded, so the reader is asked to reload.
  */
-function Signature({ sig, ctx, company, errorOf }: { sig: Signer; ctx: Ctx; company: string; errorOf: (k: string) => string }) {
+function Signature({
+  sig,
+  ctx,
+  company,
+  errorOf,
+  legendText = 'Sign the agreement',
+}: {
+  sig: Signer;
+  ctx: Ctx;
+  company: string;
+  errorOf: (k: string) => string;
+  /** The name of the full signature, when it is a numbered step. */
+  legendText?: string;
+}) {
   const id = useId();
   if (sig.mode === 'contract') return <p class={body}>Your signed contract is on file.</p>;
   const tickError = errorOf('agreement');
@@ -362,9 +246,9 @@ function Signature({ sig, ctx, company, errorOf }: { sig: Signer; ctx: Ctx; comp
 
   return (
     <fieldset class={fieldset}>
-      <legend class={legend}>Sign the agreement</legend>
+      <legend class={legend}>{legendText}</legend>
       <p class={hint}>
-        Read the <AgreementLink /> of {date} (opens in a new tab). You sign it for {company || 'the company'}, and your colleagues on this page get a copy by email.
+        Read the <AgreementLink /> of {date} (opens in a new tab). You sign it for {company || 'the company'}, and everyone under People gets a copy by email.
       </p>
       {tick(`I have read and accept the sponsorship agreement on behalf of ${company || 'the company'}.`)}
       <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -504,34 +388,49 @@ export default function SponsorAccount({ contactEmail }: { contactEmail: string 
     signedOut();
   };
 
-  if (view.kind === 'loading') return <Loading>Loading your sponsorship…</Loading>;
+  if (view.kind === 'loading')
+    return (
+      <div class={cardClass('filled', 'lg')}>
+        <Loading>Loading your sponsorship…</Loading>
+      </div>
+    );
 
   if (view.kind === 'unavailable')
     return (
-      <p class={cx(body, 'max-w-form')}>
-        Sponsor accounts are not available yet. To sponsor ZurichJS or ask about your sponsorship, write to <Mail email={contactEmail} />.
-      </p>
+      <AccountPage
+        status={
+          <StatusBanner
+            tone="neutral"
+            title="Not available yet"
+            text={
+              <>
+                Sponsor accounts are not available yet. To sponsor ZurichJS or ask about your sponsorship, write to <Mail email={contactEmail} />.
+              </>
+            }
+          />
+        }
+      />
     );
 
   // The covered meetups load on their own, so they still show when the sponsorship could not be loaded.
   if (view.kind === 'error')
     return (
-      <div class="flex flex-col gap-6">
-        <div class="flex max-w-form flex-col gap-4">
-          <Notice tone="danger" live title={view.message} />
-          <Actions>
-            <Button variant="secondary" onClick={() => location.reload()}>
+      <AccountPage
+        status={
+          <StatusBanner tone="danger" live title="Your sponsorship did not load" text={view.message}>
+            <Button {...statusButton('danger')} onClick={() => location.reload()}>
               Try again
             </Button>
-          </Actions>
-        </div>
+          </StatusBanner>
+        }
+      >
         <CoveredMeetups contactEmail={contactEmail} onSignedOut={signedOut} />
-      </div>
+      </AccountPage>
     );
 
   if (view.kind === 'sent')
     return (
-      <Notice tone="success" live as="h2" focusRef={sentRef} title="Check your email" class="max-w-form">
+      <Notice tone="success" live as="h2" focusRef={sentRef} title="Check your email">
         <p class="m-0 text-body">We sent a sign-in link to {view.email}. It works once, for 15 minutes.</p>
         <div class="flex min-h-chip items-center">
           <TextButton size="body" onClick={() => setView({ kind: 'signed-out' })}>
@@ -543,114 +442,145 @@ export default function SponsorAccount({ contactEmail }: { contactEmail: string 
 
   if (view.kind === 'signed-out')
     return (
-      <div class="grid grid-cols-auto-lg items-start gap-12">
-        <div class="flex flex-col gap-3.5">
-          <Heading>Sign in</Heading>
-          <p class={body}>
-            Sign in with your work email to start a sponsorship or to manage your company’s. We email you a link, so there is no password to remember. Colleagues your company added
-            sign in with their own email.
-          </p>
-        </div>
-        <form onSubmit={requestLink} noValidate class={cardClass('outline', 'lg')}>
-          {view.notice && <Notice tone="danger" live title={view.notice} />}
-          <TextField
-            label="Work email"
-            type="email"
-            name="email"
-            autoComplete="email"
-            value={email}
-            onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
-            invalid={tried && !!emailError}
-            error={tried ? emailError : undefined}
+      <AccountPage
+        status={
+          <StatusBanner
+            tone={view.notice ? 'danger' : 'neutral'}
+            live={!!view.notice}
+            title={view.notice ? 'That sign-in link no longer works' : 'Sign in to see your sponsorship'}
+            text={view.notice ?? 'Enter your work email. We email you a link, so there is no password to remember.'}
           />
-          {formError && <Notice tone="danger" live title={formError} />}
-          <Actions>
-            <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? 'Sending…' : 'Email me a sign-in link'}
-            </Button>
-          </Actions>
-        </form>
-      </div>
+        }
+      >
+        <div class="grid grid-cols-auto-lg items-start gap-8">
+          <form onSubmit={requestLink} noValidate class={cardClass('outline', 'lg')}>
+            <TextField
+              label="Work email"
+              type="email"
+              name="email"
+              autoComplete="email"
+              value={email}
+              onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+              invalid={tried && !!emailError}
+              error={tried ? emailError : undefined}
+            />
+            {formError && <Notice tone="danger" live title={formError} />}
+            <Actions>
+              <Button type="submit" variant="primary" disabled={busy}>
+                {busy ? 'Sending…' : 'Email me a sign-in link'}
+              </Button>
+            </Actions>
+          </form>
+          <div class={cardClass('filled', 'lg')}>
+            <Heading size="card">Who can sign in</Heading>
+            <ul class="m-0 flex list-disc flex-col gap-2 pl-5 text-body text-ink-2">
+              <li>People your company added sign in with their own email.</li>
+              <li>If your company does not sponsor ZurichJS yet, sign in to start.</li>
+            </ul>
+          </div>
+        </div>
+      </AccountPage>
     );
 
-  const bar = (address: string) => (
-    <div class="flex flex-wrap items-center justify-between gap-4">
-      <p class="m-0 min-w-0 text-body break-words text-ink-2">
-        Signed in as <strong class="text-black">{address}</strong>
-      </p>
-      <Button variant="secondary" onClick={() => void signOut()}>
-        Sign out
-      </Button>
-    </div>
-  );
+  const account = (address: string): Account => ({ email: address, signOut: () => void signOut() });
 
   if (view.kind === 'confirming')
     return (
-      <div class="flex max-w-wide flex-col gap-10">
-        {bar(view.email)}
-        <section aria-labelledby="h-confirming" class={cardClass('outline', 'lg')}>
-          <Heading id="h-confirming" size="subsection">
-            {view.slow ? 'Still waiting for Stripe' : 'Stripe is confirming your payment'}
-          </Heading>
-          <p role="status" class={body}>
-            {view.slow
-              ? `Stripe has not confirmed the payment yet. If you paid, it shows on your sponsorship page within a few minutes, and you are not charged twice. Questions: ${contactEmail}.`
-              : 'This takes a few seconds. The page updates by itself.'}
-          </p>
-          {view.slow && (
-            <Actions>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  // Stop waiting: the page shows the sponsorship as it is now.
-                  query.current.checkout = undefined;
-                  dropParams('checkout');
-                  void load();
-                }}
-              >
-                Back to your sponsorship
-              </Button>
-              <Button variant="secondary" onClick={() => location.reload()}>
-                Check again
-              </Button>
-            </Actions>
-          )}
-        </section>
-      </div>
+      <AccountPage
+        status={
+          <StatusBanner
+            tone="waiting"
+            live
+            title={view.slow ? 'We are still waiting for your payment' : 'Your payment is being confirmed'}
+            text={
+              view.slow
+                ? `Our payment provider Stripe has not confirmed the payment yet. If you paid, it shows here within a few minutes, and you are not charged twice. Questions: ${contactEmail}.`
+                : 'This takes a few seconds. The page updates by itself.'
+            }
+          >
+            {view.slow && (
+              <>
+                <Button {...statusButton('waiting')} onClick={() => location.reload()}>
+                  Check again
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    // Stop waiting: the page shows the sponsorship as it is now.
+                    query.current.checkout = undefined;
+                    dropParams('checkout');
+                    void load();
+                  }}
+                >
+                  Back to your sponsorship
+                </Button>
+              </>
+            )}
+          </StatusBanner>
+        }
+        account={account(view.email)}
+      />
     );
 
   const { me } = view;
   const ctx: Ctx = { me, contactEmail, onSignedOut: signedOut, reload: () => load() };
   const s = me.sponsor;
-  const invitation = me.invitation;
+  const notice = flash && <Notice tone={flash.tone} live focusRef={flashRef} title={flash.text} />;
 
+  if (me.invitation)
+    return (
+      <Invitation
+        ctx={ctx}
+        company={me.invitation.company}
+        tierName={me.invitation.tierName}
+        notice={notice}
+        account={account(me.email)}
+        onAnswered={(text) => {
+          setFlash(null);
+          setFlash({ tone: 'success', text });
+          void load();
+        }}
+      />
+    );
+  if (s) return <Sponsorship key={s.id} ctx={ctx} s={s} link={link} onCloseLink={() => setLink(null)} cancelled={cancelled} notice={notice} account={account(me.email)} />;
   return (
-    <div class="flex max-w-wide flex-col gap-12">
-      {bar(me.email)}
-      {flash && <Notice tone={flash.tone} live focusRef={flashRef} title={flash.text} />}
-      {invitation ? (
-        <Invitation
-          ctx={ctx}
-          company={invitation.company}
-          tierName={invitation.tierName}
-          onAnswered={(text) => {
-            setFlash(null);
-            setFlash({ tone: 'success', text });
-            void load();
-          }}
-        />
-      ) : s ? (
-        <Sponsorship key={s.id} ctx={ctx} s={s} link={link} onCloseLink={() => setLink(null)} cancelled={cancelled} />
-      ) : (
-        <StartForm ctx={ctx} s={null} cancelled={cancelled} />
-      )}
-    </div>
+    <AccountPage
+      status={
+        cancelled ? (
+          <StatusBanner tone="danger" live title="Your payment did not go through" text="Nothing was charged. Check the details below, then go to the card page again." />
+        ) : (
+          <StatusBanner tone="action" title="You have no sponsorship yet" text="Choose a plan, add your company, sign and pay by card. You can check everything before you pay.">
+            <Button {...statusButton('action')} href={`#${SECTION.setup}`}>
+              Choose a plan
+            </Button>
+          </StatusBanner>
+        )
+      }
+      notice={notice}
+      account={account(me.email)}
+    >
+      <StartForm ctx={ctx} s={null} />
+    </AccountPage>
   );
 }
 
 /* ------------------------------------------------------------------ invitation */
 
-function Invitation({ ctx, company, tierName, onAnswered }: { ctx: Ctx; company: string; tierName: string; onAnswered: (message: string) => void }) {
+function Invitation({
+  ctx,
+  company,
+  tierName,
+  notice,
+  account,
+  onAnswered,
+}: {
+  ctx: Ctx;
+  company: string;
+  tierName: string;
+  notice: ComponentChildren;
+  account: Account;
+  onAnswered: (message: string) => void;
+}) {
   const [busy, setBusy] = useState<'' | 'accept' | 'decline'>('');
   const result = useResult();
   const answer = async (decision: 'accept' | 'decline') => {
@@ -663,57 +593,96 @@ function Invitation({ ctx, company, tierName, onAnswered }: { ctx: Ctx; company:
     onAnswered(decision === 'accept' ? `You joined ${company}’s sponsorship.` : `Done. We removed your email from ${company}’s sponsorship.`);
   };
   return (
-    <section aria-labelledby="h-invitation" class={cardClass('outline', 'lg')}>
-      <Heading id="h-invitation" size="subsection">
-        Join {company}’s sponsorship
-      </Heading>
-      <p class={body}>
-        {company} added you to their ZurichJS sponsorship ({tierName}). Join to manage it with them.
-      </p>
-      <ResultNotice result={result} />
-      <Actions>
-        <Button variant="primary" disabled={!!busy} onClick={() => void answer('accept')}>
-          {busy === 'accept' ? 'Joining…' : 'Join'}
-        </Button>
-        <Button variant="secondary" disabled={!!busy} onClick={() => void answer('decline')}>
-          {busy === 'decline' ? 'Removing…' : 'This isn’t me'}
-        </Button>
-      </Actions>
-    </section>
+    <AccountPage
+      status={
+        <StatusBanner tone="action" title={`Join ${company}’s sponsorship`} text={`${company} added you to their ZurichJS sponsorship (${tierName}). Join to manage it with them.`}>
+          <Button {...statusButton('action')} disabled={!!busy} onClick={() => void answer('accept')}>
+            {busy === 'accept' ? 'Joining…' : 'Join'}
+          </Button>
+          <Button variant="secondary" inverse disabled={!!busy} onClick={() => void answer('decline')}>
+            {busy === 'decline' ? 'Removing…' : 'This isn’t me'}
+          </Button>
+        </StatusBanner>
+      }
+      notice={
+        <>
+          {notice}
+          <ResultNotice result={result} />
+        </>
+      }
+      account={account}
+    />
   );
 }
 
 /* ------------------------------------------------------------------ a sponsorship */
 
-function Sponsorship({ ctx, s, link, onCloseLink, cancelled }: { ctx: Ctx; s: SponsorView; link: Link | null; onCloseLink: () => void; cancelled: boolean }) {
+const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
+
+function Sponsorship({
+  ctx,
+  s,
+  link,
+  onCloseLink,
+  cancelled,
+  notice,
+  account,
+}: {
+  ctx: Ctx;
+  s: SponsorView;
+  link: Link | null;
+  onCloseLink: () => void;
+  cancelled: boolean;
+  notice: ComponentChildren;
+  account: Account;
+}) {
+  const { me, contactEmail, onSignedOut } = ctx;
   const [again, setAgain] = useState(false);
+  const [card, setCard] = useState(canAddCard(s) && cancelled);
   const recurring = s.cycle !== 'once';
   const [dismissedOffer, setDismissedOffer] = useState<string | undefined>();
   const result = useResult();
-  const offer = ctx.me.fees?.toConfirm;
+  const offer = me.fees?.toConfirm;
   const offeredPlan = offer?.id !== dismissedOffer ? offer?.plan : null;
   const review = link ?? (offeredPlan && !offeredPlan.scheduled && canChange(s) ? { kind: 'plan' as const, tier: offeredPlan.tier, cycle: offeredPlan.cycle } : null);
+  const status = accountStatus({ me, s, cancelled, review, again, today: zurichToday() });
+  const pending = s.status === 'pending';
+  const raffles = me.rafflesShown === true && !pending;
+  const canEnd = recurring && (running(s) || s.status === 'ending') && review?.kind !== 'end';
+
+  const meetupsTitle = raffles ? 'Meetups and raffles' : 'Meetups';
+  const item = (key: SectionKey, label: string, word?: string): ContentsItem =>
+    status.section === key && status.tone !== 'good'
+      ? { id: SECTION[key], label, word: 'Action needed', tone: status.tone === 'danger' ? 'danger' : 'black' }
+      : { id: SECTION[key], label, word, tone: 'grey' };
+  const contents = [
+    (pending || (s.status === 'ended' && again)) && item('setup', pending ? 'Set up' : 'Sponsor again'),
+    item('overview', 'Overview'),
+    !pending && item('payments', 'Payments'),
+    item('meetups', meetupsTitle),
+    s.status !== 'ended' && item('logo', 'Logo', me.logos?.length ? undefined : 'Missing'),
+    item('people', 'People', people(me.contacts?.length ?? 0)),
+    item('documents', 'Documents'),
+    canEnd && s.status !== 'ending' && item('end', 'End sponsorship'),
+  ].filter((x): x is ContentsItem => !!x);
+
+  const openCard = () => {
+    setCard(true);
+    requestAnimationFrame(() => document.getElementById('h-card')?.focus());
+  };
+
   return (
-    <>
-      {s.status === 'past_due' && (
-        <Notice tone="danger" title="Payment overdue">
-          <p class="m-0">
-            {s.hasStripeCustomer ? (
-              'Your last payment did not go through. Stripe tries again in a few days. Check your card under Card and receipts.'
-            ) : (
-              <>
-                We have not received your payment for this period yet. Write to <Mail email={ctx.contactEmail} /> if you have questions.
-              </>
-            )}
-          </p>
-          {s.hasStripeCustomer && (
-            <Actions>
-              <PortalButton ctx={ctx} variant="primary" />
-            </Actions>
-          )}
-        </Notice>
-      )}
-      <ResultNotice result={result} />
+    <AccountPage
+      status={<AccountStatus ctx={ctx} status={status} onRestart={() => setAgain(true)} onCard={openCard} />}
+      notice={
+        <>
+          {notice}
+          <ResultNotice result={result} />
+        </>
+      }
+      account={account}
+      contents={contents}
+    >
       {review && (
         <LinkedChange
           key={offer?.id}
@@ -728,182 +697,48 @@ function Sponsorship({ ctx, s, link, onCloseLink, cancelled }: { ctx: Ctx; s: Sp
               result.set(message);
               void ctx.reload();
             } else {
-              document.getElementById('h-sponsorship')?.focus();
+              document.getElementById(SECTION.overview)?.focus();
             }
           }}
         />
       )}
-      <nav aria-label="Account sections" class="flex flex-wrap gap-x-5 gap-y-2">
-        <TextButton href="#h-sponsorship">Current plan</TextButton>
-        {s.status !== 'pending' && <TextButton href="#h-raffles">Raffles</TextButton>}
-        {s.status !== 'ended' && <TextButton href="#h-logo">Logo</TextButton>}
-        {s.status !== 'pending' && s.status !== 'ended' && <TextButton href="#h-details">Billing details</TextButton>}
-        <TextButton href="#h-colleagues">Colleagues</TextButton>
-        <TextButton href="#h-agreements">Agreements</TextButton>
-      </nav>
-      <SponsorCard ctx={ctx} s={s} linkOpen={!!review} cancelled={cancelled} again={again} onAgain={() => setAgain(true)} />
-      {recurring && s.status !== 'pending' && ctx.me.fees && <Fees fees={ctx.me.fees} onSignedOut={ctx.onSignedOut} onChanged={() => void ctx.reload()} />}
-      <CoveredMeetups contactEmail={ctx.contactEmail} onSignedOut={ctx.onSignedOut} />
-      {s.status !== 'pending' && <Raffles contactEmail={ctx.contactEmail} onSignedOut={ctx.onSignedOut} />}
-      {s.status === 'pending' && ctx.me.offer && <Offer offer={ctx.me.offer} contactEmail={ctx.contactEmail} />}
-      {s.status === 'pending' && (!ctx.me.offer || ctx.me.offer.quote.interval) && <StartForm ctx={ctx} s={s} cancelled={cancelled} />}
-      {s.status === 'ended' && again && <StartForm ctx={ctx} s={s} cancelled={false} focus onCancel={() => setAgain(false)} />}
-      {s.status !== 'pending' && s.status !== 'ended' && <DetailsSection ctx={ctx} s={s} />}
+      {pending && (
+        <StartForm ctx={ctx} s={s}>
+          {me.offer && <Offer offer={me.offer} contactEmail={contactEmail} />}
+        </StartForm>
+      )}
+      {s.status === 'ended' && again && <StartForm ctx={ctx} s={s} focus onCancel={() => setAgain(false)} />}
+      <Overview
+        ctx={ctx}
+        s={s}
+        linkOpen={!!review}
+        changeForm={(onDone, onCancel) => <ChangePlan ctx={ctx} s={s} title="Change tier or how often you pay" onDone={onDone} onCancel={onCancel} />}
+      />
+      {!pending && (
+        <Payments
+          ctx={ctx}
+          s={s}
+          status={status}
+          cardOpen={card}
+          onCard={() => setCard(!card)}
+          cardForm={<AddCard ctx={ctx} s={s} cancelled={cancelled} onCancel={() => setCard(false)} />}
+        >
+          {s.status !== 'ended' && <DetailsSection ctx={ctx} s={s} />}
+        </Payments>
+      )}
+      {raffles ? (
+        <Group id={SECTION.meetups} title={meetupsTitle}>
+          <CoveredMeetups as="h3" raffles contactEmail={contactEmail} onSignedOut={onSignedOut} />
+          <Raffles contactEmail={contactEmail} onSignedOut={onSignedOut} />
+        </Group>
+      ) : (
+        <CoveredMeetups id={SECTION.meetups} title={meetupsTitle} contactEmail={contactEmail} onSignedOut={onSignedOut} />
+      )}
       {s.status !== 'ended' && <LogoSection ctx={ctx} s={s} />}
-      <Colleagues ctx={ctx} />
-      <Agreements ctx={ctx} />
-      {recurring && (running(s) || s.status === 'ending') && review?.kind !== 'end' && <EndSection ctx={ctx} s={s} />}
-    </>
-  );
-}
-
-function statusLine(s: SponsorView): string {
-  switch (s.status) {
-    case 'pending':
-      return 'Waiting for your first payment';
-    case 'active':
-      return s.paidThrough ? `Active, paid through ${longDate(s.paidThrough)}` : 'Active';
-    case 'past_due':
-      return 'Payment overdue';
-    case 'ending':
-      return s.lastDay ? `Ending on ${longDate(s.lastDay)}` : 'Ending with the period you paid for';
-    case 'ended':
-      return s.lastDay ? `Ended on ${longDate(s.lastDay)}` : 'Ended';
-    default:
-      return s.statusLabel.charAt(0).toUpperCase() + s.statusLabel.slice(1);
-  }
-}
-
-/** The summary card: where things stand, the plan, and the actions on it. */
-function SponsorCard({ ctx, s, linkOpen, cancelled, again, onAgain }: { ctx: Ctx; s: SponsorView; linkOpen: boolean; cancelled: boolean; again: boolean; onAgain: () => void }) {
-  const manualCard = s.paymentMode === 'manual' && s.status === 'active' && s.cycle !== 'once';
-  const [panel, setPanel] = useState<'' | 'change' | 'card'>(manualCard && cancelled ? 'card' : '');
-  const [busy, setBusy] = useState<'' | 'undo' | 'keep'>('');
-  const result = useResult();
-  const pending = canChange(s) ? (ctx.me.pendingChange ?? null) : null;
-
-  const post = async (path: string, what: 'undo' | 'keep', json: object, done: string) => {
-    setBusy(what);
-    result.set(null);
-    const r = await call(path, { json }, ctx);
-    setBusy('');
-    if (!r) return;
-    if (!r.ok) return result.set({ tone: 'danger', text: r.error });
-    result.set({ tone: 'success', text: done });
-    await ctx.reload();
-  };
-
-  const rows: [string, ComponentChildren][] = [
-    [linkOpen ? 'Current tier' : 'Tier', s.tierName],
-    [linkOpen ? 'Current plan fee' : 'Fee', s.feeLabel],
-    ['How often you pay', s.cycle === 'once' ? 'One-time' : s.cycleLabel],
-    ['Payment', s.paymentLabel],
-  ];
-  if (s.cycle === 'once' && s.meetups.length)
-    rows.push([
-      s.meetups.length === 1 ? 'Meetup' : 'Meetups',
-      <ul key="meetups" class="m-0 flex list-none flex-col gap-1 p-0">
-        {s.meetups.map((m) => (
-          <li key={m.eventId}>
-            {m.title}, {longDate(m.date)}
-          </li>
-        ))}
-      </ul>,
-    ]);
-  if (s.status === 'past_due' && s.paidThrough) rows.push(['Paid through', longDate(s.paidThrough)]);
-  if (s.startedAt) rows.push(['Sponsor since', longDate(s.startedAt)]);
-  if (canChange(s) && ctx.me.pendingChangeUnknown) rows.push(['Next renewal', 'We couldn’t check for a change waiting for your renewal. Reload the page to see it.']);
-  if (pending)
-    rows.push([
-      `From ${longDate(pending.from)}`,
-      <span key="pending" class="flex flex-col items-start gap-1">
-        {planName(pending.tier, pending.cycle)}
-        <span class="flex min-h-chip items-center">
-          <TextButton
-            disabled={!!busy}
-            onClick={() =>
-              void post(
-                '/api/sponsorship/plan',
-                'keep',
-                { tier: s.tier, cycle: s.cycle, replaces: renewalReference(pending) },
-                `Done. You stay on ${planName(s.tier, s.cycle)}. The scheduled change is cancelled.`,
-              )
-            }
-          >
-            {busy === 'keep' ? 'Keeping…' : 'Keep current plan'}
-          </TextButton>
-        </span>
-      </span>,
-    ]);
-
-  const toggle = (p: 'change' | 'card') => {
-    result.set(null);
-    setPanel(panel === p ? '' : p);
-  };
-
-  return (
-    <section aria-labelledby="h-sponsorship" class="flex flex-col gap-4">
-      <div class={cardClass('filled', 'lg')}>
-        <div class="flex flex-col gap-1">
-          <Heading id="h-sponsorship" size="subsection" focus class="scroll-mt-header">
-            {s.companyName}
-          </Heading>
-          <p class={cx('m-0 text-card-title font-bold', s.status === 'past_due' ? 'text-danger' : 'text-black')}>{statusLine(s)}</p>
-        </div>
-        <Rows rows={rows} />
-        {s.status !== 'ended' && <Benefits summary="What your sponsorship includes" items={s.benefits} />}
-        {(s.hasStripeCustomer || (canChange(s) && !linkOpen) || manualCard || s.status === 'ending' || (s.status === 'ended' && !again)) && (
-          <Actions>
-            {s.status === 'ending' && (
-              <Button
-                variant="primary"
-                disabled={!!busy}
-                onClick={() => void post('/api/sponsorship/end/undo', 'undo', {}, 'Done. Your sponsorship continues as before, and it renews as usual.')}
-              >
-                {busy === 'undo' ? 'Keeping…' : 'Keep the sponsorship'}
-              </Button>
-            )}
-            {s.status === 'ended' && !again && (
-              <Button variant="primary" onClick={onAgain}>
-                Sponsor again
-              </Button>
-            )}
-            {manualCard && (
-              <Button variant="primary" onClick={() => toggle('card')} aria-expanded={panel === 'card'} aria-controls="panel-card">
-                Add a card
-              </Button>
-            )}
-            {canChange(s) && !linkOpen && (
-              <Button variant="secondary" onClick={() => toggle('change')} aria-expanded={panel === 'change'} aria-controls="panel-change">
-                Change tier or how often you pay
-              </Button>
-            )}
-            {s.hasStripeCustomer && <PortalButton ctx={ctx} />}
-          </Actions>
-        )}
-      </div>
-      <ResultNotice result={result} />
-      {panel === 'change' && canChange(s) && (
-        <div id="panel-change" class={cardClass('outline', 'lg')}>
-          <ChangePlan
-            ctx={ctx}
-            s={s}
-            title="Change tier or how often you pay"
-            onDone={(message) => {
-              setPanel('');
-              result.set(message);
-              void ctx.reload();
-            }}
-            onCancel={() => setPanel('')}
-          />
-        </div>
-      )}
-      {panel === 'card' && manualCard && (
-        <div id="panel-card" class={cardClass('outline', 'lg')}>
-          <AddCard ctx={ctx} s={s} cancelled={cancelled} onCancel={() => setPanel('')} />
-        </div>
-      )}
-    </section>
+      <People ctx={ctx} />
+      <Documents ctx={ctx} />
+      {canEnd && <EndSection ctx={ctx} s={s} />}
+    </AccountPage>
   );
 }
 
@@ -1162,7 +997,7 @@ function EndSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   if (s.status === 'ending' && !result.message) return null;
   return (
     <section aria-labelledby="h-end" class="flex flex-col gap-4">
-      <Heading id="h-end" size="card">
+      <Heading id={SECTION.end} size="card" focus class="scroll-mt-header">
         End sponsorship
       </Heading>
       {result.message ? (
@@ -1231,24 +1066,19 @@ function AddCard({ ctx, s, cancelled, onCancel }: { ctx: Ctx; s: SponsorView; ca
 
   return (
     <form ref={formRef} onSubmit={submit} noValidate class="flex flex-col gap-6">
-      <Heading as="h3" size="card" focus={headingRef}>
+      <Heading as="h3" id="h-card" size="card" focus={headingRef} class="scroll-mt-header">
         Add a card
       </Heading>
-      {cancelled && (
-        <p role="status" class={note}>
-          Payment not completed. Nothing was charged.
-        </p>
-      )}
       <p class={body}>
-        You pay by bank transfer to ZurichJS today. With a card, Stripe charges {s.feeLabel} from then on.
+        You pay by bank transfer to ZurichJS today. With a card, you pay {s.feeLabel} automatically from then on.
         {s.paidUntil ? ` Nothing is charged before ${longDate(s.paidUntil)}.` : ''}
       </p>
-      <p class={hint}>You add the card on Stripe’s secure page.</p>
+      <p class={hint}>You add the card on the secure page of our payment provider Stripe.</p>
       <Signature sig={sig} ctx={ctx} company={s.companyName} errorOf={errorOf} />
       <ResultNotice result={result} />
       <Actions>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Opening Stripe…' : signedLabel(sig, 'Sign and add a card', 'Add a card')}
+          {busy ? 'Opening Stripe…' : signedLabel(sig, 'Sign and go to the card page', 'Go to the card page')}
         </Button>
         <Button variant="secondary" onClick={onCancel}>
           Cancel
@@ -1301,9 +1131,10 @@ function DetailFields({ value, onChange, errorOf }: { value: Details; onChange: 
 
 /**
  * Start a sponsorship, finish one that is waiting for its first payment (one we set up keeps our
- * plan; a bundle of meetups we priced is shown in the card above, not chosen), or sponsor again after one ended.
+ * plan; a bundle of meetups we priced is shown in the overview, not chosen), or sponsor again after one ended.
+ * The form has the steps of the list above it. An offer with its own payment link has no form.
  */
-function StartForm({ ctx, s, cancelled, focus, onCancel }: { ctx: Ctx; s: SponsorView | null; cancelled: boolean; focus?: boolean; onCancel?: () => void }) {
+function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: SponsorView | null; focus?: boolean; onCancel?: () => void; children?: ComponentChildren }) {
   const pendingNow = s?.status === 'pending';
   const bundle = pendingNow && s.source !== 'self_serve' && s.cycle === 'once';
   const [details, setDetails] = useState<Details>(detailsOf(s));
@@ -1322,7 +1153,8 @@ function StartForm({ ctx, s, cancelled, focus, onCancel }: { ctx: Ctx; s: Sponso
   const formRef = useRef<HTMLFormElement>(null);
   const headingRef = useFocusWhen<HTMLHeadingElement>(!!focus);
   const focusError = useFocusFirstError(formRef);
-  const needMeetups = cycle === 'once' && !bundle;
+  const byLink = pendingNow && paidByLink(ctx.me);
+  const needMeetups = cycle === 'once' && !bundle && !byLink;
 
   useEffect(() => {
     if (!needMeetups || meetups !== null) return;
@@ -1374,26 +1206,21 @@ function StartForm({ ctx, s, cancelled, focus, onCancel }: { ctx: Ctx; s: Sponso
     meetups === 'error'
       ? 'We couldn’t load the upcoming meetups. Reload the page, or write to us.'
       : 'There is no upcoming meetup to sponsor yet. Choose another option, or write to us.';
-  const title = pendingNow ? 'Finish setting up' : s?.status === 'ended' ? 'Sponsor again' : 'Start a sponsorship';
-  const intro = pendingNow
-    ? s.source !== 'self_serve'
-      ? `We set up this sponsorship with you. Add your billing details${s.hasContract ? '' : ', sign'} and pay.`
-      : cancelled
-        ? 'Check the details and continue to payment.'
-        : 'Your payment was not completed, so nothing was charged. Check the details and continue.'
-    : s?.status === 'ended'
-      ? 'Thank you for sponsoring ZurichJS. Choose a tier and how often you pay, check your details and sign.'
-      : null;
+  const title = pendingNow ? 'Set up your sponsorship' : s?.status === 'ended' ? 'Sponsor again' : 'Start a sponsorship';
+  const steps = setupSteps(ctx.me, s);
+  const step = (id: Step['id']) => {
+    const n = steps.findIndex((x) => x.id === id);
+    return `${n + 1}. ${steps[n]?.label ?? ''}`;
+  };
+  const signing = <Signature sig={sig} ctx={ctx} company={company} errorOf={errorOf} legendText={sig.base === 'full' ? step('sign') : undefined} />;
 
   return (
     <section id="start" aria-labelledby="h-start" class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <Heading id="h-start" size="subsection" focus={headingRef}>
+        <Heading id={SECTION.setup} size="subsection" focus={headingRef} class="scroll-mt-header">
           {title}
         </Heading>
-        {intro ? (
-          <p class={body}>{intro}</p>
-        ) : (
+        {!s && (
           <p class={body}>
             Sponsor ZurichJS as a company. See the tiers on{' '}
             <a href="/partners" class={inlineLink}>
@@ -1403,87 +1230,87 @@ function StartForm({ ctx, s, cancelled, focus, onCancel }: { ctx: Ctx; s: Sponso
           </p>
         )}
       </div>
-      {cancelled && (
-        <p role="status" class={note}>
-          Payment not completed. Nothing was charged.
-        </p>
-      )}
-      <form ref={formRef} onSubmit={submit} noValidate class={cardClass('outline', 'lg', 'md:gap-10')}>
-        {!bundle && (
+      <SetupSteps steps={steps} />
+      {children}
+      {!byLink && (
+        <form ref={formRef} onSubmit={submit} noValidate class={cardClass('outline', 'lg', 'md:gap-10')}>
+          {!bundle && (
+            <fieldset class={fieldset}>
+              <legend class={legend}>{step('plan')}</legend>
+              <ChipGroup<Tier> label="Tier" value={tier} onChange={setTier} options={TIERS.map((t) => ({ value: t.key, label: `${t.name}, ${feeLabel(t.key, cycle)}` }))} />
+              <ChipGroup<Cycle> label="How often you pay" value={cycle} onChange={setCycle} options={CYCLES.map((c) => ({ value: c.key, label: CYCLE_CHOICE[c.key] }))} />
+              {needMeetups &&
+                (meetups === null ? (
+                  <p role="status" class={hint}>
+                    Loading the upcoming meetups…
+                  </p>
+                ) : upcoming.length ? (
+                  <SelectField
+                    label="Meetup"
+                    name="eventId"
+                    value={eventId}
+                    invalid={!!errorOf('eventId')}
+                    error={errorOf('eventId') || undefined}
+                    onChange={(e) => setEventId((e.target as HTMLSelectElement).value)}
+                  >
+                    <option value="">Choose a meetup</option>
+                    {upcoming.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}, {longDate(m.date)}
+                      </option>
+                    ))}
+                  </SelectField>
+                ) : errorOf('eventId') ? (
+                  <Notice tone="danger" live title={noMeetups} />
+                ) : (
+                  <p class={note}>{noMeetups}</p>
+                ))}
+              <Benefits summary={`What ${tierInfo(tier).name} includes`} items={benefitsOf(tier)} />
+            </fieldset>
+          )}
+
           <fieldset class={fieldset}>
-            <legend class={legend}>Plan</legend>
-            <ChipGroup<Tier> label="Tier" value={tier} onChange={setTier} options={TIERS.map((t) => ({ value: t.key, label: `${t.name}, ${feeLabel(t.key, cycle)}` }))} />
-            <ChipGroup<Cycle> label="How often you pay" value={cycle} onChange={setCycle} options={CYCLES.map((c) => ({ value: c.key, label: CYCLE_CHOICE[c.key] }))} />
-            {needMeetups &&
-              (meetups === null ? (
-                <p role="status" class={hint}>
-                  Loading the upcoming meetups…
-                </p>
-              ) : upcoming.length ? (
-                <SelectField
-                  label="Meetup"
-                  name="eventId"
-                  value={eventId}
-                  invalid={!!errorOf('eventId')}
-                  error={errorOf('eventId') || undefined}
-                  onChange={(e) => setEventId((e.target as HTMLSelectElement).value)}
-                >
-                  <option value="">Choose a meetup</option>
-                  {upcoming.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}, {longDate(m.date)}
-                    </option>
-                  ))}
-                </SelectField>
-              ) : errorOf('eventId') ? (
-                <Notice tone="danger" live title={noMeetups} />
-              ) : (
-                <p class={note}>{noMeetups}</p>
-              ))}
-            <Benefits summary={`What ${tierInfo(tier).name} includes`} items={benefitsOf(tier)} />
+            <legend class={legend}>{step('company')}</legend>
+            <DetailFields value={details} onChange={setDetails} errorOf={errorOf} />
           </fieldset>
-        )}
 
-        <fieldset class={fieldset}>
-          <legend class={legend}>Company and billing</legend>
-          <DetailFields value={details} onChange={setDetails} errorOf={errorOf} />
-        </fieldset>
+          {sig.base === 'full' && signing}
 
-        <fieldset class={fieldset}>
-          <legend class={legend}>Payment</legend>
-          <p class={body}>You pay by card on Stripe’s secure page.</p>
-          {feeOffer && (
-            <Checkbox
-              label={
-                feeOffer.surcharge
-                  ? `I agree to pay the card processing fee of ${feeOffer.surcharge} ${feeOffer.per}, a separate line on every renewal (${feeOffer.total} ${feeOffer.per} in total).`
-                  : `I agree to pay ${feeOffer.total} ${feeOffer.per}. ZurichJS covers the processing fee.`
-              }
-              checked={acceptFee}
-              onChange={(e) => setAcceptedFeeId((e.target as HTMLInputElement).checked ? feeOffer.id : null)}
-            />
-          )}
-        </fieldset>
+          <fieldset class={fieldset}>
+            <legend class={legend}>{step('pay')}</legend>
+            <p class={body}>You pay by card on the secure page of our payment provider Stripe.</p>
+            {feeOffer && (
+              <Checkbox
+                label={
+                  feeOffer.surcharge
+                    ? `I agree to pay the card processing fee of ${feeOffer.surcharge} ${feeOffer.per}, a separate line on every renewal (${feeOffer.total} ${feeOffer.per} in total).`
+                    : `I agree to pay ${feeOffer.total} ${feeOffer.per}. ZurichJS covers the processing fee.`
+                }
+                checked={acceptFee}
+                onChange={(e) => setAcceptedFeeId((e.target as HTMLInputElement).checked ? feeOffer.id : null)}
+              />
+            )}
+            {sig.base !== 'full' && signing}
+          </fieldset>
 
-        <Signature sig={sig} ctx={ctx} company={company} errorOf={errorOf} />
-
-        <ResultNotice result={result} />
-        <Actions>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? 'Opening Stripe…' : sig.mode === 'contract' ? 'Continue to payment' : signedLabel(sig, 'Sign and continue to payment', 'Confirm and continue to payment')}
-          </Button>
-          {onCancel && (
-            <Button variant="secondary" onClick={onCancel}>
-              Cancel
+          <ResultNotice result={result} />
+          <Actions>
+            <Button type="submit" variant="primary" disabled={busy}>
+              {busy ? 'Opening Stripe…' : sig.mode === 'contract' ? 'Continue to payment' : signedLabel(sig, 'Sign and continue to payment', 'Confirm and continue to payment')}
             </Button>
-          )}
-        </Actions>
-      </form>
+            {onCancel && (
+              <Button variant="secondary" onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+          </Actions>
+        </form>
+      )}
     </section>
   );
 }
 
-/* ------------------------------------------------------------------ details, logo, colleagues, agreements */
+/* ------------------------------------------------------------------ details, logo, people, documents */
 
 function DetailsSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   const [editing, setEditing] = useState(false);
@@ -1525,8 +1352,8 @@ function DetailsSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   };
 
   return (
-    <section aria-labelledby="h-details" class="flex flex-col gap-4">
-      <Heading id="h-details" size="subsection" focus class="scroll-mt-header">
+    <section aria-labelledby="h-details" class="flex flex-col gap-4 pt-3">
+      <Heading as="h3" id="h-details" size="card" focus class="scroll-mt-header">
         Company and billing details
       </Heading>
       {editing ? (
@@ -1639,14 +1466,11 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   };
 
   return (
-    <section aria-labelledby="h-logo" class="flex flex-col gap-4">
-      <Heading id="h-logo" size="subsection" focus class="scroll-mt-header">
-        Logo
-      </Heading>
+    <Group id={SECTION.logo} title="Logo">
       <p class={body}>
         {latest
           ? 'Your latest logo. An organiser adds new logos to zurichjs.com and the sponsor slides.'
-          : 'Upload your logo. An organiser adds it to zurichjs.com and the sponsor slides.'}
+          : 'You have not uploaded a logo on this page yet. An organiser adds it to zurichjs.com and the sponsor slides.'}
       </p>
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         {latest && (
@@ -1666,8 +1490,8 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
             </figcaption>
           </figure>
         )}
-        <details>
-          <summary class={buttonClass({ variant: 'secondary' })}>{latest ? 'Replace logo' : 'Add logo'}</summary>
+        <details id="logo-upload">
+          <summary class={buttonClass({ variant: 'secondary' })}>{latest ? 'Replace your logo' : 'Choose a logo file'}</summary>
           <form ref={formRef} onSubmit={upload} noValidate class="flex flex-col gap-4 pt-4">
             <FileField
               key={picker}
@@ -1688,11 +1512,11 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
         </details>
       </div>
       <ResultNotice result={result} />
-    </section>
+    </Group>
   );
 }
 
-function Colleagues({ ctx }: { ctx: Ctx }) {
+function People({ ctx }: { ctx: Ctx }) {
   const { me } = ctx;
   const contacts = me.contacts ?? [];
   const [form, setForm] = useState<{ name: string; email: string; role: Role }>({ name: '', email: '', role: 'billing' });
@@ -1756,11 +1580,8 @@ function Colleagues({ ctx }: { ctx: Ctx }) {
   };
 
   return (
-    <section aria-labelledby="h-colleagues" class="flex flex-col gap-4">
-      <Heading id="h-colleagues" size="subsection" focus class="scroll-mt-header">
-        Colleagues
-      </Heading>
-      <p class={body}>Everyone listed can sign in here with their own email. Billing contacts get the payment emails and receipts; without one, they go to the primary contact.</p>
+    <Group id={SECTION.people} title="People">
+      <p class={body}>Everyone listed can sign in here with their own email. Billing contacts get the payment emails and receipts. Without one, those go to the primary contact.</p>
       <ul class="m-0 flex list-none flex-col gap-3 p-0">
         {contacts.map((c) => {
           const self = c.id === me.contact?.id;
@@ -1815,7 +1636,7 @@ function Colleagues({ ctx }: { ctx: Ctx }) {
       ) : (
         <details>
           <summary id="h-add" class={buttonClass({ variant: 'secondary' })}>
-            Add a colleague
+            Add a person
           </summary>
           <form ref={formRef} onSubmit={add} noValidate aria-labelledby="h-add" class="flex max-w-form flex-col gap-4 pt-4">
             <p class={hint}>We do not email them. They join by signing in here with the email you add.</p>
@@ -1849,24 +1670,21 @@ function Colleagues({ ctx }: { ctx: Ctx }) {
             <ResultNotice result={result} />
             <Actions>
               <Button type="submit" variant="primary" disabled={busy === 'add'}>
-                {busy === 'add' ? 'Adding…' : 'Add colleague'}
+                {busy === 'add' ? 'Adding…' : 'Add this person'}
               </Button>
             </Actions>
           </form>
         </details>
       )}
-    </section>
+    </Group>
   );
 }
 
-function Agreements({ ctx }: { ctx: Ctx }) {
+function Documents({ ctx }: { ctx: Ctx }) {
   const agreements = ctx.me.agreements ?? [];
   const contracts = ctx.me.contracts ?? [];
   return (
-    <section aria-labelledby="h-agreements" class="flex flex-col gap-4">
-      <Heading id="h-agreements" size="subsection" focus class="scroll-mt-header">
-        Agreements and contracts
-      </Heading>
+    <Group id={SECTION.documents} title="Documents">
       {contracts.length > 0 && (
         <ul aria-label="Contracts" class="m-0 flex list-none flex-col gap-3 p-0">
           {contracts.map((d) => (
@@ -1877,7 +1695,7 @@ function Agreements({ ctx }: { ctx: Ctx }) {
               </span>
               <Actions>
                 <Button href={`/api/sponsorship/contracts/${encodeURIComponent(d.id)}`} variant="secondary">
-                  Download
+                  Download contract
                 </Button>
               </Actions>
             </li>
@@ -1885,24 +1703,27 @@ function Agreements({ ctx }: { ctx: Ctx }) {
         </ul>
       )}
       {agreements.length > 0 && (
-        <ul aria-label="Signed agreements" class="m-0 flex list-none flex-col gap-3 p-0">
-          {agreements.map((a) => (
-            <li key={a.id} class={cardClass('outline', 'sm')}>
-              <span class="flex flex-wrap items-center gap-2">
-                <span class="text-body font-bold">{a.summary}</span>
-                <Tag>{CONTEXT_LABEL[a.context]}</Tag>
-              </span>
-              <span class="text-compact text-grey-text">
-                Signed by {a.signerName}, {a.signerTitle}, on {longDate(zurichDay(a.acceptedAt))}. Agreement of {longDate(a.version)}.
-              </span>
-            </li>
-          ))}
-        </ul>
+        <details>
+          <summary class="cursor-pointer py-2.5 text-compact font-bold">Signed agreements ({agreements.length})</summary>
+          <ul aria-label="Signed agreements" class="m-0 flex list-none flex-col gap-3 p-0">
+            {agreements.map((a) => (
+              <li key={a.id} class={cardClass('outline', 'sm')}>
+                <span class="flex flex-wrap items-center gap-2">
+                  <span class="text-body font-bold">{a.summary}</span>
+                  <Tag>{CONTEXT_LABEL[a.context]}</Tag>
+                </span>
+                <span class="text-compact text-grey-text">
+                  Signed by {a.signerName}, {a.signerTitle}, on {longDate(zurichDay(a.acceptedAt))}. Agreement of {longDate(a.version)}.
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {!agreements.length && !contracts.length && <p class={hint}>Each time someone signs the sponsorship agreement for your company, it is listed here.</p>}
       <p class={hint}>
         <AgreementLink>Read the current sponsorship agreement</AgreementLink>
       </p>
-    </section>
+    </Group>
   );
 }

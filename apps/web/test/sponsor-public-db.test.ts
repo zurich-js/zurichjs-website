@@ -28,6 +28,27 @@ const board = { kind: 'board', id: 'test' } as const;
 
   const read = async (id: string) => (await pool.query(PUBLIC_SPONSORSHIPS_SQL)).rows.map(sponsorshipRow).find((r) => r.id === id);
 
+  it('counts an ended sponsorship as past only when it ever ran, however it ended', async () => {
+    const store = postgresStore(pool);
+    pgdb.sql(`insert into partners (id, name) values ('acme', 'Acme')`);
+    let n = 0;
+    const end = async (path: ('active' | 'pending')[], reason: 'withdrawn' | 'completed') => {
+      const { sponsor } = await store.create(newSponsor({ status: 'pending' }), { email: `past-${++n}@example.test`, name: 'A', role: 'primary' }, board, { partnerId: 'acme' });
+      let from: 'pending' | 'active' | 'ended' = 'pending';
+      for (const to of path) {
+        if (to === 'pending') await store.transition(sponsor.id, { from, to: 'ended', actor: board, reason: 'completed' });
+        await store.transition(sponsor.id, { from: to === 'pending' ? 'ended' : from, to, actor: board });
+        from = to;
+      }
+      await store.transition(sponsor.id, { from, to: 'ended', actor: board, reason });
+      return read(sponsor.id);
+    };
+    expect(await end([], 'withdrawn')).toBeUndefined();
+    expect(await end([], 'completed')).toBeUndefined();
+    expect(await end(['active'], 'completed')).toMatchObject({ partnerId: 'acme', status: 'ended' });
+    expect(await end(['active', 'pending'], 'withdrawn')).toMatchObject({ partnerId: 'acme', status: 'ended' });
+  });
+
   it('lists the meetups a one-time sponsorship covers now, with or without the covered-meetups history (#98)', async () => {
     const store = postgresStore(pool);
     const meetups = [

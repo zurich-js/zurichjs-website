@@ -12,7 +12,7 @@ const row = (over: Partial<SponsorshipRow> = {}): SponsorshipRow => ({
   ...over,
 });
 const find = (list: Partner[], id: string) => list.find((p) => p.id === id)!;
-const content = (partners: Partner[] = PARTNERS) => ({ source: 'sanity', partners }) as SiteContent;
+const content = (partners: Partner[] = PARTNERS) => ({ source: 'sanity', events: [], partners }) as SiteContent;
 
 describe('applySponsorships', () => {
   it('without sponsorships the partner list stands', () => {
@@ -187,9 +187,12 @@ describe('withPartners (the partner records of the database)', () => {
   const log = (m: string) => logs.push(m);
   const acme = { id: 'acme', name: 'Acme', kinds: ['sponsor' as const], current: true, logo: '/partner-logos/1.svg' };
 
-  it('replaces the list in code with the records of the database', async () => {
-    const c = await withPartners(content(), {}, async () => [acme], { log });
-    expect(c.partners).toEqual([acme]);
+  it('takes the records of the database, and the list in code for ids it does not have', async () => {
+    const stripe = { ...find(PARTNERS, 'stripe'), name: 'Stripe from the database' };
+    const c = await withPartners(content(), {}, async () => [acme, stripe], { log });
+    expect(c.partners).toHaveLength(PARTNERS.length + 1);
+    expect(c.partners.slice(0, 2)).toEqual([acme, stripe]);
+    expect(c.partners.filter((p) => p.id === 'stripe')).toHaveLength(1);
   });
 
   it('keeps the list in code without a reader, without a database, and while the table is empty', async () => {
@@ -228,7 +231,8 @@ describe('loadContent with the database', () => {
       partners: async () => [{ id: 'gyff', name: 'GYFF from the database', kinds: ['sponsor'], current: false }],
       sponsorships: async () => [row({ tier: 'champion' })],
     });
-    expect(c.partners).toHaveLength(1);
+    // One row never hides the partners the table does not have yet.
+    expect(c.partners).toHaveLength(PARTNERS.length);
     expect(find(c.partners, 'gyff')).toMatchObject({ name: 'GYFF from the database', tier: 'champion', current: true });
     resetContentCache();
   });
@@ -248,6 +252,19 @@ describe('loadContent with the database', () => {
     expect(reads).toBe(1);
     await loadContent({ CONTENT_SOURCE: 'sample' }, undefined, db(0));
     expect(reads).toBe(2);
+    resetContentCache();
+  });
+
+  it('takes an event’s host and supporters from the partners of the database', async () => {
+    resetContentCache();
+    const event = { id: 'e', slug: 'dec-2026', title: 'December', venue: { name: 'Acme Labs, Zürich' }, hosts: [], supporters: [] };
+    const c = await loadContent({}, async () => ({ ...content(), events: [event] }) as unknown as SiteContent, {
+      partners: async () => [
+        { id: 'acme', name: 'Acme', kinds: ['venue'], current: true, venueNames: ['Acme Labs'] },
+        { id: 'fin', name: 'FIN', kinds: ['sponsor'], current: true, supportedEvents: [{ event: 'dec-2026', role: 'food' }] },
+      ],
+    });
+    expect(c.events[0]).toMatchObject({ hosts: ['acme'], supporters: [{ partnerId: 'fin', role: 'food' }] });
     resetContentCache();
   });
 

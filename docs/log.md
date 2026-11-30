@@ -2,6 +2,12 @@
 
 ## 2026-11-30
 
+- **Update**: the sponsor account opens with the status of the sponsorship and its one action, groups its sections beside a contents list, and shows raffles only when the board set them up ([Sponsorship frontend](/domains/sponsorship/frontend.md)). Green also marks an account in order, and its opening is short (owner, 30th November 2026; [Brand rules](/systems/design-system/brand.md), [Foundations](/systems/design-system/foundations.md)).
+- **Update**: only a running sponsorship makes a company a current sponsor, once the partners table has a record and the sponsorships were read; a past sponsor keeps its other roles and is listed once; the board sets no tier, and no current or past for someone who is only a sponsor; an import whose paid time is over is refused and can become a past sponsor (owner, 30th November 2026). The order: deploy, seed, import Stripe's sponsorship and link it, then the site shows it as a sponsor again ([Partners](/domains/partners/overview.md), [Sponsorship](/domains/sponsorship/overview.md), [the partner review Spec](/domains/partners/specs/partner-data-review.md)).
+- **Update**: partner and sponsor forms keep what was typed over a reload, the back button and an expired session; a partner save sends only what changed and is refused when someone else saved it since; the partner groups are the site's; partners withdrawn in code are locked; nothing is added before the list is seeded; tier and billing have no default when adding a sponsor; a second sponsorship of a partner needs a tick; an import cannot start in the future; a sponsor's logo and website can be used on the site from the sponsor's page ([Partners](/domains/partners/overview.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)).
+- **Update**: adding a sponsor starts with how they pay, finds their partner by the company name, refuses dates that cannot be right and says what happens before anything is sent; a company cannot get a second partner record from an invitation ([Sponsorship](/domains/sponsorship/overview.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)).
+- **Update**: adding a partner asks four things and opens a computed setup list; how a partner is shown is one choice; the id is made from the name; the server refuses a duplicate name, a missing kind, and current and hidden together ([Partners](/domains/partners/overview.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)).
+- **Update**: a partner record also holds the names meetup locations use for it and the meetups it supported, which were a list in code; inviting or importing a sponsor can link or make its partner record; `partners:seed` can seed a deployed database after a dry run, in one transaction ([Partners](/domains/partners/overview.md), [Sponsorship](/domains/sponsorship/overview.md)).
 - **Update**: the Netlify function bundles inline `?inline` assets (the certificate's fonts and wordmark), which the daily membership job needs, and CI bundles the functions, so a bundle that would fail a deploy fails the pull request ([CI](/systems/operations/ci.md)).
 
 ## 2026-11-27
@@ -14,12 +20,13 @@
 
 ## 2026-11-25
 
+- **Update**: [Event structured data](/systems/seo.md) includes recap speakers and uses the published closing time when the event has no explicit end.
+- Sponsors can review the current plan, recurring total and amount due today, and check a replacement offer after an unconfirmed change. [Sponsorship frontend](/domains/sponsorship/frontend.md)
 - [Member accounts](/domains/membership/frontend.md) retain the selected plan through sign-in and the Checkout confirmation through reload. Email transfers queue both notices and the billing address update.
 
 - Cash and bank payments and resignation changes retain their notice work across retries. [Membership](/domains/membership/overview.md)
 
 - Membership Checkout reuses a reserved session. Webhook retries resume queued member and board notices. [Membership payments](/domains/membership/api.md)
-- Sponsors can review the current plan, recurring total and amount due today, and check a replacement offer after an unconfirmed change. [Sponsorship frontend](/domains/sponsorship/frontend.md)
 - Sponsors can confirm a [plan change with a processing fee](/domains/sponsorship/fees.md). Immediate upgrades require an approved proration policy and a matching CHF invoice preview.
 - The recurring coverage panel refreshes the sponsor history after a change and reloads its controls when the sponsorship ends. The past-meetup removal rule applies to [recurring coverage](/domains/sponsorship/overview.md).
 - **Update**: CI runs the site checks in parallel: the Playwright suite once per project (`mobile`, `desktop`) and the SEO gate with Lighthouse as their own job, each with its own build. Lighthouse runs only on pushes to `main` (owner, 25th November 2026). A pull request's run takes about 4 minutes instead of 8 ([CI](/systems/operations/ci.md)).

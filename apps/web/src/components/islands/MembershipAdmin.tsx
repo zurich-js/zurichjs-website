@@ -19,6 +19,7 @@ import { CYCLES, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, manualTerm, type Cy
 import { lastDay, longDate, shortDate, shortDateTime } from '../../server/dates.ts';
 import type { CertificateView } from '../../server/membership.ts';
 import { UNREACHABLE, api } from './admin-api.ts';
+import { clearDrafts, stay } from './admin-drafts.ts';
 import { ChoiceGroup, SubmitButton } from './forms/shared.tsx';
 import { MemberRegisterForm } from './MemberRegisterForm.tsx';
 import { PartnersAdmin } from './PartnersAdmin.tsx';
@@ -62,7 +63,7 @@ const SECTIONS: { key: AdminSection; label: string; href: string }[] = [
 ];
 
 export default function MembershipAdmin({ section = 'memberships' }: { section?: AdminSection }) {
-  const [state, setState] = useState<'loading' | 'signed-out' | 'ready' | 'unreachable' | 'sign-out-failed'>('loading');
+  const [state, setState] = useState<'loading' | 'signed-out' | 'expired' | 'ready' | 'unreachable' | 'sign-out-failed'>('loading');
 
   // Signed in or out only on the session route's own answer.
   const checkSession = () => {
@@ -80,10 +81,13 @@ export default function MembershipAdmin({ section = 'memberships' }: { section?:
         The site did not answer, so we can’t tell whether you are signed in. Try again in a moment.
       </LoadFailed>
     );
-  if (state === 'signed-out') return <SignIn onSignedIn={() => setState('ready')} />;
+  if (state === 'signed-out' || state === 'expired') return <SignIn expired={state === 'expired'} onSignedIn={() => setState('ready')} />;
   const signOut = async () => {
+    if (stay()) return;
     const { status, body } = await api('/api/membership/admin/logout', { method: 'POST', body: '{}' });
-    setState(status === 200 && body.ok === true ? 'signed-out' : 'sign-out-failed');
+    if (status !== 200 || body.ok !== true) return setState('sign-out-failed');
+    clearDrafts();
+    setState('signed-out');
   };
   if (state === 'sign-out-failed')
     return (
@@ -96,7 +100,16 @@ export default function MembershipAdmin({ section = 'memberships' }: { section?:
       <div class="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Admin" class="flex gap-2 flex-wrap">
           {SECTIONS.map((s) => (
-            <a key={s.key} href={s.href} aria-current={s.key === section ? 'page' : undefined} class={chipClass(s.key === section)}>
+            <a
+              key={s.key}
+              href={s.href}
+              aria-current={s.key === section ? 'page' : undefined}
+              class={chipClass(s.key === section)}
+              onClick={(e) => {
+                // A new tab leaves this one as it is.
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && stay()) e.preventDefault();
+              }}
+            >
               {s.label}
             </a>
           ))}
@@ -106,17 +119,17 @@ export default function MembershipAdmin({ section = 'memberships' }: { section?:
         </Button>
       </div>
       {section === 'sponsors' ? (
-        <SponsorsAdmin onSignedOut={() => setState('signed-out')} />
+        <SponsorsAdmin onSignedOut={() => setState('expired')} />
       ) : section === 'partners' ? (
-        <PartnersAdmin onSignedOut={() => setState('signed-out')} />
+        <PartnersAdmin onSignedOut={() => setState('expired')} />
       ) : (
-        <Admin onSignedOut={() => setState('signed-out')} />
+        <Admin onSignedOut={() => setState('expired')} />
       )}
     </div>
   );
 }
 
-function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: () => void }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -135,7 +148,7 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
       }}
     >
       <Heading size="subsection">Sign in</Heading>
-      <p class="m-0 text-body text-ink-2">Enter the admin password.</p>
+      <p class="m-0 text-body text-ink-2">{expired ? 'Your session ended. Enter the admin password to go on.' : 'Enter the admin password.'}</p>
       <TextField
         label="Password"
         type="password"

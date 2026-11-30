@@ -4,14 +4,16 @@
  *                       (newest first, at most LIST_LIMIT, `truncated` when more match; `counts` per status over
  *                       every sponsorship, unfiltered lists only; `attention` is what needs someone today)
  *   POST { mode: 'invite' | 'import', companyName, legalName?, billingAddress?, vatId?, website?, contactName, contactEmail,
- *          tier, cycle, eventIds? (one-time), pricePerMeetup? (one-time, CHF), startedAt?, paidUntil? (import), notes?, message?, sendEmail? }
- *     → 200 { ok, sponsor, emailed } · 400 { error, field } · 409 the email belongs to a sponsorship
+ *          tier, cycle, partnerId? | newPartner? (make the record from the company), eventIds? (one-time), pricePerMeetup? (one-time, CHF), startedAt?, paidUntil? (import), notes?, message?, sendEmail?,
+ *          another? (a second sponsorship for a partner with one that has not ended) }
+ *     → 200 { ok, sponsor, emailed } · 400 { error, field } · 409 { error, field, sponsorId } the email belongs to a sponsorship, or the partner has one
  */
 import type { Status } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../server/http.ts';
 import { adminSponsorView, zurichDay } from '../../../../../server/sponsor.ts';
 import { LIST_LIMIT } from '../../../../../server/admin-views.ts';
+import { partnerStore, type PartnerDeps } from '../../../../../server/partner-admin.ts';
 import { ATTENTION_LABEL, attention, createSponsor, parseNewSponsor, sponsorAdminRoute, type SponsorAdminDeps } from '../../../../../server/sponsor-admin.ts';
 import { upcomingMeetups } from '../../../../../server/sponsor-meetups.ts';
 
@@ -42,7 +44,7 @@ export const handleAdminSponsors = (request: Request, deps: SponsorAdminDeps = {
     'load the sponsors',
   );
 
-export const handleAddSponsor = (request: Request, deps: SponsorAdminDeps = {}) =>
+export const handleAddSponsor = (request: Request, deps: PartnerDeps = {}) =>
   sponsorAdminRoute(
     request,
     deps,
@@ -51,8 +53,9 @@ export const handleAddSponsor = (request: Request, deps: SponsorAdminDeps = {}) 
       if (!body) return fail(400, 'Send the sponsor as JSON.');
       const parsed = parseNewSponsor(body);
       if (!parsed.ok) return fail(400, parsed.error, { field: parsed.field });
-      const r = await createSponsor(parsed.value, lifecycle, deps.meetups ?? (() => upcomingMeetups(env, lifecycle.fetch)));
-      if (r.result === 'exists') return fail(409, `${r.contact.email} is already a contact of a sponsorship.`, { field: 'contactEmail', sponsorId: r.contact.sponsorId });
+      const r = await createSponsor(parsed.value, lifecycle, deps.meetups ?? (() => upcomingMeetups(env, lifecycle.fetch)), () => deps.partners ?? partnerStore(env));
+      if (r.result === 'exists') return fail(409, `${r.contact.email} already belongs to a sponsorship.`, { field: 'contactEmail', sponsorId: r.contact.sponsorId });
+      if (r.result === 'open') return fail(409, `${r.sponsor.companyName} already has a sponsorship.`, { field: 'partnerId', sponsorId: r.sponsor.id });
       return json(200, { ok: true, sponsor: adminSponsorView(r.sponsor, await store.meetups(r.sponsor.id)), emailed: r.emailed });
     },
     'add the sponsor',

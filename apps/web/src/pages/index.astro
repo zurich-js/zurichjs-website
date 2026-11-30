@@ -1,5 +1,5 @@
 ---
-import { eventHref, monthYear, nextMeetup, pastEvents, eventTalks, talkAnchor, groupPartners } from '@zurichjs/events';
+import { eventHref, monthYear, nextMeetup, pastEvents, eventTalks, talkAnchor, homePartners } from '@zurichjs/events';
 import { localBusinessSchema, organizationSchema, websiteSchema } from '@zurichjs/seo';
 import BaseLayout from '~/layouts/BaseLayout.astro';
 import ConferenceModule from '@zurichjs/design/components/ConferenceModule.astro';
@@ -55,16 +55,12 @@ const arc: ArcSpeaker[] = speakersWithTalks(speakers)
   }));
 // The hero photos are set by hand in ~/lib/hero.ts (owner), never picked from ImageKit.
 // The section photos are set by hand too (~/lib/photos.ts).
-// Current sponsors (only those marked current) at their tier's logo size, then venue hosts and current partners.
-const partnerGroups = groupPartners(partners);
-// Everyone who supported ZurichJS before (sponsors, hosts and partners), by name; delisted partners never appear.
+// Current sponsors at their tier's logo size, then venue hosts and current partners, then everyone who supported ZurichJS
+// before (sponsors, hosts and partners), by name. Delisted partners never appear.
+const rows = homePartners(partners);
 // The conference module is a development placeholder: shown locally, or on a build that sets
 // SHOW_PREVIEW_MODULES=true (only for password-protected deploy previews), never on the public site.
 const showPreviewModules = import.meta.env.DEV || process.env.SHOW_PREVIEW_MODULES === 'true';
-// Once each: a past sponsor that also hosted is one supporter.
-const pastSupporters = [
-  ...new Map([...partnerGroups.pastSponsors, ...partnerGroups.venues.filter((p) => !p.current), ...partnerGroups.pastPartners].map((p) => [p.id, p])).values(),
-].sort((a, b) => a.name.localeCompare(b.name));
 ---
 
 <BaseLayout
@@ -143,9 +139,9 @@ const pastSupporters = [
   </div>
   <div class="py-section">
     <HostsSection
-      sponsors={[...partnerGroups.currentSponsors, ...partnerGroups.venues.filter((p) => p.current)]}
-      partners={[...partnerGroups.conferences, ...partnerGroups.communities, ...partnerGroups.supporting]}
-      past={pastSupporters}
+      sponsors={rows.sponsors}
+      partners={rows.partners}
+      past={rows.past}
     />
   </div>
 </BaseLayout>

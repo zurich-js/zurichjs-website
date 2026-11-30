@@ -12,7 +12,7 @@ import { Heading } from '@zurichjs/design/islands/Heading';
 import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
-import { RECURRING, TIERS, chf, cycleInfo, tierInfo, type EndedReason, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
+import { RECURRING, TIERS, chf, cycleInfo, tierInfo, type EndedReason, type LogoVariant, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate, shortDateTime } from '../../../server/dates.ts';
 import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
@@ -29,11 +29,16 @@ import {
   Block,
   CopyLink,
   Notice,
+  PARTNERS,
   ROLE_LABEL,
   STATUS_LABEL,
   StatusBadge,
   focusHeading,
   inputValue,
+  offered,
+  partnerOption,
+  partnersNamed,
+  usePartners,
   type Attention,
   type Contact,
   type Contract,
@@ -56,7 +61,6 @@ const SOURCE_LABEL: Record<AdminSponsorView['source'], string> = {
   imported: 'Imported (paid by bank transfer)',
 };
 const stripeCustomer = (id: string) => `https://dashboard.stripe.com/customers/${encodeURIComponent(id)}`;
-const PARTNERS = '/api/membership/admin/partners';
 const partnerPage = (id: string) => `/admin/partners?id=${encodeURIComponent(id)}`;
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
@@ -65,6 +69,22 @@ interface Ctx {
   onSignedOut: () => void;
   /** Reload this sponsor and the list. */
   onChanged: () => void;
+}
+
+/** Their partner on the site: null without one, undefined until it is loaded. */
+type SitePartner = { partner: PartnerView | null | undefined; set: (p: PartnerView) => void };
+
+function useSitePartner(id: string | null | undefined, onSignedOut: () => void): SitePartner {
+  const [partner, setPartner] = useState<PartnerView>();
+  useEffect(() => {
+    if (!id) return;
+    void api<{ partner: PartnerView }>(`${PARTNERS}/${encodeURIComponent(id)}`).then(({ status, body }) => {
+      if (status === 401) return onSignedOut();
+      if (status === 200) setPartner(body.partner);
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once per partner
+  }, [id]);
+  return { partner: id ? (partner?.id === id ? partner : undefined) : null, set: setPartner };
 }
 
 export function SponsorDetail({
@@ -91,6 +111,7 @@ export function SponsorDetail({
   const heading = useRef<HTMLHeadingElement>(null);
   const actionsRef = useRef<HTMLElement>(null);
   const doneRef = useRef<HTMLDivElement>(null);
+  const site = useSitePartner(d?.sponsor.partnerId, onSignedOut);
 
   const load = async () => {
     const { status, body } = await api<Detail>(`${BASE}/${encodeURIComponent(id)}`);
@@ -192,7 +213,7 @@ export function SponsorDetail({
         <TextButton href="#sponsor-records">Agreements and history</TextButton>
         <TextButton href="#h-edit">Details and notes</TextButton>
       </nav>
-      <Summary d={d} />
+      <Summary d={d} partner={site.partner} />
 
       <section ref={actionsRef} aria-labelledby="h-actions" class="flex scroll-mt-header flex-col gap-4">
         <Heading as="h3" size="card" id="h-actions" class="scroll-mt-header" focus>
@@ -237,10 +258,10 @@ export function SponsorDetail({
       <Raffles id={id} onSignedOut={onSignedOut} />
       {s.cycle !== 'once' && s.status !== 'ended' && <SponsorFees id={id} pending={s.status === 'pending'} onSignedOut={onSignedOut} />}
       <Contacts contacts={d.contacts} sponsor={s} {...ctx} />
-      <Logos logos={d.logos} ended={s.status === 'ended'} partnerId={s.partnerId} {...ctx} />
+      <Logos logos={d.logos} ended={s.status === 'ended'} site={site} {...ctx} />
       <Contracts contracts={d.contracts} {...ctx} />
       <Records d={d} />
-      <EditDetails sponsor={s} {...ctx} />
+      <EditDetails sponsor={s} site={site} {...ctx} />
     </article>
   );
 }
@@ -308,16 +329,16 @@ function ActionNeeded({
         return { text: `Started online on ${longDate(s.createdAt)} and not paid yet. They can finish on their sponsorship page; nothing to send.`, action: null };
       case 'no_partner':
         return {
-          text: 'Their sponsorship is running, but it is not linked to a partner record. The site lists them by name only, without a logo. Choose their partner record under Details.',
+          text: 'Their sponsorship is running without a partner. The site shows their name only, without a logo. Choose their partner under Details.',
           action: (
             <Button variant="primary" grow onClick={toDetails}>
-              Choose the partner record
+              Choose the partner
             </Button>
           ),
         };
       case 'new_logo':
         return {
-          text: 'They uploaded a new logo. Use it as their partner record’s logo if it is the one to show.',
+          text: 'They uploaded a new logo. Use it on the site if it is the one to show.',
           action: (
             <Button variant="primary" grow onClick={toLogos}>
               See the logo
@@ -362,7 +383,7 @@ function ActionNeeded({
 
 /* ------------------------------------------------------------------ summary */
 
-function Summary({ d }: { d: Detail }) {
+function Summary({ d, partner }: { d: Detail; partner: SitePartner['partner'] }) {
   const s = d.sponsor;
   const rows: [string, ComponentChildren][] = [
     ['Plan', `${s.tierName}, ${s.feeLabel}`],
@@ -405,13 +426,13 @@ function Summary({ d }: { d: Detail }) {
       ),
     ],
     [
-      'Partner record',
+      'Partner',
       s.partnerId ? (
         <TextButton key="partner" size="body" href={partnerPage(s.partnerId)} external={false}>
-          {s.partnerId}
+          {partner?.name ?? 'Open their partner'}
         </TextButton>
       ) : (
-        'Not linked: listed by name only, without a logo'
+        'None: shown by name only'
       ),
     ],
     ['Source', SOURCE_LABEL[s.source]],
@@ -626,29 +647,51 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
 
 /* ------------------------------------------------------------------ logos and contracts */
 
+const USE_LABEL = {
+  colour: { use: 'Use it on the site', replace: 'Replace the logo on the site' },
+  mono: { use: 'Use as the one-colour logo', replace: 'Replace the one-colour logo' },
+};
 const LOGO_TYPES = 'image/svg+xml,image/png,image/webp';
 
-function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { logos: Logo[]; ended: boolean; partnerId: string | null }) {
+function Logos({ logos, ended, site, id, onChanged, onSignedOut }: Ctx & { logos: Logo[]; ended: boolean; site: SitePartner }) {
+  const { partner } = site;
   const [file, setFile] = useState<File | null>(null);
   const [picker, setPicker] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  /** Just uploaded here: what it can be used for is offered at once. */
+  const [uploaded, setUploaded] = useState<Logo | null>(null);
   const [using, setUsing] = useState('');
   const [useError, setUseError] = useState('');
+  const doneRef = useRef<HTMLDivElement>(null);
 
-  /** Copies an uploaded file to their partner record, where the site reads it. */
-  const useOnSite = async (logo: Logo, variant: 'colour' | 'mono') => {
-    if (using || !partnerId) return;
+  /** Copies an uploaded file to their partner, where the site reads it; never over another file without saying so. */
+  const useOnSite = async (logo: Logo, variant: LogoVariant) => {
+    if (using || !partner) return;
     setUsing(`${logo.id}-${variant}`);
     setUseError('');
-    setDone('');
-    const { status, body } = await post(`${PARTNERS}/${encodeURIComponent(partnerId)}/logos/${variant}`, { sponsorId: id, logoId: logo.id });
+    const { status, body } = await post<{ partner: PartnerView }>(`${PARTNERS}/${encodeURIComponent(partner.id)}/logos/${variant}`, {
+      sponsorId: id,
+      logoId: logo.id,
+      replaces: partner.logos[variant]?.id,
+    });
     setUsing('');
     if (status === 401) return onSignedOut();
     if (status !== 200) return setUseError(body.error ?? 'Could not put the logo on the site.');
-    setDone(`${logo.filename} is now their ${variant === 'colour' ? 'colour' : 'one-colour'} logo. The site shows it after the next rebuild.`);
+    setUploaded(null);
+    setDone(`${logo.filename} is now ${partner.name}’s ${variant === 'colour' ? 'logo' : 'one-colour logo'}.`);
+    site.set(body.partner);
+    // The button that was pressed is gone.
+    window.requestAnimationFrame(() => doneRef.current?.focus());
   };
+  const onSite = (logo: Logo, variant: LogoVariant) => partner?.logos[variant]?.filename === logo.filename && partner.logos[variant].bytes === logo.bytes;
+  const useButton = (logo: Logo, variant: LogoVariant) =>
+    partner && !onSite(logo, variant) ? (
+      <Button variant={variant === 'colour' ? 'primary' : 'secondary'} grow disabled={!!using} onClick={() => void useOnSite(logo, variant)}>
+        {using === `${logo.id}-${variant}` ? 'Saving…' : USE_LABEL[variant][partner.logos[variant] ? 'replace' : 'use']}
+      </Button>
+    ) : null;
 
   const upload = async (e: Event) => {
     e.preventDefault();
@@ -657,30 +700,30 @@ function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { 
     setBusy(true);
     setError('');
     setDone('');
+    setUploaded(null);
     const data = new FormData();
     data.set('file', file);
-    const { status, body } = await api(`${BASE}/${id}/logos`, { method: 'POST', body: data });
+    const { status, body } = await api<{ logo: Logo }>(`${BASE}/${id}/logos`, { method: 'POST', body: data });
     setBusy(false);
     if (status === 401) return onSignedOut();
     if (status !== 200) return setError(body.error ?? 'Could not upload the logo.');
     setFile(null);
     setPicker((n) => n + 1);
     setDone('Logo uploaded. The sponsor sees it on their page.');
+    setUploaded(body.logo);
     onChanged();
   };
 
   return (
-    <Block
-      id="h-logos"
-      title="Logos"
-      intro="What they uploaded, newest first; the newest one is shown on their own page. A file is on the public site only once it is used as their partner record's logo."
-    >
-      {partnerId ? (
-        <TextButton href={partnerPage(partnerId)} external={false} class="self-start">
+    <Block id="h-logos" title="Logos" intro="Newest first. The sponsor sees the newest one on their page. The site shows one only after you use it there.">
+      {partner ? (
+        <TextButton href={partnerPage(partner.id)} external={false} class="self-start">
           The logos and hover colour on the site
         </TextButton>
       ) : (
-        <p class="m-0 text-compact text-ink-2">Choose their partner record under Details to put a logo on the site.</p>
+        <p class="m-0 text-compact text-ink-2">
+          {partner === null ? 'Choose their partner under Details to put a logo on the site.' : 'Their partner did not load yet. Reload the page to put a logo on the site.'}
+        </p>
       )}
       {useError && <Notice kind="error">{useError}</Notice>}
       {logos.length === 0 && <p class="m-0 text-compact text-ink-2">None uploaded yet.</p>}
@@ -693,11 +736,12 @@ function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { 
             accept={LOGO_TYPES}
             fileName={file?.name ?? null}
             invalid={!!error}
-            error={error || undefined}
+            error={error}
             onFile={(f) => {
               setFile(f);
               setError('');
               setDone('');
+              setUploaded(null);
             }}
           />
           <SubmitButton busy={busy} grow class="self-start">
@@ -705,7 +749,12 @@ function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { 
           </SubmitButton>
         </form>
       )}
-      {done && <Notice kind="done">{done}</Notice>}
+      {done && (
+        <Notice kind="done" focusRef={doneRef} detail={uploaded && partner && <span class="flex flex-wrap">{useButton(uploaded, 'colour')}</span>}>
+          {done}
+          {uploaded && partner?.logos.colour && ` The site still shows ${partner.logos.colour.filename}.`}
+        </Notice>
+      )}
       <ul class="m-0 flex list-none flex-col gap-6 p-0">
         {logos.map((l) => {
           const src = `${BASE}/${id}/logos/${l.id}`;
@@ -729,14 +778,11 @@ function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { 
                   Download
                 </TextButton>
               </div>
-              {partnerId && (
+              {onSite(l, 'colour') && <span class="text-compact">The site uses this logo.</span>}
+              {partner && l.id !== uploaded?.id && (
                 <div class="flex flex-wrap gap-3">
-                  <Button variant="secondary" grow disabled={!!using} onClick={() => void useOnSite(l, 'colour')}>
-                    {using === `${l.id}-colour` ? 'Saving…' : 'Use as the colour logo'}
-                  </Button>
-                  <Button variant="secondary" grow disabled={!!using} onClick={() => void useOnSite(l, 'mono')}>
-                    {using === `${l.id}-mono` ? 'Saving…' : 'Use as the one-colour logo'}
-                  </Button>
+                  {useButton(l, 'colour')}
+                  {useButton(l, 'mono')}
                 </div>
               )}
             </li>
@@ -780,11 +826,11 @@ const FIELD_LABEL: Record<string, string> = {
   vatId: 'VAT number',
   website: 'website',
   notes: 'notes',
-  partnerId: 'Partner id',
+  partnerId: 'partner',
   tier: 'tier',
   cycle: 'billing',
   paymentMode: 'payment method',
-  paidUntil: 'paid until',
+  paidUntil: 'paid through',
   startedAt: 'start date',
   pricePerMeetup: 'price per meetup',
 };
@@ -922,7 +968,7 @@ function Records({ d }: { d: Detail }) {
 
 /* ------------------------------------------------------------------ editing the details */
 
-function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor: AdminSponsorView }) {
+function EditDetails({ sponsor: s, site, id, onChanged, onSignedOut }: Ctx & { sponsor: AdminSponsorView; site: SitePartner }) {
   const initial = () => ({
     companyName: s.companyName,
     legalName: s.legalName ?? '',
@@ -936,25 +982,47 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
-  const [done, setDone] = useState<{ text: string; kind: 'done' | 'note' } | null>(null);
-  const [partners, setPartners] = useState<PartnerView[] | null>(null);
-  useEffect(() => {
-    if (!open || partners) return;
-    void api<{ partners: PartnerView[] }>(PARTNERS).then(({ status, body }) => {
-      if (status === 401) return onSignedOut();
-      setPartners(status === 200 ? body.partners : []);
-    });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- load once, the first time the form opens
-  }, [open]);
+  const [done, setDone] = useState<{ text: string; kind: 'done' | 'note' | 'error' } | null>(null);
+  const { partners, retry } = usePartners(open, onSignedOut);
+  const list = Array.isArray(partners) ? partners : [];
+  const named = partnersNamed(list, f.companyName);
+  const found = named.length === 1 ? named[0] : undefined;
   const set = <K extends keyof typeof f>(k: K, v: string) => setF((x) => ({ ...x, [k]: v }));
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const text = (k: 'companyName' | 'legalName' | 'vatId' | 'website', label: ComponentChildren, hint?: string) => (
     <TextField label={label} hint={hint} name={k} value={f[k]} invalid={!!err(k)} error={err(k)} onInput={(e) => set(k, inputValue(e))} />
   );
 
+  const { partner } = site;
+  // Another website on the site is replaced only right after this one was changed here.
+  const [websiteSaved, setWebsiteSaved] = useState(false);
+  const offerWebsite = partner && s.website && partner.url !== s.website && (!partner.url || websiteSaved);
+  const useWebsite = async () => {
+    if (busy || !partner) return;
+    setBusy(true);
+    const { status, body } = await post<{ partner: PartnerView }>(`${PARTNERS}/${encodeURIComponent(partner.id)}`, { url: s.website, updatedAt: partner.updatedAt });
+    setBusy(false);
+    if (status === 401) return onSignedOut();
+    if (status !== 200) return setDone({ text: body.error ?? 'Could not save the website.', kind: 'error' });
+    site.set(body.partner);
+    setDone({ text: `The site links ${partner.name} to ${body.partner.url}.`, kind: 'done' });
+  };
+
   return (
     <Block id="h-edit" title="Details and notes">
       {done && <Notice kind={done.kind}>{done.text}</Notice>}
+      {!open && offerWebsite && (
+        <div class="flex flex-col items-start gap-3">
+          <p class="m-0 text-compact break-words" role="status">
+            {partner.url ? `The site links ${partner.name} to ${partner.url}.` : `The site does not link ${partner.name} to their website.`}
+          </p>
+          <div class="flex flex-wrap">
+            <Button variant="primary" grow disabled={busy} onClick={() => void useWebsite()}>
+              {partner.url ? 'Replace it with their new website' : 'Use their website on the site'}
+            </Button>
+          </div>
+        </div>
+      )}
       {!open ? (
         <Button
           variant="secondary"
@@ -984,6 +1052,7 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
             if (status === 401) return onSignedOut();
             if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not save the details.' });
             setOpen(false);
+            setWebsiteSaved(f.website !== (s.website ?? ''));
             setDone(body.warning ? { text: body.warning, kind: 'note' } : { text: 'Details saved.', kind: 'done' });
             onChanged();
           }}
@@ -1006,23 +1075,33 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
             onInput={(e) => set('billingAddress', inputValue(e))}
           />
           <SelectField
-            label={optional('Partner record')}
+            label={optional('Partner')}
             name="partnerId"
-            hint="Their record under Partners gives them their logo, hover colour and link on the site, at this sponsorship's tier. Not linked, a running sponsor is listed by name only. Add the record under Partners first if it is missing."
+            hint={
+              partners === 'failed' ? 'The partners did not load. You can still save the rest.' : 'The site shows this partner’s logo and link. Without one it shows only the name.'
+            }
             value={f.partnerId}
             invalid={!!err('partnerId')}
             error={err('partnerId')}
             onChange={(e) => set('partnerId', inputValue(e))}
           >
-            <option value="">Not linked</option>
-            {/* A link made before the record existed stays selectable, so saving other details never drops it. */}
-            {f.partnerId && !partners?.some((p) => p.id === f.partnerId) && <option value={f.partnerId}>{partners ? `${f.partnerId} (no record yet)` : f.partnerId}</option>}
-            {partners?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.id})
-              </option>
-            ))}
+            <option value="">No partner</option>
+            {/* A partner that is not in the list stays chosen, so saving other details never drops it. */}
+            {f.partnerId && !list.some((p) => p.id === f.partnerId) && (
+              <option value={f.partnerId}>{Array.isArray(partners) ? 'Their partner is missing' : 'Their current partner'}</option>
+            )}
+            {offered(list, f.partnerId).map(partnerOption)}
           </SelectField>
+          {partners === 'failed' && (
+            <TextButton class="self-start" onClick={retry}>
+              Load the partners again
+            </TextButton>
+          )}
+          {!f.partnerId && found && (
+            <TextButton class="self-start" onClick={() => set('partnerId', found.id)}>
+              Use {found.name}
+            </TextButton>
+          )}
           <TextArea label={optional('Notes for the board')} rows={3} value={f.notes} invalid={!!err('notes')} error={err('notes')} onInput={(e) => set('notes', inputValue(e))} />
           {error && !['companyName', 'legalName', 'vatId', 'website', 'partnerId', 'billingAddress', 'notes'].includes(error.field ?? '') && (
             <Notice kind="error">{error.message}</Notice>

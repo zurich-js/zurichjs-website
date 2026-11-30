@@ -95,6 +95,7 @@ describe('venueHost', () => {
     expect(venueHost('ORBIZ Josef, Zürich', PARTNERS)).toBe('orbiz-josef');
     expect(venueHost('GetYourGuide Zurich', PARTNERS)).toBe('getyourguide');
     expect(venueHost('get your guide', PARTNERS)).toBe('getyourguide');
+    expect(venueHost('Get\u00a0Your\u00a0Guide', PARTNERS)).toBe('getyourguide');
     expect(venueHost('Renovus', PARTNERS)).toBeUndefined();
     expect(venueHost('Ginetta, Zurich', PARTNERS)).toBe('ginetta');
     expect(venueHost('Josefwiese Park', PARTNERS)).toBeUndefined();

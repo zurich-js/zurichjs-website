@@ -18,7 +18,9 @@ import { postgresPartners, type NewPartner, type NewPartnerLogo, type LogoVarian
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]', 'db'];
 const url = process.env.MEMBERSHIP_DB_URL || 'postgres://postgres:postgres@localhost:54322/zurichjs';
-const host = new URL(url).hostname;
+const client = new pg.Client({ connectionString: url });
+// The host the driver connects to, which a `host` parameter in the URL overrides.
+const host = client.host;
 const local = LOCAL_HOSTS.includes(host);
 const apply = local || process.argv.includes('--apply');
 if (!local && apply && !process.argv.includes(`--host=${host}`)) {
@@ -63,7 +65,6 @@ const planned = PARTNERS.map((p) => {
   return { record, logos };
 });
 
-const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
   const store = postgresPartners(client as unknown as Queryable);
@@ -72,6 +73,7 @@ try {
   const have = new Set((await client.query<{ id: string }>('select id from partners')).rows.map((r) => r.id));
   const missing = planned.filter((p) => !have.has(p.record.id));
   const logos = missing.reduce((n, p) => n + p.logos.length, 0);
+  if (!local && have.size > 0) console.log(`  already there, left as they are: ${[...have].sort().join(', ')}`);
   if (!local)
     for (const { record: r, logos: l } of missing)
       console.log(`  + ${r.id}: ${r.name}; ${r.kinds.join(', ')}; ${r.tier ?? 'no tier'}; ${r.delisted ? 'not shown' : r.current ? 'current' : 'past'}; ${l.length} logo`);

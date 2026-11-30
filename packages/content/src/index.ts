@@ -276,7 +276,10 @@ export async function withPartners(content: SiteContent, env: Env, source: Partn
     (guard.log ?? console.warn)('[content] partners: the partners table is empty, so the list in code is shown. Seed it (docs/domains/partners/overview.md).');
     return content;
   }
-  return { ...content, partners: rows.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)) };
+  // Until the table holds the whole list, a partner it does not have yet stays as it is.
+  const ids = new Set(rows.map((p) => p.id));
+  const partners = [...rows, ...content.partners.filter((p) => !ids.has(p.id))];
+  return { ...content, partners: partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)) };
 }
 
 /**

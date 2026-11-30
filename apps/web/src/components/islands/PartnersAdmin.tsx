@@ -503,8 +503,8 @@ const payload = ({ id: _id, ...f }: Form) => ({
   tier: f.tier || null,
   venueNames: split(f.venueNames, /,/),
   supportedEvents: split(f.supportedEvents, /\n/).map((line) => {
-    const [event, role] = split(line, /:/);
-    return { event, role };
+    const [event, ...role] = line.split(':');
+    return { event: event!.trim(), role: role.join(':').trim() };
   }),
 });
 

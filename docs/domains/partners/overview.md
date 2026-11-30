@@ -45,7 +45,7 @@ Source: `packages/sponsorship/src/partners.ts` (the store), `apps/web/src/server
 
 `pnpm partners:seed` (`just seed-partners`) adds every partner of the list in code that the table does not have yet, with its logo file, and never changes one that is there. The local Docker stack runs it when the site starts. On a deployed database it is a read-only dry run that prints what it would add; with `--apply --host=<the database's host name>` it writes everything in one transaction. Seeding production is the owner's decision. Until then production builds find an empty table and show the list in code.
 
-**Never add a single partner by hand before seeding:** a build shows the table as soon as it has one row, and the rest of the list would disappear.
+Until then a build shows the table's partners and, for ids it does not have, the list in code. A new record cannot be made from an invitation while the table is empty.
 
 ## Where partners are thanked
 

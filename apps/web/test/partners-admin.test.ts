@@ -188,6 +188,9 @@ describe('partner records', () => {
 
     const made = await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'c@acme.ch' }));
     expect(made.sponsor.partnerId).toBe('acme');
+    const unseeded = { ...deps(), partners: memoryPartners(), slack: async () => undefined } as never;
+    const early = { companyName: 'FIN', contactName: 'F', contactEmail: 'f@acme.ch', tier: 'friend', cycle: 'yearly', sendEmail: false, newPartner: true };
+    expect(await body(handleAddSponsor(post(early), unseeded))).toMatchObject({ ok: false, field: 'partnerId' });
     expect(await partners.get('acme')).toMatchObject({ name: 'Acme', kinds: [], current: false });
     // Trying again after a failure uses the record made the first time; another company's id is refused.
     expect((await body<{ sponsor: { partnerId: string } }>(invite({ newPartner: true, contactEmail: 'd@acme.ch' }))).sponsor.partnerId).toBe('acme');

@@ -219,6 +219,9 @@ async function linkedPartner(input: NewSponsorInput, partners: () => PartnerStor
     if (!(await partners().get(input.partner.id))) throw new SponsorshipError('There is no partner record with that id. Choose one from the list.', 400, 'partnerId');
     return input.partner.id;
   }
+  // An id taken now would make the seed skip that partner's logo and details.
+  if ((await partners().list()).length === 0)
+    throw new SponsorshipError('The partner records are not in the database yet. Invite without one and link it later.', 400, 'partnerId');
   const id = partnerIdFor(input.details.companyName);
   if (!PARTNER_ID.test(id)) throw new SponsorshipError('Add the partner record under Partners first: no id can be made from this company name.', 400, 'partnerId');
   try {

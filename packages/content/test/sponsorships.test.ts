@@ -187,9 +187,12 @@ describe('withPartners (the partner records of the database)', () => {
   const log = (m: string) => logs.push(m);
   const acme = { id: 'acme', name: 'Acme', kinds: ['sponsor' as const], current: true, logo: '/partner-logos/1.svg' };
 
-  it('replaces the list in code with the records of the database', async () => {
-    const c = await withPartners(content(), {}, async () => [acme], { log });
-    expect(c.partners).toEqual([acme]);
+  it('takes the records of the database, and the list in code for ids it does not have', async () => {
+    const stripe = { ...find(PARTNERS, 'stripe'), name: 'Stripe from the database' };
+    const c = await withPartners(content(), {}, async () => [acme, stripe], { log });
+    expect(c.partners).toHaveLength(PARTNERS.length + 1);
+    expect(c.partners.slice(0, 2)).toEqual([acme, stripe]);
+    expect(c.partners.filter((p) => p.id === 'stripe')).toHaveLength(1);
   });
 
   it('keeps the list in code without a reader, without a database, and while the table is empty', async () => {
@@ -228,7 +231,8 @@ describe('loadContent with the database', () => {
       partners: async () => [{ id: 'gyff', name: 'GYFF from the database', kinds: ['sponsor'], current: false }],
       sponsorships: async () => [row({ tier: 'champion' })],
     });
-    expect(c.partners).toHaveLength(1);
+    // One row never hides the partners the table does not have yet.
+    expect(c.partners).toHaveLength(PARTNERS.length);
     expect(find(c.partners, 'gyff')).toMatchObject({ name: 'GYFF from the database', tier: 'champion', current: true });
     resetContentCache();
   });

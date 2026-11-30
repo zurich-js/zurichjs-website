@@ -363,8 +363,10 @@ const escapeRegExp = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The partner an event's location names, if any. */
 export function venueHost(venueName: string | undefined, partners: Partner[]): string | undefined {
   if (!venueName) return undefined;
-  return partners.find((p) => p.kinds.includes('venue') && p.venueNames?.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(n)}(?![\\p{L}\\p{N}])`, 'iu').test(venueName)))
-    ?.id;
+  return partners.find(
+    (p) =>
+      p.kinds.includes('venue') && p.venueNames?.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(n).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu').test(venueName)),
+  )?.id;
 }
 
 const TIER_ORDER: (Partner['tier'] | undefined)[] = ['champion', 'builder', 'friend', 'supporter', undefined];

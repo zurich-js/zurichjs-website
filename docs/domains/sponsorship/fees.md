@@ -16,7 +16,7 @@ For each offer the board sends, it chooses **ZurichJS covers the fees** (the def
 
 ## The fee gate
 
-Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it (owner, 30th November 2026). Passing it on is approved: `feePassThrough` in `apps/web/src/server/sponsor-policy.ts`. "Sponsor covers the fees" is refused, with the reason on the board's screen, until the board enters a card tariff under `/admin/sponsors` › Processing fees › Add a tariff: a version, the rate per card payment and the fixed fee. Tariffs are never edited, and the code ships none.
+Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it (owner, 30th November 2026). Passing it on is approved: `feePassThrough` in `apps/web/src/server/sponsor-policy.ts`. The card tariff is fixed: Stripe's rate for international cards in Switzerland, 3.25% plus CHF 0.30, for every card (owner, 30th November 2026). The migration `apps/web/database/migrations/20261130200000_stripe_card_tariff.sql` holds it. Tariffs are append-only, so a new Stripe rate is a new migration, and earlier quotes keep theirs. Stripe's fees for invoices, subscription billing and currency conversion are not in it.
 
 ## Quotes
 

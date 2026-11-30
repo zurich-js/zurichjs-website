@@ -99,9 +99,9 @@ d('membership database', () => {
       const next = await store.issueCertificate(m.id, { periodStart: '2027-11-10', periodEnd: '2028-11-10', stripeInvoiceId: 'in_2' }, stripe);
       expect(next.number).toBe('ZJS-2027-0002');
       expect((await store.certificates(m.id)).map((x) => x.number)).toEqual(['ZJS-2027-0002', 'ZJS-2026-0001']);
-      expect(pgdb.fails(`insert into certificates (member_id, number, level, period_start, period_end) values ('${m.id}', 'X', 'basic', '2026-01-02', '2026-01-01')`)).toMatch(
-        /check/,
-      );
+      expect(
+        pgdb.fails(`insert into certificates (member_id, number, level, period_start, period_end, name) values ('${m.id}', 'X', 'basic', '2026-01-02', '2026-01-01', 'Ada')`),
+      ).toMatch(/check/);
     });
 
     it('updates only the allowed fields', async () => {
@@ -135,6 +135,56 @@ d('membership database', () => {
       expect((await store.search({ q: '%' })).map((m) => m.email)).toEqual(['grace@zeta.ch']);
       expect((await store.search({ status: 'active' })).map((m) => m.email)).toEqual(['ada@example.com']);
       expect((await store.search({})).map((m) => m.email)).toEqual(['grace@zeta.ch', 'ada@example.com']);
+      const counts = await store.statusCounts();
+      expect(Object.values(counts).reduce((n, c) => n + c, 0)).toBe((await store.search({ limit: 1000 })).length);
+      expect(counts.active).toBe(1);
+    });
+
+    it('claims a Stripe event once: a second delivery is busy until the first is marked or gives it back', async () => {
+      const claim = async () => {
+        const result = await store.claimStripeEvent('evt_claim', 'invoice.paid');
+        if (typeof result === 'string') throw new Error(`Unexpected claim result: ${result}`);
+        return result.lease;
+      };
+      const original = await claim();
+      expect(await store.claimStripeEvent('evt_claim', 'invoice.paid')).toBe('busy');
+      await store.releaseStripeEvent('evt_claim', original);
+      const expired = await claim();
+      pgdb.sql("update stripe_events set claimed_at = now() - interval '3 minutes' where id = 'evt_claim'");
+      const successor = await claim();
+      await store.releaseStripeEvent('evt_claim', expired);
+      await expect(store.markStripeEvent('evt_claim', expired)).rejects.toThrow(/expired/);
+      expect(await store.claimStripeEvent('evt_claim', 'invoice.paid')).toBe('busy');
+      await store.markStripeEvent('evt_claim', successor);
+      expect(await store.claimStripeEvent('evt_claim', 'invoice.paid')).toBe('done');
+    });
+
+    it('finds a member by Stripe customer and appends audit rows that change nothing else', async () => {
+      const m = (await store.byStripeCustomer('cus_ada'))!;
+      expect(m.email).toBe('ada@example.com');
+      await store.logEvent(m.id, 'payment_refunded', stripe, { charge: 'ch_1', amount: 'CHF 250.00' });
+      expect((await store.events(m.id)).at(-1)).toMatchObject({ type: 'payment_refunded', actor: stripe, payload: { charge: 'ch_1' } });
+      expect((await store.get(m.id))!.status).toBe(m.status);
+    });
+
+    it('counts members by status, and lets the board record where a returning record came from', async () => {
+      const counts = await store.statusCounts();
+      expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe((await store.search({})).length);
+      const m = (await store.byEmail('grace@zeta.ch'))!;
+      expect((await store.update(m.id, { source: 'invited' }, board)).source).toBe('invited');
+    });
+
+    it('keeps the name a certificate was issued to, and changes an email only to a free address', async () => {
+      const m = (await store.byEmail('ada@example.com'))!;
+      const [cert] = await store.certificates(m.id);
+      await store.update(m.id, { name: 'Ada King' }, board);
+      expect((await store.certificates(m.id)).find((c) => c.id === cert!.id)).toMatchObject({ name: 'Ada Lovelace' });
+      await expect(store.changeEmail(m.id, 'GRACE@zeta.ch', board)).rejects.toBeInstanceOf(DuplicateEmail);
+      const moved = await store.changeEmail(m.id, ' Ada@New.example ', board);
+      expect(moved).toMatchObject({ email: 'ada@new.example', userId: null });
+      expect((await store.events(m.id)).at(-1)).toMatchObject({ type: 'email_changed', payload: {} });
+      await store.changeEmail(m.id, 'ada@example.com', board);
+      await store.update(m.id, { name: 'Ada Lovelace' }, board);
     });
 
     it('keeps manual members dated', async () => {
@@ -212,7 +262,7 @@ d('membership database', () => {
       });
       expect(pgdb.sql(`select count(*) from "user" where id = 'u-gina'`)).toBe('0');
       expect(pgdb.sql(`select count(*) from session where "userId" = 'u-gina'`)).toBe('0');
-      expect(await store.certificates(id)).toHaveLength(1);
+      expect(await store.certificates(id)).toMatchObject([{ name: 'Anonymised', organisationName: null }]);
       expect((await store.events(id)).at(-1)?.type).toBe('anonymised');
     });
 

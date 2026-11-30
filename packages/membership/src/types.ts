@@ -89,7 +89,10 @@ export type NewMember = Omit<
 
 /** Fields that may change without a status transition. Status, Stripe ids and the end reason are not here on purpose. */
 export type MemberPatch = Partial<
-  Pick<Member, 'userId' | 'kind' | 'name' | 'organisationName' | 'level' | 'cycle' | 'category' | 'paidUntil' | 'paymentMode' | 'notes' | 'joinedAt' | keyof ContactDetails>
+  Pick<
+    Member,
+    'userId' | 'kind' | 'name' | 'organisationName' | 'level' | 'cycle' | 'category' | 'paidUntil' | 'paymentMode' | 'notes' | 'joinedAt' | 'source' | keyof ContactDetails
+  >
 >;
 
 /** One row of the append-only audit log (`member_events`). */
@@ -116,4 +119,7 @@ export interface Certificate {
   periodEnd: string;
   stripeInvoiceId: string | null;
   issuedAt: string;
+  /** Who it was issued to, kept as it was then (a later name change does not rewrite it). */
+  name: string;
+  organisationName: string | null;
 }

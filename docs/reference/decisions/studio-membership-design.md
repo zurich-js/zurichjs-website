@@ -214,7 +214,7 @@ None.
 - Stripe stays a current Builder: it looks good for us, and its Zurich office is its own thing.
 - SAE Institute Zürich stays, and novu, GetYourGuide and Orbiz Josef are current hosts again. Smallpdf stays a past host.
 - CityJS stays in the past: they no longer recognise us.
-- iJS Munich and Web Zurich are removed from every list.
+- iJS Munich and Web Zurich are removed from every list. (Replaced on 25th November 2026 for Web Zurich: it is shown again.)
 - GYFF moves to a higher tier, and that is to come from the sponsorships database, which overrides the static list. Until that is built its record says Friend.
 
 ## Sponsorships override the partner list (owner, 19th November 2026)
@@ -240,3 +240,14 @@ None.
 - **Where they go:** the database only, never Stripe, Slack, emails or the Slack agent. The audit log names the fields that changed, never their values. `member_anonymise` wipes them.
 - **Checks:** dates of birth from 1900 to yesterday; postcodes of 3 to 10 letters, digits, spaces or dashes (members abroad too); phone numbers with 6 to 15 digits and at most 30 characters.
 - **Open (owner):** the privacy policy should name these fields and why the association keeps them. Members who switch from paying manually to automatic payment are not asked for them; the board fills them in.
+
+## Partners live in the database (owner, 20th November 2026)
+
+- Sponsors are not defined in code: every sponsor, host and partner, current and past, is a record in the database, edited in the admin area. The list in code stays only as the seed and for builds without a database.
+- A partner has two logo files, a colour one and a one-colour one, and a hover colour. Only the board sets what is shown on the site; a sponsor's own upload goes live when the board uses it.
+- For now this is local only: nothing is written to the production database, which is seeded later by the owner.
+
+## Web Zurich is shown again (owner, 25th November 2026)
+
+- Web Zurich is a community partner on the site again: nothing is lost by listing it. This replaces its removal of 19th November 2026.
+- Svelte Society Zurich stays where it is named, on `/about/why-zurichjs`.

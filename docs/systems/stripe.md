@@ -3,7 +3,7 @@ type: System
 title: Stripe
 description: How the site talks to Stripe for donations, memberships and sponsorships, the one shared webhook and how it routes events, the move off the old endpoints, and the settings every part shares.
 tags: [stripe, payments, webhook]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-11-24T00:00:00Z'
 ---
 
 # Stripe
@@ -14,18 +14,19 @@ Three parts of the site take payments through one Stripe account: [donations](/d
 
 - **Plain `fetch`, no SDK:** `apps/web/src/server/stripe.ts` (form encoding, the `stripe()` helper, `verifyStripeSignature`). Each part has its own module on top: `apps/web/src/server/membership-stripe.ts`, `apps/web/src/server/sponsor-stripe.ts`, and the donation endpoints.
 - **Every Checkout session and subscription carries a `source` in its metadata** (for example `zurichjs.com/donate`, `zurichjs.com/membership`), which is how events find their part.
-- **`STRIPE_API_BASE`** points the calls at `tools/mock-stripe.mjs` for tests and e2e; it is ignored in production, so the secret key only goes to `api.stripe.com`. `pnpm local` uses Stripe's real test mode instead ([Local development](/systems/local-development.md)).
+- **`STRIPE_API_BASE`** points the calls at `tools/mock-stripe.mjs` for tests and e2e; it is ignored in production, so the secret key only goes to `api.stripe.com`. `just up` uses Stripe's real test mode instead ([Local development](/systems/local-development.md)).
 
 ## The one webhook
 
-`/api/stripe/webhook` (`apps/web/src/pages/api/stripe/webhook.ts`, logic in `apps/web/src/server/stripe-webhook.ts`): one endpoint in Stripe, one signing secret (`STRIPE_WEBHOOK_SECRET`), every event the site handles (`STRIPE_WEBHOOK_EVENTS`: `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`, `customer.subscription.updated`, `customer.subscription.deleted`).
+`/api/stripe/webhook` (`apps/web/src/pages/api/stripe/webhook.ts`, logic in `apps/web/src/server/stripe-webhook.ts`): one endpoint in Stripe, one signing secret (`STRIPE_WEBHOOK_SECRET`), every event the site handles (`STRIPE_WEBHOOK_EVENTS`: `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`). The last two are recorded and flagged for memberships and sponsorships ([Membership](/domains/membership/api.md), [Sponsorship](/domains/sponsorship/overview.md)); an endpoint created before them must have them added in Stripe (a production change, the owner).
 
-- **Routing:** each part (memberships, sponsorships, donations) receives every event and skips the ones that are not its own, by the `source` metadata.
-- **Order and retries:** memberships and sponsorships record the events they handled, so a retry after one of them failed (answered 500) only redoes the part that failed. Donations keep no record, so they run last and only when the others succeeded, so a retry cannot post twice.
-- **Answers:** 200; 400 for a bad signature or JSON; 503 when not configured; 500 to make Stripe retry (for up to three days).
+- **Routing:** an event whose object carries the donation `source` goes to the donation part alone, so it never waits for the membership database. Every other event goes to memberships, then sponsorships and raffle add-ons, and each skips the ones that are not its own, by the `source` metadata.
+- **Retries:** every part records the events it handled, so a retry after one of them failed (answered 500) only redoes the part that failed. Donations claim each event before posting their Slack note (`donation_stripe_events`, `apps/web/src/server/donation-events.ts`): a redelivery of a posted event posts nothing, and a delivery while another holds a claim younger than five minutes is answered 409, so Stripe delivers it again; an older unfinished claim is taken over. Each claim carries a token, so the delivery that lost it can no longer give it back or mark it posted. When Slack fails, the claim is given back and the answer is 500. When Slack is not configured nothing is recorded, so a replay after setting it up posts. Delivery is at least once: when Slack took the note but its answer was lost, the retry posts again. Without a database the claim is skipped and a redelivery posts again.
+- **Membership claims:** concurrent deliveries are serialized by an event claim. A retry resumes committed notice obligations; a claim takeover fences the old delivery. A lost Slack acknowledgement can still cause another post.
+- **Answers:** 200; 400 for a bad signature or JSON; 409 while an event claim is busy; 503 when not configured; 500 to make Stripe retry (for up to three days).
 - **API versions:** events arrive in the endpoint's API version; invoices are read in both the older and the 2025-03-31.basil shape, so an older endpoint or `stripe listen` still works.
-- **On Netlify** it is an Astro route (`prerender = false`) in the site's server function; nothing else is deployed. Netlify stops synchronous functions after about 10 seconds; membership `invoice.paid` does the most work (certificate and emails), so watch its duration in the function logs, and move that work to a background function if it gets close.
-- **Creating it:** `pnpm membership:stripe-setup --webhook-url https://zurichjs.com/api/stripe/webhook` (dry run; `--apply` creates it) prints the signing secret once. Sponsorship events use the same endpoint; there is no separate one. Locally, `pnpm local` forwards to it with `stripe listen`.
+- **On Netlify** it is an Astro route (`prerender = false`) in the site's server function; nothing else is deployed. Netlify stops synchronous functions after 60 seconds, with no answer from the code ([Netlify deploys](/systems/operations/netlify.md)); membership `invoice.paid` does the most work (certificate and emails), so watch its duration in the function logs, and move that work to a background function if it gets close.
+- **Creating it:** `pnpm membership:stripe-setup --webhook-url https://zurichjs.com/api/stripe/webhook` (dry run; `--apply` creates it) prints the signing secret once. Sponsorship events use the same endpoint; there is no separate one. Locally, `just up` forwards to it with `stripe listen`.
 
 ## Moving production to the one webhook (owner, production change)
 
@@ -34,7 +35,7 @@ Production still sends to the old endpoints, which keep working:
 - `/api/membership/webhook` with `STRIPE_MEMBERSHIP_WEBHOOK_SECRET`
 - `/api/donate/webhook` with `STRIPE_WEBHOOK_SECRET` (today that variable holds this endpoint's secret)
 
-To switch: create the `/api/stripe/webhook` endpoint as above, put its secret in `STRIPE_WEBHOOK_SECRET`, then disable the two old endpoints in Stripe in the same minute. Events already handled are skipped, so an overlap is harmless. Afterwards delete both old routes and `STRIPE_MEMBERSHIP_WEBHOOK_SECRET`.
+To switch: create the `/api/stripe/webhook` endpoint as above, put its secret in `STRIPE_WEBHOOK_SECRET`, then disable the two old endpoints in Stripe in the same minute. Events already handled are skipped, and a membership event that both endpoints deliver at the same moment runs once, but a lost Slack acknowledgement can still cause another post. Afterwards delete both old routes and `STRIPE_MEMBERSHIP_WEBHOOK_SECRET`.
 
 ### Not verified
 
@@ -55,4 +56,4 @@ Whether the switch has happened in production.
 
 # Related specs
 
-None.
+- [Sponsor dashboard, raffle add-on and fee coverage](/domains/sponsorship/specs/sponsor-dashboard-raffle-fees.md)

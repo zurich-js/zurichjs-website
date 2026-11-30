@@ -7,7 +7,18 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startPg, type Pg } from '../../membership/test/pg.ts';
-import { DuplicateContact, TransitionError, postgresStore, type NewSponsor, type SponsorStore } from '../src/index.ts';
+import {
+  ContactRequired,
+  DuplicateContact,
+  DuplicatePartner,
+  NotFound,
+  TransitionError,
+  postgresPartners,
+  postgresStore,
+  type NewPartner,
+  type NewSponsor,
+  type SponsorStore,
+} from '../src/index.ts';
 
 const migrations = join(import.meta.dirname, '../../../apps/web/database/migrations');
 const db = startPg();
@@ -68,6 +79,7 @@ d('sponsorship database', () => {
     expect(await store.search({ q: 'Ada' })).toHaveLength(0);
     expect(await store.search({ q: 'switzerland' })).toHaveLength(1);
     expect(await store.search({ q: 'nobody' })).toHaveLength(0);
+    expect(await store.statusCounts()).toEqual({ pending: 1 });
     expect(await store.get('not-a-uuid')).toBeNull();
   });
 
@@ -120,12 +132,197 @@ d('sponsorship database', () => {
     expect((await store.events(s.id)).at(-1)).toMatchObject({ type: 'payment_recorded', payload: { amount: 840 } });
   });
 
+  it('covers meetups for any cycle and keeps the rows it takes off', async () => {
+    const s = (await store.search({ q: 'acme' }))[0]!;
+    // The bundle test above left e2 and e3 covered.
+    await store.cover(s.id, { eventId: 'e4', title: 'March', date: '2027-03-10' }, board);
+    expect((await store.uncover(s.id, 'e2', board)).map((m) => m.eventId)).toEqual(['e3', 'e4']);
+    await expect(store.uncover(s.id, 'e2', board)).rejects.toThrow(/No covered meetup/);
+    const history = await store.coverage(s.id);
+    expect(history.map((r) => [r.eventId, r.confirmedBy, r.removedBy])).toEqual([
+      ['e1', 'board', 'board'],
+      ['e2', 'board', 'board'],
+      ['e3', 'board', null],
+      ['e4', 'board', null],
+    ]);
+    expect(history[0]).toMatchObject({ date: '2026-12-09', removedAt: expect.any(String), confirmedAt: expect.any(String) });
+    // Covering a meetup that was taken off confirms it again, by the new actor.
+    await store.cover(s.id, { eventId: 'e1', title: 'December', date: '2026-12-09' }, sponsorActor);
+    expect((await store.coverage(s.id)).find((r) => r.eventId === 'e1')).toMatchObject({ confirmedBy: 'sponsor', removedAt: null, removedBy: null });
+    expect((await store.events(s.id)).slice(-3).map((e) => e.type)).toEqual(['meetup_covered', 'meetup_uncovered', 'meetup_covered']);
+    expect(pgdb.fails(`update sponsor_meetups set removed_at = now() where event_id = 'e3'`)).toMatch(/removed_pair/);
+  });
+
+  it('creates a running import with its meetups, and moves a contact nobody accepted, in one statement', async () => {
+    const { sponsor: globex } = await store.create({ ...acme, companyName: 'Globex' }, { email: 'hank@globex.com', name: 'Hank', role: 'primary' }, board);
+    const pat = await store.addContact(globex.id, { email: 'pat@initech.com', name: 'Pat', role: 'other', addedBy: 'sponsor' }, sponsorActor);
+    const { sponsor, contact } = await store.create(
+      { ...acme, companyName: 'Initech', cycle: 'once', status: 'active', source: 'imported', paymentMode: 'manual', startedAt: '2026-11-01', paidUntil: '2026-12-10' },
+      { email: 'pat@initech.com', name: 'Pat Doe', role: 'primary', addedBy: 'board' },
+      board,
+      { meetups: [{ eventId: 'e1', title: 'December', date: '2026-12-09' }], claimUnconfirmed: true },
+    );
+    expect(sponsor).toMatchObject({ status: 'active', paidUntil: '2026-12-10' });
+    expect(contact).toMatchObject({ id: pat.id, sponsorId: sponsor.id, addedBy: 'board' });
+    expect((await store.contacts(globex.id)).map((c) => c.email)).toEqual(['hank@globex.com']);
+    expect(await store.meetups(sponsor.id)).toEqual([{ eventId: 'e1', title: 'December', date: '2026-12-09' }]);
+    expect((await store.events(sponsor.id)).map((e) => e.type).sort()).toEqual(['created', 'meetups_set']);
+    expect((await store.events(globex.id)).at(-1)).toMatchObject({ type: 'contact_removed', payload: { contactId: pat.id, movedTo: sponsor.id } });
+    // A contact someone accepted (or the board added) is never moved.
+    await expect(
+      store.create({ ...acme, companyName: 'Other' }, { email: 'hank@globex.com', name: 'Hank', role: 'primary' }, board, { claimUnconfirmed: true }),
+    ).rejects.toBeInstanceOf(DuplicateContact);
+    expect(await store.search({ q: 'Other' })).toHaveLength(0);
+  });
+
+  it('writes a Stripe link only while the expected value is still there', async () => {
+    const s = (await store.search({ q: 'Globex' }))[0]!;
+    expect(await store.linkStripeIf(s.id, { paymentLinkId: null }, { paymentLinkId: 'plink_a', paymentLinkUrl: 'https://buy.stripe.com/a' }, stripe)).toMatchObject({
+      paymentLinkId: 'plink_a',
+    });
+    expect(await store.linkStripeIf(s.id, { paymentLinkId: null }, { paymentLinkId: 'plink_b', paymentLinkUrl: 'https://buy.stripe.com/b' }, stripe)).toBeNull();
+    expect(await store.linkStripeIf(s.id, { paymentLinkId: 'plink_a' }, { paymentLinkId: null, paymentLinkUrl: null }, stripe)).toMatchObject({ paymentLinkId: null });
+    expect(await store.linkStripeIf(s.id, { paymentLinkId: null, status: 'active' }, { paymentLinkId: 'plink_c', paymentLinkUrl: 'https://buy.stripe.com/c' }, stripe)).toBeNull();
+    expect(
+      await store.linkStripeIf(s.id, { paymentLinkId: null, status: s.status }, { paymentLinkId: 'plink_c', paymentLinkUrl: 'https://buy.stripe.com/c' }, stripe),
+    ).toMatchObject({
+      paymentLinkId: 'plink_c',
+    });
+  });
+
+  it('writes notices with a status change, once per key, and hands each to one sender at a time', async () => {
+    const { sponsor } = await store.create({ ...acme, companyName: 'Noticed' }, { email: 'n@noticed.ch', name: 'N', role: 'primary' }, board);
+    const notice = (key: string) => ({ key, body: { kind: 'slack', text: key } });
+    await store.transition(sponsor.id, { from: 'pending', to: 'active', actor: stripe, notices: [notice('welcome'), notice('welcome:slack')] });
+    // A refused change writes no notice.
+    await expect(store.transition(sponsor.id, { from: 'pending', to: 'active', actor: stripe, notices: [notice('never')] })).rejects.toBeInstanceOf(TransitionError);
+    expect(await store.queueNotices(sponsor.id, [notice('welcome'), notice('renewal')])).toBe(1);
+    const first = await store.claimNotices({ sponsorId: sponsor.id, limit: 10 });
+    expect(first.map((n) => n.key)).toEqual(['welcome', 'welcome:slack', 'renewal']);
+    expect(await store.claimNotices({ sponsorId: sponsor.id, limit: 10 })).toEqual([]);
+    await store.noticeDone(first[0]!.id);
+    await store.noticeDone(first[1]!.id, 'Slack 500');
+    const again = await store.claimNotices({ limit: 10 });
+    expect(again.map((n) => [n.key, n.attempts, n.lastError])).toEqual([['welcome:slack', 2, 'Slack 500']]);
+    expect(pgdb.sql(`select count(*) from sponsor_notices where key = 'never'`)).toBe('0');
+  });
+
+  it('writes a signed copy with its agreement and a receipt with its mark, in one step each', async () => {
+    const { sponsor } = await store.create({ ...acme, companyName: 'Owed' }, { email: 'o@owed.ch', name: 'O', role: 'primary' }, board);
+    const ag = await store.acceptAgreement(
+      sponsor.id,
+      { version: '2026-11-18', signerName: 'O', signerTitle: 'CEO', signerEmail: 'o@owed.ch', context: 'start', summary: 'Friend' },
+      sponsorActor,
+      (saved) => [{ key: `copy:${saved.id}`, body: { kind: 'email', at: saved.acceptedAt } }],
+    );
+    expect(pgdb.sql(`select body->>'at' from sponsor_notices where key = 'copy:${ag.id}'`)).not.toBe('');
+    // The notice key is taken already: the whole write fails, the agreement is not saved either.
+    await expect(
+      store.acceptAgreement(
+        sponsor.id,
+        { version: '2026-11-18', signerName: 'O', signerTitle: 'CEO', signerEmail: 'o@owed.ch', context: 'start', summary: 'Friend' },
+        sponsorActor,
+        () => [
+          { key: `copy:${ag.id}`, body: { bad: true } },
+          { key: 'x'.repeat(301), body: {} },
+        ],
+      ),
+    ).rejects.toThrow();
+    expect(await store.agreements(sponsor.id)).toHaveLength(1);
+    const finish = () => store.queueNotices(sponsor.id, [{ key: 'receipt:1', body: {} }], { type: 'payment_recorded', actor: board, payload: { paidUntil: '2027-01-01' } });
+    expect((await Promise.all([finish(), finish()])).sort()).toEqual([0, 1]);
+    await expect(
+      store.queueNotices(sponsor.id, [{ key: 'y'.repeat(301), body: {} }], { type: 'payment_recorded', actor: board, payload: { paidUntil: '2027-02-01' } }),
+    ).rejects.toThrow();
+    expect((await store.events(sponsor.id)).filter((e) => e.type === 'payment_recorded').map((e) => e.payload.paidUntil)).toEqual(['2027-01-01']);
+  });
+
+  it('decides a failed and a paid invoice handled at the same moment one after the other: the payment wins', async () => {
+    const { sponsor } = await store.create({ ...acme, companyName: 'Crossed', status: 'active' }, { email: 'c@crossed.ch', name: 'C', role: 'primary' }, board);
+    await store.linkStripe(sponsor.id, { subscriptionId: 'sub_crossed' }, stripe);
+    const notice = [{ key: 'overdue:in_x', body: {} }];
+    // Whichever takes the row first, the other sees it: paid first, the failure changes nothing;
+    // failed first, the payment clears "payment overdue".
+    await Promise.all([
+      store.paidInvoice(sponsor.id, { offerId: sponsor.id, subscriptionId: 'sub_crossed', invoice: 'in_x' }, stripe, { clearOverdue: true }),
+      store.overdueInvoice(sponsor.id, { invoice: 'in_x', subscriptionId: 'sub_crossed', payload: {} }, stripe, notice),
+    ]);
+    expect((await store.get(sponsor.id))?.status).toBe('active');
+    // A failure for another subscription, or for an invoice already paid, changes nothing.
+    expect((await store.overdueInvoice(sponsor.id, { invoice: 'in_y', subscriptionId: 'sub_old', payload: {} }, stripe, [])).outcome).toBe('stale');
+    expect((await store.overdueInvoice(sponsor.id, { invoice: 'in_x', subscriptionId: 'sub_crossed', payload: {} }, stripe, [])).outcome).toBe('paid');
+    // A genuine failure: overdue, with its notice in the same write; the payment then clears it.
+    const r = await store.overdueInvoice(sponsor.id, { invoice: 'in_z', subscriptionId: 'sub_crossed', payload: { event: 'invoice.payment_failed' } }, stripe, [
+      { key: 'overdue:in_z', body: {} },
+    ]);
+    expect(r).toMatchObject({ outcome: 'overdue', sponsor: { status: 'past_due' } });
+    expect(pgdb.sql(`select count(*) from sponsor_notices where key = 'overdue:in_z'`)).toBe('1');
+    expect((await store.overdueInvoice(sponsor.id, { invoice: 'in_z', subscriptionId: 'sub_crossed', payload: {} }, stripe, [])).outcome).toBe('overdue');
+    expect(await store.paidInvoice(sponsor.id, { offerId: sponsor.id, subscriptionId: 'sub_crossed', invoice: 'in_z', created: 1 }, stripe, { clearOverdue: true })).toMatchObject({
+      status: 'active',
+    });
+  });
+
+  it('rejects both a retired subscription and an invoice for a previous offer before recording payment', async () => {
+    const { sponsor } = await store.create({ ...acme, status: 'active' }, { email: 'restart@example.test', name: 'Owner', role: 'primary' }, board);
+    await store.linkStripe(sponsor.id, { subscriptionId: 'sub_prior' }, stripe);
+    await store.transition(sponsor.id, { from: 'active', to: 'ended', reason: 'cancelled', actor: board });
+    await store.linkStripe(sponsor.id, { subscriptionId: null }, stripe);
+    await store.transition(sponsor.id, { from: 'ended', to: 'pending', actor: sponsorActor });
+    const offer = (await store.events(sponsor.id)).at(-1)!.id;
+    for (const [subscriptionId, offerId] of [
+      ['sub_prior', offer],
+      ['sub_unknown', sponsor.id],
+    ] as const) {
+      await store.paidInvoice(sponsor.id, { invoice: 'in_old_offer', subscriptionId, offerId }, stripe, { clearOverdue: true });
+    }
+    expect((await store.events(sponsor.id)).some((e) => e.type === 'invoice_paid')).toBe(false);
+    expect(await store.get(sponsor.id)).toMatchObject({ status: 'pending', stripeSubscriptionId: null });
+  });
+
+  it('keeps a payment link attempt or switches it off, never both, even at the same time', async () => {
+    const { sponsor: s } = await store.create({ ...acme, companyName: 'Initech', cycle: 'once' }, { email: 'ada@initech.ch', name: 'Ada', role: 'primary' }, board);
+    const keep = (key: string, id: string) =>
+      store.linkStripeIf(s.id, { paymentLinkId: null, status: 'pending', attempt: key }, { paymentLinkId: id, paymentLinkUrl: `https://buy.stripe.com/${id}` }, stripe);
+    const a = await store.beginLinkAttempt(s.id, 'line_items[0][price]=price_1');
+    const b = await store.beginLinkAttempt(s.id, 'line_items[0][price]=price_1');
+    expect(a).toMatchObject({ sponsorId: s.id, state: 'open', linkId: null });
+    await store.linkAttemptCreated(a.key, 'plink_a');
+    await store.linkAttemptCreated(b.key, 'plink_b');
+    // Kept and claimed for cleanup at the same moment: exactly one wins.
+    const [kept, claimed] = await Promise.all([keep(a.key, 'plink_a'), store.claimLinkCleanup(a.key)]);
+    expect([!!kept, claimed].filter(Boolean)).toHaveLength(1);
+    const unsettled = await store.unsettledLinkAttempts({ sponsorId: s.id, limit: 10 });
+    expect(unsettled.map((x) => x.key).sort()).toEqual((kept ? [b.key] : [a.key, b.key]).sort());
+    // A second link is never kept over the first, and a kept one is never claimed.
+    if (kept) {
+      expect(await keep(b.key, 'plink_b')).toBeNull();
+      expect(await store.claimLinkCleanup(a.key)).toBe(false);
+    }
+    expect(await store.claimLinkCleanup(b.key)).toBe(true);
+    await store.linkAttemptClosed(b.key);
+    expect(await store.unsettledLinkAttempts({ sponsorId: s.id, limit: 10 })).toHaveLength(kept ? 0 : 1);
+    expect(await store.unsettledLinkAttempts({ sponsorId: 'not-a-uuid', limit: 10 })).toEqual([]);
+  });
+
+  it('never removes the last confirmed primary contact, even with two removals at once', async () => {
+    const { sponsor, contact } = await store.create({ ...acme, companyName: 'Primaries' }, { email: 'p1@primaries.ch', name: 'P1', role: 'primary' }, board);
+    const pending = await store.addContact(sponsor.id, { email: 'p0@primaries.ch', name: 'P0', role: 'primary', addedBy: 'sponsor' }, sponsorActor);
+    await expect(store.removeContact(contact.id, board)).rejects.toBeInstanceOf(ContactRequired);
+    const second = await store.addContact(sponsor.id, { email: 'p2@primaries.ch', name: 'P2', role: 'primary' }, board);
+    const results = await Promise.allSettled([store.removeContact(contact.id, board), store.removeContact(second.id, board)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await store.contacts(sponsor.id)).filter((c) => c.role === 'primary' && c.addedBy !== 'sponsor')).toHaveLength(1);
+    await store.removeContact(pending.id, board);
+    await expect(store.removeContact('not-a-uuid', board)).rejects.toBeInstanceOf(NotFound);
+  });
+
   it('keeps the audit log append-only', () => {
     expect(pgdb.fails('delete from sponsor_events')).toMatch(/append-only/);
   });
 
   it('records agreements, logos and contracts', async () => {
-    const s = (await store.search({ q: 'acme' }))[0]!;
+    const s = (await store.get((await store.contactByEmail('ada@acme.ch'))!.sponsorId))!;
     const ag = await store.acceptAgreement(
       s.id,
       { version: '2026-11-18', signerName: 'Ada', signerTitle: 'CTO', signerEmail: 'ada@acme.ch', context: 'start', summary: 'Community Friend, quarterly' },
@@ -148,11 +345,71 @@ d('sponsorship database', () => {
     );
   });
 
+  it('summarises many sponsors in three queries, as their own reads do', async () => {
+    const acmeId = (await store.contactByEmail('ada@acme.ch'))!.sponsorId;
+    const { sponsor: bare } = await store.create({ ...acme, companyName: 'Bare' }, { email: 'b@bare.ch', name: 'B', role: 'primary' }, board);
+    let queries = 0;
+    const counted = postgresStore({ query: (text, params) => (queries++, pool.query(text, params)) });
+    const summaries = await counted.summaries([acmeId, bare.id, 'not-a-uuid']);
+    expect(queries).toBe(3);
+    for (const id of [acmeId, bare.id])
+      expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
+    expect(summaries.get(acmeId)).toMatchObject({ hasContract: true, latestLogo: { filename: 'acme.svg' } });
+    expect(summaries.get(acmeId)?.meetups.map((m) => m.eventId)).toEqual(['e1', 'e3', 'e4']);
+    expect(summaries.get('not-a-uuid')).toEqual({ meetups: [], hasContract: false, latestLogo: null });
+    const mixedCase = await counted.summaries([acmeId, acmeId.toUpperCase(), bare.id]);
+    expect(mixedCase.get(acmeId.toUpperCase())).toEqual(summaries.get(acmeId));
+    expect(mixedCase.get(acmeId)).toEqual(summaries.get(acmeId));
+    expect(mixedCase.get(bare.id)).toEqual(summaries.get(bare.id));
+  });
+
   it('handles each Stripe event once, separately from memberships', async () => {
     expect(await store.stripeEventSeen('evt_9')).toBe(false);
     await store.markStripeEvent('evt_9', 'invoice.paid');
     await store.markStripeEvent('evt_9', 'invoice.paid');
     expect(await store.stripeEventSeen('evt_9')).toBe(true);
     expect(pgdb.sql(`select count(*) from stripe_events where id = 'evt_9'`)).toBe('0');
+  });
+
+  it('keeps partner records with up to two logo files each, replaced by variant', async () => {
+    const partners = postgresPartners(pool);
+    const acme: NewPartner = {
+      id: 'acme',
+      name: 'Acme',
+      url: 'https://acme.ch',
+      kinds: ['sponsor', 'venue'],
+      tier: 'friend',
+      current: true,
+      delisted: false,
+      description: null,
+      blurb: null,
+      allowReferrer: false,
+      logoBackground: '#635bff',
+      logoKnockout: false,
+    };
+    expect(await partners.create(acme)).toMatchObject({ id: 'acme', kinds: ['sponsor', 'venue'], logoBackground: '#635bff' });
+    await expect(partners.create(acme)).rejects.toBeInstanceOf(DuplicatePartner);
+    expect(await partners.update('acme', { current: false, tier: null, logoBackground: null })).toMatchObject({ current: false, tier: null, logoBackground: null, name: 'Acme' });
+
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>');
+    const first = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme.svg', data: svg, ratio: 2, opaque: false });
+    const second = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme-2.svg', data: svg, ratio: 2, opaque: false });
+    await partners.setLogo('acme', 'mono', { contentType: 'image/svg+xml', filename: 'acme-black.svg', data: svg, ratio: null, opaque: false });
+    // A new upload has a new id (a new address on the site) and the old file is gone.
+    expect(second.id).not.toBe(first.id);
+    expect(await partners.logoFile(first.id)).toBeNull();
+    expect(new TextDecoder().decode((await partners.logoFile(second.id))!.data)).toContain('viewBox');
+    const got = (await partners.get('acme'))!;
+    expect(got.logos.colour).toMatchObject({ filename: 'acme-2.svg', ratio: 2, bytes: svg.length });
+    expect(got.logos.mono?.filename).toBe('acme-black.svg');
+    expect((await partners.logoFiles()).map((l) => l.variant).sort()).toEqual(['colour', 'mono']);
+    expect((await partners.list()).map((p) => p.id)).toEqual(['acme']);
+
+    await partners.removeLogo('acme', 'mono');
+    expect((await partners.get('acme'))!.logos.mono).toBeUndefined();
+    await expect(partners.setLogo('nobody', 'colour', { contentType: 'image/png', filename: 'x.png', data: svg, ratio: null, opaque: false })).rejects.toThrow('No partner');
+    expect(await partners.get('nobody')).toBeNull();
+    expect(pgdb.fails(`insert into partners (id, name) values ('Not An Id', 'x')`)).toMatch(/check/);
+    expect(pgdb.fails(`insert into partners (id, name, logo_background) values ('x', 'x', 'purple')`)).toMatch(/check/);
   });
 });

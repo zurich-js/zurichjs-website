@@ -58,14 +58,11 @@ export function MemberRegisterForm({ member, onSaved, onSignedOut }: { member: A
           setBusy(true);
           setError(null);
           setSaved(false);
-          // A network failure rejects: the form must recover and say so, not stay on "Saving…".
-          const res = await api<{ member?: AdminMember; field?: string }>(`/api/membership/admin/members/${member.id}`, {
+          const { status, body } = await api<{ member?: AdminMember; field?: string }>(`/api/membership/admin/members/${member.id}`, {
             method: 'PATCH',
             body: JSON.stringify(Object.fromEntries(fields.map((k) => [k, f[k]]))),
-          }).catch(() => null);
+          });
           setBusy(false);
-          if (!res) return setError({ message: 'Could not save the details. Check your connection and try again.' });
-          const { status, body } = res;
           if (status === 401) return onSignedOut();
           if (status !== 200 || !body.member) return setError({ field: body.field, message: body.error ?? 'Could not save the details.' });
           setSaved(true);

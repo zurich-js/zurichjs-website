@@ -19,6 +19,7 @@
 //   POST /v1/billing_portal/sessions                       a portal URL (a plain page here)
 //   GET  /v1/invoices                                      no open invoices
 //   GET  /v1/subscriptions?customer=…                      none yet (so Checkout may start)
+//   GET  /v1/checkout/sessions?customer=…&status=open      none open (so none is expired)
 //   POST /v1/subscriptions/:id                             cancel_at_period_end
 // With MOCK_STRIPE_WEBHOOK_URL and MOCK_STRIPE_WEBHOOK_SECRET set, Pay on a membership checkout
 // also sends Stripe-signed checkout.session.completed and invoice.paid events to that URL.
@@ -44,7 +45,7 @@ export const MEMBER_FEES = {
 const html = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /** Starts the mock. Resolves to { url, sessions, requests, close }. Port 0 picks a free port. */
-export function startMockStripe(port = 0) {
+export function startMockStripe(port = 0, routeFixture) {
   /** @type {Map<string, Record<string, any>>} */
   const sessions = new Map();
   /** @type {{ method: string, path: string, auth: string | undefined, idempotencyKey: string | undefined, version: string | undefined, form: Record<string, string> }[]} */
@@ -75,6 +76,14 @@ export function startMockStripe(port = 0) {
           return send(401, { error: { message: 'Invalid API Key provided (the mock accepts sk_test_ keys only)' } });
       }
 
+      if (routeFixture && url.pathname.startsWith('/v1/')) {
+        try {
+          const response = await routeFixture(url.href, { method: req.method, headers: req.headers, ...(req.method === 'POST' && { body: raw }) });
+          return send(response.status, await response.text());
+        } catch (error) {
+          return send(500, { error: { message: String(error) } });
+        }
+      }
       const member = membershipRoute(req.method ?? 'GET', url, form);
       if (member) return send(member.status, member.body);
 
@@ -191,6 +200,7 @@ export function startMockStripe(port = 0) {
       return { status: 200, body: { url: `${base}/portal?return=${encodeURIComponent(form.return_url ?? '')}` } };
     if (method === 'GET' && url.pathname === '/v1/invoices') return { status: 200, body: { data: [] } };
     if (method === 'GET' && url.pathname === '/v1/subscriptions') return { status: 200, body: { data: [] } };
+    if (method === 'GET' && url.pathname === '/v1/checkout/sessions') return { status: 200, body: { data: [] } };
     const sub = url.pathname.match(/^\/v1\/subscriptions\/([\w]+)$/);
     if (method === 'POST' && sub) return { status: 200, body: { id: sub[1], cancel_at_period_end: true, cancel_at: Math.floor(Date.now() / 1000) + 30 * 86_400 } };
     return null;

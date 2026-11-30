@@ -54,6 +54,19 @@ export function parseDonation(body: Record<string, unknown>): { ok: true; data: 
 
 export class StripeUnavailable extends Error {}
 
+/** The `source` metadata on donation Checkout sessions and subscriptions; the webhook routes by it. */
+export const DONATION_SOURCE = 'zurichjs.com/donate';
+export class StripeRequestError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+
+  constructor(path: string, status: number, code: string | undefined, message: string) {
+    super(`Stripe ${path} failed: HTTP ${status} ${message}`.trim());
+    this.status = status;
+    this.code = code;
+  }
+}
+
 const STRIPE_API = 'https://api.stripe.com';
 
 /** The API version every call uses, and the membership webhook endpoint is created on. */
@@ -82,8 +95,8 @@ export async function stripeApi<T>(env: Env, fetchImpl: Fetch, method: 'GET' | '
     body: method === 'POST' ? params?.toString() : undefined,
     signal: AbortSignal.timeout(15_000),
   });
-  const json = (await res.json()) as T & { error?: { message?: string } };
-  if (!res.ok) throw new Error(`Stripe ${path} failed: HTTP ${res.status} ${json.error?.message ?? ''}`.trim());
+  const json = (await res.json()) as T & { error?: { message?: string; code?: string } };
+  if (!res.ok) throw new StripeRequestError(path, res.status, json.error?.code, json.error?.message ?? '');
   return json;
 }
 
@@ -109,8 +122,8 @@ export async function createDonationCheckout(d: DonationRequest, deps: { env: En
     cancel_url: `${origin}/donate?canceled=1#donate`,
     customer_email: d.email,
     submit_type: monthly ? undefined : 'donate',
-    metadata: { source: 'zurichjs.com/donate', recurrence: d.recurrence, amount_chf: String(d.amount) },
-    ...(monthly ? { subscription_data: { metadata: { source: 'zurichjs.com/donate' } } } : {}),
+    metadata: { source: DONATION_SOURCE, recurrence: d.recurrence, amount_chf: String(d.amount) },
+    ...(monthly ? { subscription_data: { metadata: { source: DONATION_SOURCE } } } : {}),
   });
   const s = await stripeApi<{ id: string; url: string }>(env, f, 'POST', 'checkout/sessions', params, deps.idempotencyKey);
   return { url: s.url, id: s.id };
@@ -132,7 +145,7 @@ export async function getDonationSession(id: string, deps: { env: Env; fetch?: F
     'GET',
     `checkout/sessions/${id}`,
   );
-  if (s.metadata?.source !== 'zurichjs.com/donate') return null;
+  if (s.metadata?.source !== DONATION_SOURCE) return null;
   return {
     status: s.payment_status === 'paid' || s.payment_status === 'no_payment_required' ? 'paid' : s.status === 'open' ? 'open' : 'unpaid',
     amount: (s.amount_total ?? 0) / 100,

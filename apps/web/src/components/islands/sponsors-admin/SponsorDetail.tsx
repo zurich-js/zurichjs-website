@@ -9,17 +9,24 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { FileField, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
+import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
 import { RECURRING, TIERS, chf, cycleInfo, tierInfo, type EndedReason, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate, shortDateTime } from '../../../server/dates.ts';
+import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import { api, post } from '../admin-api.ts';
 import { SubmitButton, TextButton, optional } from '../forms/shared.tsx';
+import { SponsorPayments } from './fees.tsx';
+import { Coverage } from './Coverage.tsx';
+import { Raffles } from './Raffles.tsx';
+import { SponsorFees } from './SponsorFees.tsx';
 import { ActionForm, actionsFor, canRecordPayment, planName, type Done, type OpenAction } from './actions.tsx';
 import {
   AttentionBadge,
   BASE,
+  Block,
   CopyLink,
   Notice,
   ROLE_LABEL,
@@ -49,6 +56,8 @@ const SOURCE_LABEL: Record<AdminSponsorView['source'], string> = {
   imported: 'Imported (paid by bank transfer)',
 };
 const stripeCustomer = (id: string) => `https://dashboard.stripe.com/customers/${encodeURIComponent(id)}`;
+const PARTNERS = '/api/membership/admin/partners';
+const partnerPage = (id: string) => `/admin/partners?id=${encodeURIComponent(id)}`;
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 interface Ctx {
@@ -126,7 +135,17 @@ export function SponsorDetail({
     return (
       <div class="flex flex-col items-start gap-4">
         <TextButton onClick={onBack}>Back to sponsors</TextButton>
-        {error ? <Notice kind="error">{error}</Notice> : <p class="m-0 text-compact text-ink-2">Loading the sponsor…</p>}
+        {error ? (
+          <LoadFailed
+            title={error}
+            onRetry={() => {
+              setError('');
+              void load();
+            }}
+          />
+        ) : (
+          <Loading size="compact">Loading the sponsor…</Loading>
+        )}
       </div>
     );
 
@@ -138,7 +157,7 @@ export function SponsorDetail({
     <article aria-labelledby="h-sponsor" class="flex flex-col gap-8">
       <header class="flex flex-col items-start gap-3">
         <TextButton onClick={onBack}>Back to sponsors</TextButton>
-        <Heading id="h-sponsor" size="subsection" focus={heading} class="scroll-mt-6 break-words">
+        <Heading id="h-sponsor" size="subsection" focus={heading} class="scroll-mt-header break-words">
           {s.companyName}
         </Heading>
         <p class="m-0 flex flex-wrap items-center gap-x-3 gap-y-2 text-compact">
@@ -161,10 +180,22 @@ export function SponsorDetail({
         />
       )}
 
+      <nav aria-label="Sponsor sections" class="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <TextButton href="#h-actions">Actions</TextButton>
+        {s.cycle !== 'once' && <TextButton href="#h-coverage">Covered meetups</TextButton>}
+        {s.cycle === 'once' && <TextButton href="#h-payments">Card payments</TextButton>}
+        {s.cycle !== 'once' && s.status !== 'ended' && <TextButton href="#h-sponsor-fees">Processing fees</TextButton>}
+        <TextButton href="#h-raffles">Raffles</TextButton>
+        <TextButton href="#h-contacts">Contacts</TextButton>
+        <TextButton href="#h-logos">Logos</TextButton>
+        <TextButton href="#h-contracts">Contracts</TextButton>
+        <TextButton href="#sponsor-records">Agreements and history</TextButton>
+        <TextButton href="#h-edit">Details and notes</TextButton>
+      </nav>
       <Summary d={d} />
 
-      <section ref={actionsRef} aria-labelledby="h-actions" class="flex scroll-mt-6 flex-col gap-4">
-        <Heading as="h3" size="card" id="h-actions">
+      <section ref={actionsRef} aria-labelledby="h-actions" class="flex scroll-mt-header flex-col gap-4">
+        <Heading as="h3" size="card" id="h-actions" class="scroll-mt-header" focus>
           Actions
         </Heading>
         {actions.length === 0 ? (
@@ -176,7 +207,7 @@ export function SponsorDetail({
               return (
                 <Button
                   key={a.key}
-                  variant={expanded ? 'primary' : 'secondary'}
+                  variant={a.key === 'end' ? 'plain' : expanded ? 'primary' : 'secondary'}
                   grow
                   aria-expanded={expanded}
                   aria-controls="sponsor-action"
@@ -201,8 +232,12 @@ export function SponsorDetail({
         </div>
       </section>
 
+      {s.cycle === 'once' && <SponsorPayments {...ctx} />}
+      {s.cycle !== 'once' && <Coverage sponsor={s} {...ctx} />}
+      <Raffles id={id} onSignedOut={onSignedOut} />
+      {s.cycle !== 'once' && s.status !== 'ended' && <SponsorFees id={id} pending={s.status === 'pending'} onSignedOut={onSignedOut} />}
       <Contacts contacts={d.contacts} sponsor={s} {...ctx} />
-      <Logos logos={d.logos} ended={s.status === 'ended'} {...ctx} />
+      <Logos logos={d.logos} ended={s.status === 'ended'} partnerId={s.partnerId} {...ctx} />
       <Contracts contracts={d.contracts} {...ctx} />
       <Records d={d} />
       <EditDetails sponsor={s} {...ctx} />
@@ -227,13 +262,14 @@ function ActionNeeded({
   const resend = async () => {
     setBusy(true);
     setError('');
-    const { status, body } = await post<{ emailed?: number }>(`${BASE}/${id}/invite`, {});
+    const { status, body } = await post<{ emailed?: number }>(`${BASE}/${id}/invite`, { requestId: crypto.randomUUID() });
     setBusy(false);
     if (status === 401) return onSignedOut();
     if (status !== 200) return setError(body.error ?? 'Could not send the invitation.');
     onResent(body.emailed ?? 0);
   };
   const toLogos = () => focusHeading(document.getElementById('h-logos'));
+  const toDetails = () => focusHeading(document.getElementById('h-edit'));
   const record = canRecordPayment(s) ? (
     <Button variant="primary" grow onClick={() => onOpen('payment')}>
       Record a bank transfer
@@ -268,9 +304,20 @@ function ActionNeeded({
             </Button>
           ),
         };
+      case 'checkout_abandoned':
+        return { text: `Started online on ${longDate(s.createdAt)} and not paid yet. They can finish on their sponsorship page; nothing to send.`, action: null };
+      case 'no_partner':
+        return {
+          text: 'Their sponsorship is running, but it is not linked to a partner record. The site lists them by name only, without a logo. Choose their partner record under Details.',
+          action: (
+            <Button variant="primary" grow onClick={toDetails}>
+              Choose the partner record
+            </Button>
+          ),
+        };
       case 'new_logo':
         return {
-          text: 'They uploaded a new logo. Add it to their partner document in Sanity.',
+          text: 'They uploaded a new logo. Use it as their partner record’s logo if it is the one to show.',
           action: (
             <Button variant="primary" grow onClick={toLogos}>
               See the logo
@@ -357,7 +404,16 @@ function Summary({ d }: { d: Detail }) {
         'No Stripe customer'
       ),
     ],
-    ['Partner id', s.partnerId ?? 'Not linked'],
+    [
+      'Partner record',
+      s.partnerId ? (
+        <TextButton key="partner" size="body" href={partnerPage(s.partnerId)} external={false}>
+          {s.partnerId}
+        </TextButton>
+      ) : (
+        'Not linked: listed by name only, without a logo'
+      ),
+    ],
     ['Source', SOURCE_LABEL[s.source]],
     ['Added', shortDateTime(s.createdAt)],
   ];
@@ -395,20 +451,6 @@ function Pairs({ rows }: { rows: [string, ComponentChildren][] }) {
 
 /* ------------------------------------------------------------------ contacts */
 
-function Block({ id, title, intro, children }: { id: string; title: string; intro?: string; children: ComponentChildren }) {
-  return (
-    <section aria-labelledby={id} class="flex flex-col gap-4">
-      <div class="flex flex-col gap-1">
-        <Heading as="h3" size="card" id={id} focus class="scroll-mt-6">
-          {title}
-        </Heading>
-        {intro && <p class="m-0 text-compact text-ink-2">{intro}</p>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { contacts: Contact[]; sponsor: AdminSponsorView }) {
   const [inviting, setInviting] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -420,17 +462,19 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
   const [done, setDone] = useState('');
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const ended = s.status === 'ended';
+  // A running sponsorship sends access to its page, not an invitation to pay.
+  const running = s.status === 'active' || s.status === 'past_due' || s.status === 'ending';
 
   const resend = async (c: Contact) => {
     setBusy(true);
     setError(null);
-    const { status, body } = await post<{ emailed?: number }>(`${BASE}/${id}/invite`, { contactId: c.id, message: message || undefined });
+    const { status, body } = await post<{ emailed?: number }>(`${BASE}/${id}/invite`, { contactId: c.id, message: message || undefined, requestId: crypto.randomUUID() });
     setBusy(false);
     if (status === 401) return onSignedOut();
     if (status !== 200) return setError({ field: 'message', message: body.error ?? 'Could not send the invitation.' });
     setInviting(null);
     setMessage('');
-    setDone(body.emailed ? `Invitation emailed to ${c.email}.` : `The invitation to ${c.email} was not sent. Try again later.`);
+    setDone(body.emailed ? `${running ? 'Sign-in link' : 'Invitation'} emailed to ${c.email}.` : `Nothing was sent to ${c.email}. Try again later.`);
   };
   const remove = async (c: Contact) => {
     setBusy(true);
@@ -453,14 +497,15 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
               <span class="flex flex-wrap items-center gap-2">
                 <span class="text-body font-bold">{c.name}</span>
                 <Tag>{ROLE_LABEL[c.role]}</Tag>
-                {c.pending && <Tag tone="black">Not joined yet</Tag>}
               </span>
               <span class="text-compact break-all">{c.email}</span>
-              <span class="text-meta text-grey-text">{c.hasAccount ? 'Has signed in' : 'Not signed in yet'}</span>
+              <span class="text-meta text-grey-text">
+                {c.pending ? 'Added by a colleague. Waiting for them to sign in and accept.' : c.hasAccount ? 'Has signed in' : 'Not signed in yet'}
+              </span>
             </div>
             {inviting !== c.id && removing !== c.id && (
               <div class="flex flex-wrap gap-x-5 gap-y-2">
-                {!ended && !c.hasAccount && <TextButton onClick={() => setInviting(c.id)}>Resend invitation</TextButton>}
+                {!ended && !c.hasAccount && !c.pending && <TextButton onClick={() => setInviting(c.id)}>{running ? 'Email sign-in link' : 'Resend invitation'}</TextButton>}
                 {contacts.length > 1 && <TextButton onClick={() => setRemoving(c.id)}>Remove</TextButton>}
               </div>
             )}
@@ -522,7 +567,11 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
               if (status !== 200 || !body.contact) return setError({ field: body.field, message: body.error ?? 'Could not add the contact.' });
               setAdding(false);
               setF({ name: '', email: '', role: 'other' });
-              setDone(`${body.contact.name} added. Resend the invitation so they know how to sign in.`);
+              setDone(
+                running
+                  ? `${body.contact.name} added. They get no email yet: use Email sign-in link to send them one.`
+                  : `${body.contact.name} added. Resend the invitation so they know how to sign in.`,
+              );
               onChanged();
             }}
           >
@@ -579,12 +628,27 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
 
 const LOGO_TYPES = 'image/svg+xml,image/png,image/webp';
 
-function Logos({ logos, ended, id, onChanged, onSignedOut }: Ctx & { logos: Logo[]; ended: boolean }) {
+function Logos({ logos, ended, partnerId, id, onChanged, onSignedOut }: Ctx & { logos: Logo[]; ended: boolean; partnerId: string | null }) {
   const [file, setFile] = useState<File | null>(null);
   const [picker, setPicker] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  const [using, setUsing] = useState('');
+  const [useError, setUseError] = useState('');
+
+  /** Copies an uploaded file to their partner record, where the site reads it. */
+  const useOnSite = async (logo: Logo, variant: 'colour' | 'mono') => {
+    if (using || !partnerId) return;
+    setUsing(`${logo.id}-${variant}`);
+    setUseError('');
+    setDone('');
+    const { status, body } = await post(`${PARTNERS}/${encodeURIComponent(partnerId)}/logos/${variant}`, { sponsorId: id, logoId: logo.id });
+    setUsing('');
+    if (status === 401) return onSignedOut();
+    if (status !== 200) return setUseError(body.error ?? 'Could not put the logo on the site.');
+    setDone(`${logo.filename} is now their ${variant === 'colour' ? 'colour' : 'one-colour'} logo. The site shows it after the next rebuild.`);
+  };
 
   const upload = async (e: Event) => {
     e.preventDefault();
@@ -606,7 +670,19 @@ function Logos({ logos, ended, id, onChanged, onSignedOut }: Ctx & { logos: Logo
   };
 
   return (
-    <Block id="h-logos" title="Logos" intro="Newest first. The newest one is shown on the sponsor's page. Add it to their partner document in Sanity.">
+    <Block
+      id="h-logos"
+      title="Logos"
+      intro="What they uploaded, newest first; the newest one is shown on their own page. A file is on the public site only once it is used as their partner record's logo."
+    >
+      {partnerId ? (
+        <TextButton href={partnerPage(partnerId)} external={false} class="self-start">
+          The logos and hover colour on the site
+        </TextButton>
+      ) : (
+        <p class="m-0 text-compact text-ink-2">Choose their partner record under Details to put a logo on the site.</p>
+      )}
+      {useError && <Notice kind="error">{useError}</Notice>}
       {logos.length === 0 && <p class="m-0 text-compact text-ink-2">None uploaded yet.</p>}
       {!ended && (
         <form class={cardClass('outline', 'lg', 'max-w-form')} noValidate onSubmit={upload}>
@@ -653,6 +729,16 @@ function Logos({ logos, ended, id, onChanged, onSignedOut }: Ctx & { logos: Logo
                   Download
                 </TextButton>
               </div>
+              {partnerId && (
+                <div class="flex flex-wrap gap-3">
+                  <Button variant="secondary" grow disabled={!!using} onClick={() => void useOnSite(l, 'colour')}>
+                    {using === `${l.id}-colour` ? 'Saving…' : 'Use as the colour logo'}
+                  </Button>
+                  <Button variant="secondary" grow disabled={!!using} onClick={() => void useOnSite(l, 'mono')}>
+                    {using === `${l.id}-mono` ? 'Saving…' : 'Use as the one-colour logo'}
+                  </Button>
+                </div>
+              )}
             </li>
           );
         })}
@@ -744,6 +830,10 @@ function eventText(e: SponsorEvent): string {
       const n = Array.isArray(p.events) ? p.events.length : 0;
       return n ? `Meetups set (${n === 1 ? 'one meetup' : `${n} meetups`}).` : 'Meetups set.';
     }
+    case 'meetup_covered':
+      return 'Meetup confirmed as covered.';
+    case 'meetup_uncovered':
+      return 'Covered meetup taken off.';
     case 'change_suggested':
       return p.kind === 'end'
         ? 'Change sent to confirm: end the sponsorship.'
@@ -759,6 +849,16 @@ function eventText(e: SponsorEvent): string {
     }
     case 'contact_removed':
       return 'Contact removed.';
+    case 'invoice_paid':
+      return 'Card payment received.';
+    case 'charge_refunded':
+    case 'charge_disputed': {
+      // Stripe amounts are in cents.
+      const cents = (k: string) => (typeof p[k] === 'number' ? chf((p[k] as number) / 100) : 'an amount');
+      return e.type === 'charge_refunded'
+        ? `Refunded in Stripe: ${cents('refunded')} of a ${cents('amount')} card payment. Nothing changed here.`
+        : `${typeof p.disputed === 'number' ? `${cents('disputed')} of a ${cents('amount')} card payment` : `Card payment of ${cents('amount')}`} disputed in Stripe${str('reason') ? ` (${str('reason').replace(/_/g, ' ')})` : ''}. Nothing changed here.`;
+    }
     default: {
       const t = e.type.replace(/_/g, ' ');
       return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
@@ -770,7 +870,9 @@ function Records({ d }: { d: Detail }) {
   return (
     <div class={cardClass('outline', 'md')}>
       <details>
-        <summary class="cursor-pointer text-card-title font-bold">Agreements and history</summary>
+        <summary id="sponsor-records" class="scroll-mt-header cursor-pointer text-card-title font-bold">
+          Agreements and history
+        </summary>
         <div class="flex flex-col gap-6 pt-5">
           <section aria-labelledby="h-agreements" class="flex flex-col gap-3">
             <Heading as="h4" size="card" id="h-agreements">
@@ -834,16 +936,25 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
-  const [done, setDone] = useState('');
+  const [done, setDone] = useState<{ text: string; kind: 'done' | 'note' } | null>(null);
+  const [partners, setPartners] = useState<PartnerView[] | null>(null);
+  useEffect(() => {
+    if (!open || partners) return;
+    void api<{ partners: PartnerView[] }>(PARTNERS).then(({ status, body }) => {
+      if (status === 401) return onSignedOut();
+      setPartners(status === 200 ? body.partners : []);
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- load once, the first time the form opens
+  }, [open]);
   const set = <K extends keyof typeof f>(k: K, v: string) => setF((x) => ({ ...x, [k]: v }));
   const err = (field: string) => (error?.field === field ? error.message : undefined);
-  const text = (k: 'companyName' | 'legalName' | 'vatId' | 'website' | 'partnerId', label: ComponentChildren, hint?: string) => (
+  const text = (k: 'companyName' | 'legalName' | 'vatId' | 'website', label: ComponentChildren, hint?: string) => (
     <TextField label={label} hint={hint} name={k} value={f[k]} invalid={!!err(k)} error={err(k)} onInput={(e) => set(k, inputValue(e))} />
   );
 
   return (
     <Block id="h-edit" title="Details and notes">
-      {done && <Notice kind="done">{done}</Notice>}
+      {done && <Notice kind={done.kind}>{done.text}</Notice>}
       {!open ? (
         <Button
           variant="secondary"
@@ -853,7 +964,7 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
           onClick={() => {
             setF(initial());
             setError(null);
-            setDone('');
+            setDone(null);
             setOpen(true);
           }}
         >
@@ -868,12 +979,12 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
             if (busy) return;
             setBusy(true);
             setError(null);
-            const { status, body } = await post(`${BASE}/${id}`, { ...f, partnerId: f.partnerId.trim() || null });
+            const { status, body } = await post<{ warning?: string }>(`${BASE}/${id}`, { ...f, partnerId: f.partnerId.trim() || null });
             setBusy(false);
             if (status === 401) return onSignedOut();
             if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not save the details.' });
             setOpen(false);
-            setDone('Details saved.');
+            setDone(body.warning ? { text: body.warning, kind: 'note' } : { text: 'Details saved.', kind: 'done' });
             onChanged();
           }}
         >
@@ -894,11 +1005,24 @@ function EditDetails({ sponsor: s, id, onChanged, onSignedOut }: Ctx & { sponsor
             error={err('billingAddress')}
             onInput={(e) => set('billingAddress', inputValue(e))}
           />
-          {text(
-            'partnerId',
-            optional('Partner id'),
-            'The id of their partner record, for example gyff. It gives them their logo on the site, at this tier. Without it a running sponsor is listed by name only.',
-          )}
+          <SelectField
+            label={optional('Partner record')}
+            name="partnerId"
+            hint="Their record under Partners gives them their logo, hover colour and link on the site, at this sponsorship's tier. Not linked, a running sponsor is listed by name only. Add the record under Partners first if it is missing."
+            value={f.partnerId}
+            invalid={!!err('partnerId')}
+            error={err('partnerId')}
+            onChange={(e) => set('partnerId', inputValue(e))}
+          >
+            <option value="">Not linked</option>
+            {/* A link made before the record existed stays selectable, so saving other details never drops it. */}
+            {f.partnerId && !partners?.some((p) => p.id === f.partnerId) && <option value={f.partnerId}>{partners ? `${f.partnerId} (no record yet)` : f.partnerId}</option>}
+            {partners?.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.id})
+              </option>
+            ))}
+          </SelectField>
           <TextArea label={optional('Notes for the board')} rows={3} value={f.notes} invalid={!!err('notes')} error={err('notes')} onInput={(e) => set('notes', inputValue(e))} />
           {error && !['companyName', 'legalName', 'vatId', 'website', 'partnerId', 'billingAddress', 'notes'].includes(error.field ?? '') && (
             <Notice kind="error">{error.message}</Notice>

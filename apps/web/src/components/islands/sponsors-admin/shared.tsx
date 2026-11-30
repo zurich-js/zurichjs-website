@@ -2,6 +2,7 @@
 import type { ComponentChildren, Ref } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
+import { Heading } from '@zurichjs/design/islands/Heading';
 import { TextField } from '@zurichjs/design/islands/Field';
 import { Notice as Result } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
@@ -64,6 +65,8 @@ const ATTENTION_TONE: Record<Attention, TagTone> = {
   meetup_passed_unpaid: 'danger',
   manual_due_soon: 'black',
   invite_waiting: 'black',
+  checkout_abandoned: 'black',
+  no_partner: 'black',
   new_logo: 'black',
 };
 
@@ -109,12 +112,23 @@ export function follow(e: MouseEvent, go: () => void) {
 }
 
 /**
- * The result of an admin action: an error (an alert) or what was done (a status). Long emails and links wrap.
+ * The result of an admin action: an error (an alert), what was done (a status), or a note when it
+ * was done with a caveat (saved, but Stripe was not updated). Long emails and links wrap.
  * `detail` goes under the sentence (a link to copy); `focusRef` lets the caller move focus to it.
  */
-export function Notice({ kind, focusRef, detail, children }: { kind: 'error' | 'done'; focusRef?: Ref<HTMLDivElement>; detail?: ComponentChildren; children: ComponentChildren }) {
+export function Notice({
+  kind,
+  focusRef,
+  detail,
+  children,
+}: {
+  kind: 'error' | 'done' | 'note';
+  focusRef?: Ref<HTMLDivElement>;
+  detail?: ComponentChildren;
+  children: ComponentChildren;
+}) {
   return (
-    <Result tone={kind === 'error' ? 'danger' : 'success'} live focusRef={focusRef} title={children} class="break-words">
+    <Result tone={kind === 'error' ? 'danger' : kind === 'done' ? 'success' : 'note'} live focusRef={focusRef} title={children} class="break-words">
       {detail}
     </Result>
   );
@@ -203,5 +217,20 @@ export function MeetupPicker({
         </label>
       ))}
     </ChoiceGroup>
+  );
+}
+
+/** A titled part of the sponsor's page in the admin area. */
+export function Block({ id, title, intro, children }: { id: string; title: string; intro?: string; children: ComponentChildren }) {
+  return (
+    <section aria-labelledby={id} class="flex flex-col gap-4">
+      <div class="flex flex-col gap-1">
+        <Heading as="h3" size="card" id={id} focus class="scroll-mt-header">
+          {title}
+        </Heading>
+        {intro && <p class="m-0 text-compact text-ink-2">{intro}</p>}
+      </div>
+      {children}
+    </section>
   );
 }

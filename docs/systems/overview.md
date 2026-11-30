@@ -35,17 +35,18 @@ Packages are split where a second consumer exists: the app, the Studio, the Netl
 | `@zurichjs/emails`       | Email templates in plain TypeScript, styled from the design tokens.                                                                                           | [Membership](/domains/membership/overview.md)                                  |
 | `@zurichjs/membership`   | Verein membership: levels, the status machine, the Postgres member store, CSV import.                                                                         | [Membership](/domains/membership/overview.md)                                  |
 | `@zurichjs/sponsorship`  | Sponsorship: tiers and fees, the status machine, the Postgres sponsor store (contacts, agreements, meetups, logos, contracts).                                | [Sponsorship](/domains/sponsorship/overview.md)                                |
+| `@zurichjs/raffle`       | Raffle add-ons: stages and funding, eligibility, gift accounting, the Postgres raffle store.                                                                  | [Raffle add-ons](/domains/sponsorship/raffles.md)                              |
 | `@zurichjs/config`       | Shared TypeScript configuration (`tsconfig.base.json`).                                                                                                       |                                                                                |
 
 ## Other folders
 
-| Path      | What                                                                                                                        | Concept                                                                    |
-| --------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `tools/`  | The SEO baseline and parity gate, the local Netlify-like server, the Docker stack script, mocks, the agent CLI, CI helpers. | [Local development](/systems/local-development.md), [SEO](/systems/seo.md) |
-| `e2e/`    | Playwright: routes, journeys, keyboard, accessibility, redirects, motion, visual regression.                                | [Testing](/systems/testing.md)                                             |
-| `slack/`  | The Slack app manifests: the organisers' bot and the CFP bot, each with a dev variant.                                      | [Slack content agent](/systems/slack-agent.md)                             |
-| `agents/` | Agent playbooks (`agents/skills/*/SKILL.md`) and roles (`agents/roles/*.md`).                                               | [Slack content agent](/systems/slack-agent.md)                             |
-| `docs/`   | This bundle.                                                                                                                | [Authoring guide](/conventions/authoring-guide.md)                         |
+| Path      | What                                                                                               | Concept                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `tools/`  | The SEO baseline and parity gate, the local Netlify-like server, mocks, the agent CLI, CI helpers. | [Local development](/systems/local-development.md), [SEO](/systems/seo.md) |
+| `e2e/`    | Playwright: routes, journeys, keyboard, accessibility, redirects, motion, visual regression.       | [Testing](/systems/testing.md)                                             |
+| `slack/`  | The Slack app manifests: the organisers' bot and the CFP bot, each with a dev variant.             | [Slack content agent](/systems/slack-agent.md)                             |
+| `agents/` | Agent playbooks (`agents/skills/*/SKILL.md`) and roles (`agents/roles/*.md`).                      | [Slack content agent](/systems/slack-agent.md)                             |
+| `docs/`   | This bundle.                                                                                       | [Authoring guide](/conventions/authoring-guide.md)                         |
 
 ## Contract owners
 
@@ -60,7 +61,8 @@ Packages are split where a second consumer exists: the app, the Studio, the Netl
 | Member data                         | `apps/web/database/migrations` (Postgres)            | `packages/membership`, the admin area, the Slack bots                                                                                                                                  |
 | Sponsorship fees                    | `packages/sponsorship/src/tiers.ts`                  | `/partners/account`, the Stripe setup script, the emails; `/partners` keeps its own copy in `packages/content/src/partners.ts`, held equal by `apps/web/test/sponsorship-fees.test.ts` |
 | Sponsor data                        | `apps/web/database/migrations` (Postgres)            | `packages/sponsorship`, the sponsor admin, the Slack bot                                                                                                                               |
-| Stripe webhook                      | `apps/web/src/server/stripe-webhook.ts`              | memberships, sponsorships, donations ([Stripe](/systems/stripe.md))                                                                                                                    |
+| Raffle add-ons                      | `packages/raffle`, `apps/web/database/migrations`    | the sponsor account, the sponsor admin, the raffle part of the Stripe webhook; never the Slack bot                                                                                     |
+| Stripe webhook                      | `apps/web/src/server/stripe-webhook.ts`              | memberships, sponsorships, raffle add-ons, donations ([Stripe](/systems/stripe.md))                                                                                                    |
 
 ## External services
 

@@ -42,7 +42,7 @@ const unix = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 function world(opts: { openInvoices?: number; existingSubscription?: boolean } = {}) {
   const calls: { method: string; path: string; params: URLSearchParams }[] = [];
   /** What the subscription bills now, and its schedule (a pending plan switch), as Stripe would keep them. */
-  const sub = { lookupKey: 'member_supporter_yearly', schedule: null as string | null, schedulePlan: null as string | null };
+  const sub = { lookupKey: 'member_supporter_yearly', status: 'active', schedule: null as string | null, schedulePlan: null as string | null };
   const emails: Record<string, unknown>[] = [];
   const f = (async (url: string, init: RequestInit = {}) => {
     if (url === 'https://api.resend.com/emails') {
@@ -56,6 +56,7 @@ function world(opts: { openInvoices?: number; existingSubscription?: boolean } =
     const ok = (b: unknown) => new Response(JSON.stringify(b));
     if (path === 'prices') return ok({ data: [{ id: `price_${params.get('lookup_keys[0]')}` }] });
     if (path === 'customers') return ok({ id: 'cus_ada' });
+    if (path === 'checkout/sessions' && init.method !== 'POST') return ok({ data: [] });
     if (path === 'checkout/sessions') return ok({ id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' });
     if (path === 'billing_portal/sessions') return ok({ url: 'https://billing.stripe.com/p/session/1' });
     if (path === 'invoices') return ok({ data: params.get('status') === 'open' ? Array.from({ length: opts.openInvoices ?? 0 }, (_, i) => ({ id: `in_open_${i}` })) : [] });
@@ -80,6 +81,7 @@ function world(opts: { openInvoices?: number; existingSubscription?: boolean } =
         return new Response(JSON.stringify({ error: { message: 'The subscription is managed by the subscription schedule `sub_sched_1`.' } }), { status: 400 });
       return ok({
         id,
+        status: sub.status,
         cancel_at: unix('2027-11-10T00:00:00Z'),
         metadata: { source: 'zurichjs.com/membership', memberId: 'm' },
         items: { data: [{ price: { id: `price_${sub.lookupKey}`, lookup_key: sub.lookupKey }, current_period_end: unix('2027-11-10T00:00:00Z') }] },
@@ -160,7 +162,7 @@ describe('joining', () => {
     [{ ...join, level: 'patron' }, 'level', 'Choose Basic Member, Supporter, Enthusiast or Advocate.'],
     [{ ...join, cycle: 'monthly' }, 'cycle', 'Choose quarterly or yearly.'],
     [{ ...join, kind: 'organisation' }, 'organisationName', 'Add the organisation’s name.'],
-    [{ ...join, name: '<b>Ada</b>' }, 'name', 'Add your full name.'],
+    [{ ...join, name: '<b>Ada</b>' }, 'name', 'Use up to 200 characters for your name, without < or >.'],
     [{ ...join, birthDate: '' }, 'birthDate', 'Add your date of birth.'],
     [{ ...join, birthDate: '23.05.1990' }, 'birthDate', 'Enter the date of birth as a date, like 1990-05-23.'],
     [{ ...join, birthDate: '2999-01-01' }, 'birthDate', 'Check the date of birth.'],
@@ -189,7 +191,7 @@ describe('joining', () => {
     const m = (await store.byEmail('ada@example.com'))!;
     expect(m).toMatchObject({ status: 'pending', userId: 'user-ada', level: 'supporter', cycle: 'yearly', stripeCustomerId: 'cus_ada', source: 'self_serve', ...details });
     expect(await store.acceptedTerms(m.id)).toBe(TERMS.version);
-    const checkout = w.calls.find((c) => c.path === 'checkout/sessions')!.params;
+    const checkout = w.calls.find((c) => c.path === 'checkout/sessions' && c.method === 'POST')!.params;
     expect(Object.fromEntries(checkout)).toMatchObject({
       mode: 'subscription',
       customer: 'cus_ada',
@@ -197,7 +199,7 @@ describe('joining', () => {
       'metadata[memberId]': m.id,
       'subscription_data[metadata][memberId]': m.id,
       'subscription_data[metadata][source]': 'zurichjs.com/membership',
-      success_url: 'https://zurichjs.com/membership/account?checkout=done',
+      success_url: `https://zurichjs.com/membership/account?checkout=done&attempt=${checkout.get('metadata[attempt]')}`,
     });
     expect(checkout.has('subscription_data[trial_end]')).toBe(false);
   });
@@ -209,6 +211,7 @@ describe('joining', () => {
     await handleCheckout(req('/api/membership/checkout', { ...join, level: 'basic', cycle: 'quarterly' }), { env, store, session: async () => ada, fetch: w.f });
     expect(store.all()).toHaveLength(1);
     expect(store.all()[0]).toMatchObject({ level: 'basic', cycle: 'quarterly', status: 'pending' });
+    expect(w.calls.filter((c) => c.path === 'customers')).toHaveLength(1);
   });
 
   it('keeps an organisation’s address and phone, and never a date of birth for it', async () => {
@@ -353,6 +356,7 @@ describe('payments (Stripe webhook)', () => {
       metadata: { source: 'zurichjs.com/membership', memberId },
       items: { data: [{ price: { lookup_key: 'member_supporter_yearly' } }] },
     };
+    w.sub.status = 'past_due';
     await handleMembershipWebhook(stripeEvent('evt_u', 'customer.subscription.updated', sub), deps());
     expect((await store.get(memberId))!.status).toBe('past_due');
   });
@@ -367,6 +371,7 @@ describe('payments (Stripe webhook)', () => {
 
   it('follows a switch of level or cycle made in the billing portal', async () => {
     await handleMembershipWebhook(stripeEvent('evt_1', 'invoice.paid', paidInvoice('in_1', memberId, '2026-11-10', '2027-11-10')), deps());
+    w.sub.lookupKey = 'member_basic_quarterly';
     const sub = { id: 'sub_ada', metadata: { source: 'zurichjs.com/membership', memberId }, items: { data: [{ price: { lookup_key: 'member_basic_quarterly' } }] } };
     await handleMembershipWebhook(stripeEvent('evt_u', 'customer.subscription.updated', sub), deps());
     expect(await store.get(memberId)).toMatchObject({ level: 'basic', cycle: 'quarterly' });
@@ -449,18 +454,21 @@ describe('imported members', () => {
       now: () => new Date('2026-11-10T10:00:00Z'),
     });
     expect(res.status).toBe(200);
-    const params = w.calls.find((c) => c.path === 'checkout/sessions')!.params;
+    const params = w.calls.find((c) => c.path === 'checkout/sessions' && c.method === 'POST')!.params;
     expect(params.get('subscription_data[trial_end]')).toBe(String(unix('2027-05-22T00:00:00Z')));
     expect(params.get('line_items[0][price]')).toBe('price_member_supporter_yearly');
     // Back on the account page, it says when the first charge is (not that a certificate is coming).
-    expect(params.get('success_url')).toBe('https://zurichjs.com/membership/account?checkout=automatic');
+    expect(params.get('success_url')).toBe(`https://zurichjs.com/membership/account?checkout=automatic&attempt=${params.get('metadata[attempt]')}`);
 
     const m = (await store.byEmail('ada@example.com'))!;
     expect(await store.acceptedTerms(m.id)).toBe(TERMS.version);
     // Checkout finished: automatic from now on, no charge yet (the trial invoice is CHF 0 and issues no certificate).
     const d = { env, store, fetch: w.f, slack: w.slack, log: () => {}, signature: async () => null };
     await handleMembershipWebhook(
-      stripeEvent('evt_c', 'checkout.session.completed', { metadata: { source: 'zurichjs.com/membership', memberId: m.id }, subscription: 'sub_ada' }),
+      stripeEvent('evt_c', 'checkout.session.completed', {
+        metadata: { source: 'zurichjs.com/membership', memberId: m.id, attempt: params.get('metadata[attempt]') },
+        subscription: 'sub_ada',
+      }),
       d,
     );
     await handleMembershipWebhook(stripeEvent('evt_0', 'invoice.paid', paidInvoice('in_0', m.id, '2026-11-10', '2027-05-22', 0)), d);
@@ -608,7 +616,7 @@ describe('resigning (bylaws Art. 5)', () => {
     expect(await store.get(id)).toMatchObject({ status: 'active', resignedAt: null, resignationConfirmedAt: null });
     expect(w.calls.filter((c) => c.path === 'subscriptions/sub_ada' && c.method === 'POST').map((c) => c.params.get('cancel_at_period_end'))).toEqual(['true', 'false']);
     expect(w.emails.some((e) => e.subject === 'Ada Lovelace resubscribed' && JSON.stringify(e.to) === '["hello@zurichjs.com"]')).toBe(true);
-    expect(w.emails.at(-1)).toMatchObject({ subject: 'Welcome back: you are resubscribed', to: ['ada@example.com'] });
+    expect(w.emails.at(-1)).toMatchObject({ subject: 'You are resubscribed to ZurichJS', to: ['ada@example.com'] });
     expect(w.slackPosts.at(-1)!.text).toContain('Resignation undone by the member');
     expect((await undo(store, w)).status).toBe(409);
   });
@@ -802,5 +810,33 @@ describe('admin import', () => {
     const again = await call({ csv, apply: true }, ADMIN, store);
     expect(again.status).toBe(400);
     expect(await again.json()).toMatchObject({ problems: [{ line: 2, message: 'ada@example.com is already a member.' }] });
+  });
+});
+
+describe('account read failures', () => {
+  async function account() {
+    const store = memoryStore();
+    const w = world();
+    await handleCheckout(req('/api/membership/checkout', join), { env, store, session: async () => ada, fetch: w.f });
+    const member = (await store.byEmail(ada.email))!;
+    await store.linkStripe(member.id, { subscriptionId: 'sub_ada' }, { kind: 'stripe', id: 'evt_account' });
+    return { store, w, member };
+  }
+
+  it('returns the member and certificates when Stripe rejects the pending-plan read', async () => {
+    const { store, member } = await account();
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('Stripe unavailable'));
+    const response = await handleMe(req('/api/membership/me'), { env, store, session: async () => ada, fetch, log: () => {} });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, member: { name: member.name }, certificates: [], acceptedCurrentTerms: true, pendingPlan: null });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(['certificates', 'acceptedTerms'] as const)('returns 502 when %s fails during parallel account reads', async (read) => {
+    const { store, w } = await account();
+    vi.spyOn(store, read).mockRejectedValue(new Error('Database unavailable'));
+    const response = await handleMe(req('/api/membership/me'), { env, store, session: async () => ada, fetch: w.f, log: () => {} });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ ok: false });
   });
 });

@@ -30,12 +30,13 @@ export async function loadSignature(log: Log = console.log, env: Env = process.e
   }
 }
 
-export async function certificatePdf(m: Member, c: Certificate, signature: Uint8Array | null): Promise<Uint8Array> {
+/** The certificate as issued: the name on it is the one kept with it, not the member's name today. */
+export async function certificatePdf(c: Certificate, signature: Uint8Array | null): Promise<Uint8Array> {
   return renderCertificate(
     {
       number: c.number,
-      name: m.name,
-      organisationName: m.organisationName,
+      name: c.name,
+      organisationName: c.organisationName,
       levelName: levelInfo(c.level).name,
       periodStart: c.periodStart,
       periodEnd: c.periodEnd,
@@ -56,35 +57,28 @@ export interface IssueDeps {
   log?: Log;
   /** Injected in tests; defaults to the Blobs store. */
   signature?: () => Promise<Uint8Array | null>;
-  /** The email to send instead of welcome or renewal (a member who paid manually, cash/bank, added by the board). */
-  template?: 'membership-ported';
+  /** The email to send instead of welcome or renewal: a member who paid by cash or bank transfer, added by the board, or a payment the board recorded. */
+  template?: 'membership-ported' | 'membership-manual-payment';
 }
 
-/**
- * Issues the certificate for a paid term and emails it (welcome on the first
- * term, renewal after). Idempotent on the invoice: a retried webhook neither
- * issues nor sends twice (Resend idempotency key on the certificate).
- */
-export async function issueAndSendCertificate(
+export async function sendCertificate(
   m: Member,
-  term: { periodStart: string; periodEnd: string; stripeInvoiceId: string | null },
-  first: boolean,
-  deps: IssueDeps,
-): Promise<Certificate> {
+  cert: Certificate,
+  template: 'membership-manual-payment' | 'membership-ported' | 'membership-renewed' | 'membership-welcome',
+  deps: Omit<IssueDeps, 'store' | 'actor'>,
+) {
   const log = deps.log ?? console.log;
-  const cert = await deps.store.issueCertificate(m.id, term, deps.actor);
-  const pdf = await certificatePdf(m, cert, await (deps.signature ?? (() => loadSignature(log)))());
+  const pdf = await certificatePdf(cert, await (deps.signature ?? (() => loadSignature(log)))());
   const props = {
     ...membershipProps(m, deps.origin),
     term: termLabel(cert.periodStart, cert.periodEnd),
     certificateNumber: cert.number,
     nextPayment: longDate(cert.periodEnd),
   };
-  const email = renderEmail(deps.template ?? (first ? 'membership-welcome' : 'membership-renewed'), props);
-  await sendMemberEmail(
+  const email = renderEmail(template, props);
+  return sendMemberEmail(
     deps.env,
     { to: m.email, ...email, attachments: [{ filename: certificateFilename(cert), content: pdf }] },
     { idempotencyKey: `member-certificate:${cert.id}`, log, fetch: deps.fetch },
-  ).catch((e: Error) => log(`[membership] certificate email ${cert.number} failed: ${e.message}`));
-  return cert;
+  );
 }

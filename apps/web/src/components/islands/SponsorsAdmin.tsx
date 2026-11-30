@@ -11,14 +11,17 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
+import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
+import { Notice } from '@zurichjs/design/islands/Notice';
 import { cardClass } from '@zurichjs/design/recipes';
 import type { Status } from '@zurichjs/sponsorship';
 import { shortDate } from '../../server/dates.ts';
 import { api } from './admin-api.ts';
 import { TextButton } from './forms/shared.tsx';
 import { AddSponsor } from './sponsors-admin/AddSponsor.tsx';
+import { FeeSettings } from './sponsors-admin/fees.tsx';
 import { SponsorDetail } from './sponsors-admin/SponsorDetail.tsx';
-import { AttentionBadge, BASE, Notice, PAGE, STATUSES, STATUS_LABEL, StatusBadge, focusHeading, follow, inputValue, type Row } from './sponsors-admin/shared.tsx';
+import { AttentionBadge, BASE, PAGE, STATUSES, STATUS_LABEL, StatusBadge, focusHeading, follow, inputValue, type Row } from './sponsors-admin/shared.tsx';
 
 type View = { kind: 'list' } | { kind: 'detail'; id: string } | { kind: 'add'; mode: 'invite' | 'import' };
 
@@ -33,7 +36,6 @@ function readView(): View {
   return { kind: 'list' };
 }
 
-/** Attention first, then newest (the API answers newest first). */
 /** The status badge already says "Payment overdue": the matching attention badge would repeat it. */
 const flags = (s: Row) => s.attention.filter((f) => !(f === 'payment_overdue' && s.status === 'past_due'));
 
@@ -49,18 +51,22 @@ export function SponsorsAdmin({ onSignedOut }: { onSignedOut: () => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [counts, setCounts] = useState<Record<Status, number> | null>(null);
   const [labels, setLabels] = useState<Record<string, string>>({});
+  const [truncated, setTruncated] = useState<{ filtered: boolean } | null>(null);
   const [error, setError] = useState('');
   const seq = useRef(0);
 
   const load = async () => {
     const n = ++seq.current;
     const params = new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}), ...(status ? { status } : {}) });
-    const { status: code, body } = await api<{ sponsors: Row[]; counts: Record<Status, number> | null; attentionLabels: Record<string, string> }>(`${BASE}?${params}`);
+    const { status: code, body } = await api<{ sponsors: Row[]; truncated?: boolean; counts: Record<Status, number> | null; attentionLabels: Record<string, string> }>(
+      `${BASE}?${params}`,
+    );
     if (n !== seq.current) return;
     if (code === 401) return onSignedOut();
     if (code !== 200) return setError(body.error ?? 'Could not load the sponsors.');
     setError('');
     setRows(sortRows(body.sponsors));
+    setTruncated(body.truncated ? { filtered: params.toString() !== '' } : null);
     setLabels(body.attentionLabels ?? {});
     if (body.counts) setCounts(body.counts);
   };
@@ -111,19 +117,27 @@ export function SponsorsAdmin({ onSignedOut }: { onSignedOut: () => void }) {
       />
     );
   return (
-    <SponsorList
-      focus={moved}
-      q={q}
-      onQ={setQ}
-      status={status}
-      onStatus={setStatus}
-      rows={rows}
-      counts={counts}
-      labels={labels}
-      error={error}
-      onOpen={(id) => go({ kind: 'detail', id })}
-      onAdd={(mode) => go({ kind: 'add', mode })}
-    />
+    <div class="flex flex-col gap-section">
+      <SponsorList
+        focus={moved}
+        q={q}
+        onQ={setQ}
+        status={status}
+        onStatus={setStatus}
+        rows={rows}
+        truncated={truncated}
+        counts={counts}
+        labels={labels}
+        error={error}
+        onRetry={() => {
+          setError('');
+          void load();
+        }}
+        onOpen={(id) => go({ kind: 'detail', id })}
+        onAdd={(mode) => go({ kind: 'add', mode })}
+      />
+      <FeeSettings onSignedOut={onSignedOut} />
+    </div>
   );
 }
 
@@ -136,9 +150,11 @@ function SponsorList({
   status,
   onStatus,
   rows,
+  truncated,
   counts,
   labels,
   error,
+  onRetry,
   onOpen,
   onAdd,
 }: {
@@ -148,9 +164,11 @@ function SponsorList({
   status: '' | Status;
   onStatus: (s: '' | Status) => void;
   rows: Row[] | null;
+  truncated: { filtered: boolean } | null;
   counts: Record<Status, number> | null;
   labels: Record<string, string>;
   error: string;
+  onRetry: () => void;
   onOpen: (id: string) => void;
   onAdd: (mode: 'invite' | 'import') => void;
 }) {
@@ -168,7 +186,7 @@ function SponsorList({
   return (
     <section aria-labelledby="h-sponsors" class="flex flex-col gap-8">
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <Heading id="h-sponsors" size="subsection" focus={heading} class="scroll-mt-6">
+        <Heading id="h-sponsors" size="subsection" focus={heading} class="scroll-mt-header">
           Sponsors
         </Heading>
         <div class="flex w-full flex-wrap gap-3 md:w-auto">
@@ -200,7 +218,7 @@ function SponsorList({
       )}
 
       <form class="flex flex-col gap-4" role="search" onSubmit={(e) => e.preventDefault()}>
-        <TextField label="Search" name="q" type="search" placeholder="Company or legal name" value={q} onInput={(e) => onQ(inputValue(e))} class="max-w-form" />
+        <TextField id="sponsor-search" label="Search" name="q" type="search" placeholder="Company or legal name" value={q} onInput={(e) => onQ(inputValue(e))} class="max-w-form" />
         <ChipGroup
           label="Status"
           value={status}
@@ -212,13 +230,33 @@ function SponsorList({
         />
       </form>
 
-      {error && <Notice kind="error">{error}</Notice>}
-      {!rows && !error && <p class="m-0 text-body text-ink-2">Loading the sponsors…</p>}
+      {error && <LoadFailed title={error} onRetry={onRetry} />}
+      {!rows && !error && <Loading>Loading the sponsors…</Loading>}
+      {rows && truncated && (
+        <Notice title={!truncated.filtered && total !== null ? `Showing the newest ${rows.length} of ${total} sponsorships.` : `Showing the newest ${rows.length} that match.`}>
+          <p class="m-0">Search or filter to find the others.</p>
+        </Notice>
+      )}
 
-      {rows && (
-        // Phones: one card per sponsor (a five-column table does not fit).
+      {rows?.length === 0 && !error && (
+        <div role="status" class="flex flex-col items-start gap-3">
+          <p>{filtered ? 'No sponsors match.' : 'No sponsors yet.'}</p>
+          {filtered && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                onQ('');
+                onStatus('');
+                document.getElementById('sponsor-search')?.focus();
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </div>
+      )}
+      {!!rows?.length && (
         <ul class="m-0 flex list-none flex-col gap-3 p-0 md:hidden" aria-label="Sponsors">
-          {rows.length === 0 && <li class="text-ink-2">No sponsors match.</li>}
           {rows.map((s) => (
             <li key={s.id} class={cardClass('outline', 'sm')}>
               <TextButton size="body" href={href(s.id)} external={false} class="self-start break-words" onClick={(e) => follow(e, () => onOpen(s.id))}>
@@ -241,7 +279,7 @@ function SponsorList({
         </ul>
       )}
 
-      {rows && (
+      {!!rows?.length && (
         <div class="hidden overflow-x-auto rounded-card border border-grey-frame md:block">
           <table class="w-full border-collapse text-compact">
             <caption class="sr-only">Sponsors</caption>
@@ -255,13 +293,6 @@ function SponsorList({
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} class="px-4 py-6 text-ink-2">
-                    No sponsors match.
-                  </td>
-                </tr>
-              )}
               {rows.map((s) => (
                 <tr key={s.id} class="border-t border-grey-frame align-top">
                   <td class="px-4 py-3">

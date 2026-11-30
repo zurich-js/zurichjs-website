@@ -6,20 +6,22 @@
  * resignations, inviting people who asked to join, adding members who paid manually
  * (cash/bank), the member register details (date of birth, address, phone), and CSV export.
  */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass, chipClass, cx, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { Heading } from '@zurichjs/design/islands/Heading';
+import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import type { AdminMember } from '../../server/admin-views.ts';
 import { CYCLES, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, manualTerm, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
 import { lastDay, longDate, shortDate, shortDateTime } from '../../server/dates.ts';
 import type { CertificateView } from '../../server/membership.ts';
-import { api } from './admin-api.ts';
+import { UNREACHABLE, api } from './admin-api.ts';
 import { ChoiceGroup, SubmitButton } from './forms/shared.tsx';
 import { MemberRegisterForm } from './MemberRegisterForm.tsx';
+import { PartnersAdmin } from './PartnersAdmin.tsx';
 import { SponsorsAdmin } from './SponsorsAdmin.tsx';
 
 type Status = AdminMember['status'];
@@ -51,26 +53,44 @@ const dateTime = shortDateTime;
 /** paid_until is the first unpaid day: show the last paid one. */
 const paidThrough = (iso: string | null) => (iso ? shortDate(lastDay(iso)) : '–');
 
-export type AdminSection = 'memberships' | 'sponsors';
+export type AdminSection = 'memberships' | 'sponsors' | 'partners';
 
 const SECTIONS: { key: AdminSection; label: string; href: string }[] = [
   { key: 'memberships', label: 'Memberships', href: '/admin/memberships' },
   { key: 'sponsors', label: 'Sponsors', href: '/admin/sponsors' },
+  { key: 'partners', label: 'Partners', href: '/admin/partners' },
 ];
 
 export default function MembershipAdmin({ section = 'memberships' }: { section?: AdminSection }) {
-  const [state, setState] = useState<'loading' | 'signed-out' | 'ready'>('loading');
+  const [state, setState] = useState<'loading' | 'signed-out' | 'ready' | 'unreachable' | 'sign-out-failed'>('loading');
 
-  useEffect(() => {
-    void api<{ signedIn: boolean }>('/api/membership/admin/session').then(({ body }) => setState(body.signedIn ? 'ready' : 'signed-out'));
-  }, []);
+  // Signed in or out only on the session route's own answer.
+  const checkSession = () => {
+    setState('loading');
+    void api<{ signedIn?: boolean }>('/api/membership/admin/session').then(({ status, body }) =>
+      setState(status === 200 && typeof body.signedIn === 'boolean' ? (body.signedIn ? 'ready' : 'signed-out') : 'unreachable'),
+    );
+  };
+  useEffect(checkSession, []);
 
-  if (state === 'loading') return <p class="m-0 text-body text-ink-2">Loading…</p>;
+  if (state === 'loading') return <Loading>Loading the admin area…</Loading>;
+  if (state === 'unreachable')
+    return (
+      <LoadFailed onRetry={checkSession} title="We couldn’t reach the admin area.">
+        The site did not answer, so we can’t tell whether you are signed in. Try again in a moment.
+      </LoadFailed>
+    );
   if (state === 'signed-out') return <SignIn onSignedIn={() => setState('ready')} />;
   const signOut = async () => {
-    await api('/api/membership/admin/logout', { method: 'POST', body: '{}' });
-    setState('signed-out');
+    const { status, body } = await api('/api/membership/admin/logout', { method: 'POST', body: '{}' });
+    setState(status === 200 && body.ok === true ? 'signed-out' : 'sign-out-failed');
   };
+  if (state === 'sign-out-failed')
+    return (
+      <LoadFailed onRetry={() => void signOut()} title="We couldn’t sign you out.">
+        The site did not confirm it. This browser may still be signed in. Try again before you leave it.
+      </LoadFailed>
+    );
   return (
     <div class="flex flex-col gap-8">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -85,7 +105,13 @@ export default function MembershipAdmin({ section = 'memberships' }: { section?:
           Sign out
         </Button>
       </div>
-      {section === 'sponsors' ? <SponsorsAdmin onSignedOut={() => setState('signed-out')} /> : <Admin onSignedOut={() => setState('signed-out')} />}
+      {section === 'sponsors' ? (
+        <SponsorsAdmin onSignedOut={() => setState('signed-out')} />
+      ) : section === 'partners' ? (
+        <PartnersAdmin onSignedOut={() => setState('signed-out')} />
+      ) : (
+        <Admin onSignedOut={() => setState('signed-out')} />
+      )}
     </div>
   );
 }
@@ -104,8 +130,8 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
         setError('');
         const { status, body } = await api('/api/membership/admin/login', { method: 'POST', body: JSON.stringify({ password }) });
         setBusy(false);
-        if (status === 200) return onSignedIn();
-        setError(body.error ?? 'Sign-in failed.');
+        if (status === 200 && body.ok === true) return onSignedIn();
+        setError(status === 0 ? UNREACHABLE : (status < 500 && body.error) || 'We couldn’t complete sign-in. Try again in a moment.');
       }}
     >
       <Heading size="subsection">Sign in</Heading>
@@ -131,17 +157,23 @@ function Admin({ onSignedOut }: { onSignedOut: () => void }) {
   const [status, setStatus] = useState<'' | Status>('');
   const [members, setMembers] = useState<AdminMember[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [truncated, setTruncated] = useState<{ total: number | null } | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [panel, setPanel] = useState<'invite' | 'add' | null>(null);
+  const seq = useRef(0);
 
   const load = async (query = q, filter = status) => {
+    const n = ++seq.current;
     const params = new URLSearchParams({ ...(query ? { q: query } : {}), ...(filter ? { status: filter } : {}) });
-    const { status: code, body } = await api<{ members: AdminMember[]; counts: Record<string, number> | null }>(`/api/membership/admin/members?${params}`);
+    const { status: code, body } = await api<{ members: AdminMember[]; truncated?: boolean; counts: Record<string, number> | null }>(`/api/membership/admin/members?${params}`);
+    if (n !== seq.current) return;
     if (code === 401) return onSignedOut();
     if (code !== 200) return setError(body.error ?? 'Could not load the members.');
     setError('');
     setMembers(body.members);
+    const total = body.counts ? Object.keys(STATUS_LABEL).reduce((n, s) => n + (body.counts![s] ?? 0), 0) : null;
+    setTruncated(body.truncated ? { total } : null);
     if (body.counts) setCounts(body.counts);
   };
 
@@ -179,6 +211,7 @@ function Admin({ onSignedOut }: { onSignedOut: () => void }) {
             void load();
             setSelected(id);
           }}
+          onOpen={setSelected}
           onSignedOut={onSignedOut}
         />
       )}
@@ -237,7 +270,21 @@ function Admin({ onSignedOut }: { onSignedOut: () => void }) {
         <SubmitButton>Search</SubmitButton>
       </form>
 
-      {error && <Notice tone="danger" live title={error} />}
+      {error && (
+        <LoadFailed
+          title={error}
+          onRetry={() => {
+            setError('');
+            void load();
+          }}
+        />
+      )}
+      {!members && !error && <Loading>Loading the members…</Loading>}
+      {members && truncated && (
+        <Notice title={truncated.total === null ? `Showing the newest ${members.length} that match.` : `Showing the newest ${members.length} of ${truncated.total} members.`}>
+          <p class="m-0">Search or filter to find the others.</p>
+        </Notice>
+      )}
 
       {members && (
         // Phones: one card per member (a six-column table does not fit).
@@ -324,9 +371,17 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const loadedId = d?.member.id;
+  useEffect(() => {
+    if (loadedId) heading.current?.focus();
+  }, [loadedId]);
+  const seq = useRef(0);
 
   const load = async () => {
+    const n = ++seq.current;
     const { status, body } = await api<Detail>(`/api/membership/admin/members/${id}`);
+    if (n !== seq.current) return;
     if (status === 401) return onSignedOut();
     if (status !== 200) return setError(body.error ?? 'Could not load the member.');
     setD(body);
@@ -336,10 +391,24 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
     setNotice('');
     setError('');
     void load();
+    // An answer that arrives after this member's panel closed reaches neither it nor the parent.
+    const answers = seq;
+    return () => void answers.current++;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- reload when the member changes
   }, [id]);
 
-  if (!d) return <p class="m-0 text-ink-2">{error || 'Loading the member…'}</p>;
+  if (!d)
+    return error ? (
+      <LoadFailed
+        title={error}
+        onRetry={() => {
+          setError('');
+          void load();
+        }}
+      />
+    ) : (
+      <Loading>Loading the member…</Loading>
+    );
   const m = d.member;
   const rows: [string, string][] = [
     ['Email', m.email],
@@ -357,7 +426,7 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
   return (
     <section aria-labelledby="h-member" class={cardClass('filled', 'lg', 'gap-6')}>
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <h2 id="h-member" class="m-0 text-subsection font-bold">
+        <h2 id="h-member" ref={heading} tabIndex={-1} class="m-0 text-subsection font-bold">
           {m.organisationName ? `${m.organisationName}, ${m.name}` : m.name}
         </h2>
         <Button variant="plain" onClick={onClose}>
@@ -391,7 +460,31 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
         onSaved={(saved) => setD((cur) => (cur && cur.member.id === saved.id ? { ...cur, member: { ...cur.member, ...pickContact(saved) } } : cur))}
         onSignedOut={onSignedOut}
       />
+      {m.status !== 'ended' && (
+        <ChangeEmail
+          id={id}
+          m={m}
+          onDone={(text) => {
+            setNotice(text);
+            onChanged();
+            void load();
+          }}
+          onSignedOut={onSignedOut}
+        />
+      )}
 
+      {m.status === 'imported_manual' && m.paymentMode === 'manual' && (
+        <RecordPayment
+          id={id}
+          m={m}
+          onDone={(text) => {
+            setNotice(text);
+            onChanged();
+            void load();
+          }}
+          onSignedOut={onSignedOut}
+        />
+      )}
       {['active', 'past_due', 'imported_manual'].includes(m.status) && (
         <RecordResignation
           id={id}
@@ -409,8 +502,8 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
         <div class="flex flex-col gap-3">
           <p class="m-0 text-body">
             {m.resignationConfirmedAt
-              ? `Resignation confirmed on ${dateTime(m.resignationConfirmedAt)}${m.resignedAt ? ` (requested ${dateTime(m.resignedAt)})` : ''}. The membership ends with the paid period.`
-              : `Resignation requested${m.resignedAt ? ` on ${dateTime(m.resignedAt)}` : ''}, waiting for the board. Confirming ends the membership with the paid period (bylaws Art. 5); open dues hold it.`}
+              ? `Resignation confirmed on ${dateTime(m.resignationConfirmedAt)}${m.resignedAt ? ` (requested ${dateTime(m.resignedAt)})` : ''}. The membership ends ${m.paidUntil ? `on ${paidThrough(m.paidUntil)}, ` : ''}when the paid period ends.`
+              : `Resignation requested${m.resignedAt ? ` on ${dateTime(m.resignedAt)}` : ''}, waiting for the board. Confirming ends the membership when the paid period ends (bylaws Art. 5). If invoices are open, it waits until they are paid.`}
           </p>
           <div class="flex flex-wrap gap-3">
             {!m.resignationConfirmedAt && (
@@ -615,7 +708,7 @@ function InviteMember({ onInvited, onSignedOut }: { onInvited: (id: string) => v
 }
 
 /** Adds a member who paid manually (cash/bank): recorded, certificate issued, optionally emailed to set up automatic payment. */
-function AddMember({ onAdded, onSignedOut }: { onAdded: (id: string) => void; onSignedOut: () => void }) {
+function AddMember({ onAdded, onOpen, onSignedOut }: { onAdded: (id: string) => void; onOpen: (id: string) => void; onSignedOut: () => void }) {
   const thisMonth = new Date().toISOString().slice(0, 7);
   const [f, setF] = useState({
     kind: 'person' as 'person' | 'organisation',
@@ -629,7 +722,7 @@ function AddMember({ onAdded, onSignedOut }: { onAdded: (id: string) => void; on
     sendEmail: true,
   });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field?: string; message: string } | null>(null);
+  const [error, setError] = useState<{ field?: string; message: string; memberId?: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const term = /^\d{4}-\d{2}$/.test(f.startMonth) ? manualTerm(f.startMonth, f.cycle) : null;
@@ -642,8 +735,8 @@ function AddMember({ onAdded, onSignedOut }: { onAdded: (id: string) => void; on
           Add a member who paid manually (cash/bank)
         </h2>
         <p class="m-0 text-compact text-ink-2">
-          For someone who paid in cash or by bank transfer. They are recorded as paid manually until their term ends, get a certificate for it, and can set up automatic payment
-          with Stripe; nothing is charged before the term ends.
+          For someone who paid by cash or bank transfer, also someone whose online joining was never paid or whose membership ended. The site records them as paid until their term
+          ends and issues their certificate. They can set up automatic payment, and Stripe charges nothing before the term ends.
         </p>
       </div>
       <form
@@ -655,14 +748,16 @@ function AddMember({ onAdded, onSignedOut }: { onAdded: (id: string) => void; on
           setBusy(true);
           setError(null);
           setDone(null);
-          const { status, body } = await api<{ member?: AdminMember; certificate?: { number: string }; emailed?: boolean; field?: string }>('/api/membership/admin/members', {
-            method: 'POST',
-            body: JSON.stringify(f),
-          });
+          const { status, body } = await api<{ member?: AdminMember; certificate?: { number: string }; emailed?: boolean; field?: string; memberId?: string }>(
+            '/api/membership/admin/members',
+            { method: 'POST', body: JSON.stringify(f) },
+          );
           setBusy(false);
           if (status === 401) return onSignedOut();
-          if (status !== 200 || !body.member) return setError({ field: body.field, message: body.error ?? 'Could not add the member.' });
-          setDone(`${body.member.name} added, certificate ${body.certificate?.number}.${body.emailed ? ` Emailed to ${body.member.email} to set up automatic payment.` : ''}`);
+          if (status !== 200 || !body.member) return setError({ field: body.field, message: body.error ?? 'Could not add the member.', memberId: body.memberId });
+          setDone(
+            `${body.member.name} added, certificate ${body.certificate?.number}.${body.emailed ? ` Emailed to ${body.member.email} to set up automatic payment.` : f.sendEmail ? ' The email was not sent: write to them by hand.' : ''}`,
+          );
           onAdded(body.member.id);
           setF((x) => ({ ...x, name: '', organisationName: '', email: '', notes: '' }));
         }}
@@ -731,11 +826,142 @@ function AddMember({ onAdded, onSignedOut }: { onAdded: (id: string) => void; on
         />
         {error && !error.field && <Notice tone="danger" live title={error.message} />}
         {done && <Notice tone="success" live title={done} />}
-        <SubmitButton busy={busy} class="self-start">
-          {busy ? 'Adding…' : 'Add member'}
-        </SubmitButton>
+        <div class="flex flex-wrap gap-3">
+          <SubmitButton busy={busy}>{busy ? 'Adding…' : 'Add member'}</SubmitButton>
+          {error?.memberId && (
+            <Button variant="secondary" onClick={() => onOpen(error.memberId!)}>
+              Open their record
+            </Button>
+          )}
+        </div>
       </form>
     </section>
+  );
+}
+
+function ChangeEmail({ id, m, onDone, onSignedOut }: { id: string; m: AdminMember; onDone: (notice: string) => void; onSignedOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ field?: string; message: string } | null>(null);
+  if (!open)
+    return (
+      <Button variant="secondary" class="self-start" onClick={() => setOpen(true)}>
+        Change email
+      </Button>
+    );
+  return (
+    <form
+      class="bg-white rounded-(--radius-nested) p-card-md flex flex-col gap-4"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError(null);
+        const { status, body } = await api<{ stripeUpdated?: boolean; notified?: { previous: boolean; next: boolean }; field?: string }>(
+          `/api/membership/admin/members/${id}/email`,
+          { method: 'POST', body: JSON.stringify({ email }) },
+        );
+        setBusy(false);
+        if (status === 401) return onSignedOut();
+        if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not change the email.' });
+        setOpen(false);
+        setEmail('');
+        const pending = [!body.notified?.previous && 'the previous address', !body.notified?.next && 'the new address'].filter(Boolean).join(' and ');
+        const told = pending ? ` Notification is pending for ${pending}.` : ' Both addresses were emailed.';
+        onDone(`Email changed. ${m.name} signs in with the new address from now on.${told}${body.stripeUpdated ? '' : ' The billing email update is pending.'}`);
+      }}
+    >
+      <p class="m-0 text-compact">
+        For when {m.name} asked the board to use another address. {m.email} stops opening the membership, and the new address is linked when they sign in with it. Both addresses
+        get an email about the change.
+      </p>
+      <TextField
+        label="New email"
+        name="email"
+        type="email"
+        value={email}
+        invalid={!!error?.field}
+        error={error?.field ? error.message : undefined}
+        onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+        class="max-w-form"
+      />
+      {error && !error.field && <Notice tone="danger" live title={error.message} />}
+      <div class="flex flex-wrap gap-3">
+        <SubmitButton busy={busy}>{busy ? 'Changing…' : 'Change email'}</SubmitButton>
+        <Button variant="secondary" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function RecordPayment({ id, m, onDone, onSignedOut }: { id: string; m: AdminMember; onDone: (notice: string) => void; onSignedOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [startMonth, setStartMonth] = useState((m.paidUntil ?? new Date().toISOString()).slice(0, 7));
+  const [sendEmail, setSendEmail] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ field?: string; message: string } | null>(null);
+  const term = /^\d{4}-\d{2}$/.test(startMonth) ? manualTerm(startMonth, m.cycle) : null;
+  const ran = m.paidUntil && m.paidUntil <= new Date().toISOString().slice(0, 10);
+  return (
+    <div class="flex flex-col gap-3">
+      {ran && (
+        <p class="m-0 text-body">The paid term ended on {paidThrough(m.paidUntil)}. Record the next payment when it comes. The site does not end the membership by itself.</p>
+      )}
+      {!open ? (
+        <Button variant={ran ? 'primary' : 'secondary'} class="self-start" onClick={() => setOpen(true)}>
+          Record a payment
+        </Button>
+      ) : (
+        <form
+          class="bg-white rounded-(--radius-nested) p-card-md flex flex-col gap-4"
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            setBusy(true);
+            setError(null);
+            const { status, body } = await api<{ certificate?: { number: string }; emailed?: boolean; field?: string }>(`/api/membership/admin/members/${id}/manual-payment`, {
+              method: 'POST',
+              body: JSON.stringify({ startMonth, sendEmail }),
+            });
+            setBusy(false);
+            if (status === 401) return onSignedOut();
+            if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not record the payment.' });
+            setOpen(false);
+            onDone(
+              `Payment recorded, certificate ${body.certificate?.number}.${body.emailed ? ` Emailed to ${m.email}.` : sendEmail ? ' The email was not sent: write to them by hand.' : ''}`,
+            );
+          }}
+        >
+          <p class="m-0 text-compact">
+            For a payment {m.name} made by cash or bank transfer for the next term ({m.levelName}, {m.cycle}).
+          </p>
+          <TextField
+            label="Paid term starts"
+            hint={term ? `Paid until ${longDate(lastDay(term.end))}.` : 'The month the paid term begins.'}
+            name="startMonth"
+            type="month"
+            value={startMonth}
+            invalid={error?.field === 'startMonth'}
+            error={error?.field === 'startMonth' ? error.message : undefined}
+            onInput={(e) => setStartMonth((e.target as HTMLInputElement).value)}
+            class="max-w-sm"
+          />
+          <Checkbox label="Email them the certificate" checked={sendEmail} onChange={(e) => setSendEmail((e.target as HTMLInputElement).checked)} />
+          {error && !error.field && <Notice tone="danger" live title={error.message} />}
+          <div class="flex flex-wrap gap-3">
+            <SubmitButton busy={busy}>{busy ? 'Recording…' : 'Record payment'}</SubmitButton>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -797,7 +1023,7 @@ function RecordResignation({
             if (status === 401) return onSignedOut();
             if (status !== 200) return onError(body.error ?? 'Could not record the resignation.');
             setOpen(false);
-            onDone(`Resignation recorded. Renewal is stopped and ${name} was emailed a copy; confirm it below when the board agrees.`);
+            onDone(`Resignation recorded. ${name} was emailed a copy. Confirm it below.`);
           }}
         >
           {busy ? 'Recording…' : 'Record resignation'}

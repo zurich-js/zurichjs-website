@@ -3,7 +3,7 @@ type: Reference
 title: Components
 description: The design system's component catalogue, with the rules for buttons, cards, choices and logos.
 tags: [design-system, components]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-11-25T00:00:00Z'
 ---
 
 # Components
@@ -37,6 +37,7 @@ Visual variants are props of these components, defined once ([UI rules](/systems
 | `ProofSentence`, `AwardSection`                | The rating and award sentence, and the home page's award section ([Brand](/systems/design-system/brand.md)).                                                        |
 | `HostsSection`, `SpeakCta`, `ConferenceModule` | Home page sections: the companies behind ZurichJS, the yellow "Speak at a meetup" block, and the conference module.                                                 |
 | `landing/*`                                    | Parts of the landing pages: `LandingEvents`, `LandingFaq`, `LandingCta`, `PointList`, `TopicGroups`.                                                                |
+| `Loading`, `LoadFailed` (islands)              | The one loading line for islands that fetch (`role="status"`, says after 10 s that it is slow), and a failed load: an announced error with Try again.               |
 | `Field`, `Check` (islands)                     | Form controls for islands (labels wrap controls, errors are announced), and the check mark as SVG.                                                                  |
 | `Modal`, `RatingSheet` (islands)               | A native modal `<dialog>` that rises in, and the rating form shown in it.                                                                                           |
 | `StarRating` (island)                          | Five choices, 1 to 5, on native radios, filled yellow up to the selection.                                                                                          |
@@ -81,7 +82,7 @@ External links get `target="_blank"` and `rel="noopener"` automatically (`extern
 - **Black logos:** a partner's `logoBlack` file is used when there is one. Without it, the colour logo is drawn black by a filter; `logoKnockout` (white shapes inside a coloured one) and `logoOpaque` (a solid background) are thresholded instead, and an opaque file is multiplied into its cell. Grusp and Swiss Dev Jobs need real black files.
 - **Inline logos** (an event's "Thanks to", `LogoRow`) have no cells and keep their colours.
 - **A partner can have three things:** `logo` (the final colour logo), an optional `logoBlack`, and an optional `logoBackground` (the hover colour, a hex value). Logo only: black by the filter where logos are black, colour on a white cell on hover. With `logoBlack`: that file where logos are black, and for the one-colour logo on a hover colour.
-- **Sizes** come from the logo's ratio (Sanity `metadata.dimensions.aspectRatio`, or the measured value in `packages/content/src/partners.ts`), so every logo has about the same visual weight.
+- **Sizes** come from the logo's ratio (read from the file when the board uploads it, or the measured value in `packages/content/src/partners.ts`), so every logo has about the same visual weight.
 
 ## Related concepts
 
@@ -93,4 +94,4 @@ External links get `target="_blank"` and `rel="noopener"` automatically (`extern
 
 - [A radius rule for cards with buttons](/systems/design-system/specs/card-radius-with-buttons.md)
 - [A tertiary button](/systems/design-system/specs/tertiary-button.md)
-- [Review every partner, then move the list into Sanity](/domains/partners/specs/partner-data-review.md)
+- [Review every partner, then seed the production database](/domains/partners/specs/partner-data-review.md)

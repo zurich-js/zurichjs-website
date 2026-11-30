@@ -46,6 +46,9 @@ functions = ".netlify/functions-bundled"
 # The scheduled rebuild (every 2 minutes); the webhook is an Astro endpoint, /api/rebuild.
 [functions."scheduled-rebuild"]
 schedule = "*/2 * * * *"
+# Ends confirmed resignations of members paying by cash or bank transfer on their paid-until day.
+[functions."membership-daily"]
+schedule = "30 7 * * *"
 # Deletes CFP drafts untouched for 14 days.
 [functions."slack-cfp-cleanup"]
 schedule = "@daily"
@@ -109,6 +112,14 @@ Cache-Control = "public, max-age=31536000, immutable"
 for = "/images/*"
 [headers.values]
 Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+
+# Partner logos written from the database (src/pages/partner-logos/[file].ts). The name is the upload's
+# id, so a file never changes; opened on its own, an SVG can run nothing.
+[[headers]]
+for = "/partner-logos/*"
+[headers.values]
+Cache-Control = "public, max-age=31536000, immutable"
+Content-Security-Policy = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 # Machine-read files change with every build.
 # The calendar files behind "Add to calendar → Apple / iCal": served as calendars, never stale after an edit.

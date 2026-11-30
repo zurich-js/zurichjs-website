@@ -2,7 +2,7 @@
  * One sponsor for the admin area.
  *   GET → { ok, sponsor, attention, contacts, agreements, logos, contracts, events, pendingChange }
  *   POST { companyName?, legalName?, billingAddress?, vatId?, website?, notes?, partnerId? } → { ok, sponsor } (details; synced to Stripe).
- *        `partnerId` is the id of a partner record (/admin/partners), or null to unlink.
+ *        `partnerId` is the id of a partner (/admin/partners), or null to unlink.
  */
 import type { SponsorPatch } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
@@ -69,10 +69,10 @@ export const handleUpdateSponsor = (request: Request, id: string, deps: PartnerD
       }
       if ('partnerId' in body) {
         const pid = typeof body.partnerId === 'string' && body.partnerId.trim() ? body.partnerId.trim() : null;
-        if (body.partnerId && !pid) return fail(400, 'Choose a partner record.', { field: 'partnerId' });
-        // A link that changes has to point at a record that exists: a mistyped id listed a sponsor twice.
+        if (body.partnerId && !pid) return fail(400, 'Choose a partner.', { field: 'partnerId' });
+        // A link that changes has to point at a partner that exists: a mistyped id listed a sponsor twice.
         if (pid && pid !== s.partnerId && !(await (deps.partners ?? partnerStore(env)).get(pid)))
-          return fail(400, 'There is no partner record with that id. Choose one from the list, or create it first.', { field: 'partnerId' });
+          return fail(400, 'This partner does not exist. Choose another.', { field: 'partnerId' });
         patch.partnerId = pid;
       }
       // The form sends every field: save and log only the ones that changed.

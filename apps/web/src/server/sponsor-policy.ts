@@ -26,7 +26,7 @@ export const SPONSOR_POLICY: SponsorPolicy = {
   raffleSharing: null,
   // Entries are erased this long after the prize is delivered or the raffle is cancelled.
   raffleRetentionDays: 90,
-  // Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees, as of that notice:
+  // ZurichJS covers the card fees. Mastercard's notice of 2017 forbids card surcharges by merchants in Switzerland:
   // https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf
   surcharge: null,
   // No surcharge, so there is none to prorate.

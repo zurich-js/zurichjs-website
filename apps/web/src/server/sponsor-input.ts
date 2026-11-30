@@ -38,6 +38,20 @@ export function parsePlan(body: Record<string, unknown>): Parsed<{ tier: Tier; c
   return { ok: true, value: { tier: body.tier, cycle: body.cycle } };
 }
 
+/** Why no partner can be added while the partners table is empty. */
+export const NOT_SEEDED = 'The partner list is not set up yet, so you cannot add a partner.';
+export const CHECK_WEBSITE = 'Check the website, for example example.com.';
+/** A typed website as a full address: "example.com" is https://example.com/. Null when it is not one. */
+export function webUrl(v: string): string | null {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+-]*:/i.test(v) ? v : `https://${v}`);
+    const url = u.toString();
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname.includes('.') && url.length <= 500 ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Company and billing details. `required` makes the company name mandatory (a new sponsor). */
 export function parseDetails(body: Record<string, unknown>, required: boolean): Parsed<SponsorPatch> {
   const out: SponsorPatch = {};
@@ -64,17 +78,9 @@ export function parseDetails(body: Record<string, unknown>, required: boolean): 
     out.billingAddress = typeof raw === 'string' && raw.trim() ? raw.trim().replace(/\r\n/g, '\n') : null;
   }
   if ('website' in body) {
-    const w = text(body.website, 300);
-    if (w === false) return no('Check the website address.', 'website');
-    if (w) {
-      const url = /^https?:\/\//i.test(w) ? w : `https://${w}`;
-      try {
-        new URL(url);
-      } catch {
-        return no('Check the website address.', 'website');
-      }
-      out.website = url;
-    } else out.website = null;
+    const typed = text(body.website, 300);
+    out.website = typed ? webUrl(typed) : null;
+    if (typed === false || (typed && !out.website)) return no(CHECK_WEBSITE, 'website');
   }
   return { ok: true, value: out };
 }
@@ -94,6 +100,14 @@ export function parseContact(body: Record<string, unknown>): Parsed<{ name: stri
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const isDate = (v: unknown): v is string => typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
+
+/** A day that exists, in a year a sponsorship can have: a half-typed year (0026) is not one. */
+export const isRealDay = (v: unknown): v is string => isDate(v) && v >= '2000' && v < '2100' && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v);
+export const CHECK_DAY = 'Check this date.';
+export const PAID_BEFORE_START = 'The last paid day is before the start.';
+export const STARTS_LATER = 'The start is in the future.';
+/** An import: the last paid day, or the last meetup of a one-time one, has passed. */
+export const PAID_OVER = 'Their paid time is over.';
 
 /** A price per meetup in whole CHF (1 to 100’000), or null for the list price. */
 export function parsePrice(v: unknown): Parsed<number | null> {

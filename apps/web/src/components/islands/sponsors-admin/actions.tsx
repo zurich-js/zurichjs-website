@@ -18,7 +18,7 @@ import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import { api, post } from '../admin-api.ts';
 import { SubmitButton, optional } from '../forms/shared.tsx';
 import { FeeChoiceField, OfferPreview, useFeeGate, usePreview, type QuoteView } from './fees.tsx';
-import { BASE, DATE, MeetupPicker, Notice, addMonths, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
+import { BASE, DATE, MeetupPicker, Notice, addMonths, dayAfter, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
 
 export type ActionKey = 'suggest' | 'plan' | 'bundle' | 'contract' | 'link' | 'payment' | 'end';
 /** An open form: an action, or the change form opened on "end" from the end confirmation. */
@@ -422,20 +422,20 @@ function PaymentLink({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
 /* ------------------------------------------------------------------ a bank transfer */
 
 function RecordTransfer({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
-  const [paidUntil, setPaidUntil] = useState('');
+  const [lastPaid, setLastPaid] = useState('');
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
-  // Quick fills count from the current paid-until (the next term follows on), or from today when nothing is paid yet.
+  // Quick fills count from the end of what is paid (the next term follows on), or from today when nothing is paid yet.
   const from = s.paidUntil ?? today();
   const received = francs(amount);
-  const through = DATE.test(paidUntil) ? longDate(lastDay(paidUntil)) : '';
+  const through = DATE.test(lastPaid) ? longDate(lastPaid) : '';
 
   const check = (): FieldError => {
-    if (!DATE.test(paidUntil)) return { field: 'paidUntil', message: 'Give the first day not paid for.' };
+    if (!DATE.test(lastPaid)) return { field: 'paidUntil', message: 'Add the last day they paid for.' };
     if (received !== null && !(Number.isInteger(received) && received >= 1)) return { field: 'amount', message: 'Give the amount in whole francs, or leave it empty.' };
     return null;
   };
@@ -445,7 +445,7 @@ function RecordTransfer({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props
     setBusy(true);
     setError(null);
     const { status, body } = await post<{ outcome?: 'unknown'; confirmationTo?: string[]; alreadyRecorded: boolean }>(`${BASE}/${id}/payment`, {
-      paidUntil,
+      paidUntil: dayAfter(lastPaid),
       amount: received ?? undefined,
       reference: reference.trim() || undefined,
     });
@@ -486,21 +486,20 @@ function RecordTransfer({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props
         >
           <div class="flex flex-col gap-3">
             <TextField
-              label="Paid until (the first day not paid for)"
-              hint={through ? `Paid through ${through}.` : undefined}
+              label="Last day they paid for"
               type="date"
               name="paidUntil"
-              value={paidUntil}
+              value={lastPaid}
               invalid={!!err('paidUntil')}
               error={err('paidUntil')}
-              onInput={(e) => setPaidUntil(inputValue(e))}
+              onInput={(e) => setLastPaid(inputValue(e))}
               class="max-w-xs"
             />
-            <div class="flex flex-wrap gap-2" role="group" aria-label="Fill in paid until">
-              <Button variant="secondary" onClick={() => setPaidUntil(addMonths(from, 3))}>
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Fill in the last day">
+              <Button variant="secondary" onClick={() => setLastPaid(lastDay(addMonths(from, 3)))}>
                 +1 quarter
               </Button>
-              <Button variant="secondary" onClick={() => setPaidUntil(addMonths(from, 12))}>
+              <Button variant="secondary" onClick={() => setLastPaid(lastDay(addMonths(from, 12)))}>
                 +1 year
               </Button>
             </div>

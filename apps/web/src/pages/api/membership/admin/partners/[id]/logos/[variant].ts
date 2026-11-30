@@ -3,8 +3,9 @@
  * one-colour version, for the moving rows and the hover colour). A new file replaces the one before.
  *
  *   POST multipart `file` (SVG, PNG or WebP up to 2 MB, checked like a sponsor's upload)
- *        or JSON { sponsorId, logoId }: a file that sponsor uploaded, copied as it is
- *        → 200 { ok, partner } · 400 { error, field: 'file' } · 404
+ *        or JSON { sponsorId, logoId, replaces? }: a file that sponsor uploaded, copied as it is;
+ *        `replaces` is the id of the partner's own file, which is never replaced without it
+ *        → 200 { ok, partner } · 400 { error, field: 'file' } · 404 · 409
  *   DELETE → 200 { ok, partner }
  */
 import { isLogoVariant } from '@zurichjs/sponsorship';
@@ -21,13 +22,16 @@ export const handlePartnerLogoUpload = (request: Request, id: string, variant: s
     request,
     deps,
     async ({ partners, store, changed }) => {
-      if (!isLogoVariant(variant) || !(await partners.get(id))) return fail(404, 'No such partner.');
+      const partner = isLogoVariant(variant) ? await partners.get(id) : null;
+      if (!isLogoVariant(variant) || !partner) return fail(404, 'No such partner.');
       let bytes: Uint8Array;
       let filename: string;
       if (request.headers.get('content-type')?.includes('application/json')) {
         const body = await readJsonObject(request);
         const logo = typeof body?.logoId === 'string' ? await store.getLogo(body.logoId) : null;
         if (!logo || logo.sponsorId !== body?.sponsorId) return fail(404, 'No such uploaded logo.', { field: 'file' });
+        const had = partner.logos[variant]?.id;
+        if (had && had !== body?.replaces) return fail(409, `${partner.name} has another logo on the site now. Reload to see it.`, { field: 'file' });
         const data = await (deps.logos ?? blobLogos()).get(logo.blobKey);
         if (!data) return fail(404, 'The file is missing from storage.', { field: 'file' });
         bytes = new Uint8Array(data);

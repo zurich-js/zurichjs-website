@@ -28,7 +28,7 @@ import {
   SPONSORSHIP_TIERS,
 } from '@zurichjs/content';
 import { PAGE_PHOTOS } from '~/lib/photos';
-import { groupPartners } from '@zurichjs/events';
+import { groupPartners, previousPartners } from '@zurichjs/events';
 
 const { partners } = await content();
 const groups = groupPartners(partners);
@@ -66,7 +66,7 @@ const CATEGORIES = [
     list: groups.supporting,
   },
 ];
-const previous = [...groups.pastSponsors, ...groups.pastPartners];
+const previous = previousPartners(partners);
 const HANDLE = [
   ['Speakers and programme', 'We find the speakers and support each one individually: mentoring, preparation and technical checks, and travel where sponsors make it possible.'],
   ['Promotion', 'We announce on Meetup, LinkedIn and Slack, and credit you everywhere the event appears.'],

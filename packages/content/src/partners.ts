@@ -29,7 +29,8 @@
  *                   old site's unused logo files (origin/main public/images/partners): Cloudflare and OnlyDust (September 2025),
  *                   ImageKit and Storyblok (2025 meetups), Platformatic (the June 2025 workshop), Digitec Galaxus (the anniversary)
  */
-import type { Event, Partner, SponsorTier, SupporterRole } from '@zurichjs/events';
+import type { Event, Partner, SponsorTier } from '@zurichjs/events';
+import { venueHost } from './venue.ts';
 
 type Sourced<T> = T & { source: string };
 
@@ -107,6 +108,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'gyff',
+    supportedEvents: [{ event: 'sep-2026', role: 'sponsor' }],
     name: 'GYFF',
     url: 'https://www.gyffted.com',
     ...logo('gyff-logo-square.webp'),
@@ -123,6 +125,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'fin',
+    supportedEvents: [{ event: 'sep-2026', role: 'sponsor' }],
     name: 'FIN',
     url: 'https://trust-fin.ch/tax-return-switzerland/',
     ...logo('fin.webp'),
@@ -139,6 +142,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   // Venue partners: "Companies that provide their spaces for our meetups".
   {
     id: 'ginetta',
+    venueNames: ['Ginetta'],
     name: 'Ginetta',
     url: 'https://ginetta.net',
     ...logo('ginetta.webp'),
@@ -151,6 +155,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'novu',
+    venueNames: ['novu'],
     name: 'novu AG',
     url: 'https://novu.ch/',
     ...logo('novu.webp'),
@@ -162,6 +167,8 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'getyourguide',
+    venueNames: ['GetYourGuide', 'Get YourGuide', 'GetYour Guide', 'Get Your Guide'],
+    supportedEvents: [{ event: 'sep-2026', role: 'venue' }],
     name: 'GetYourGuide',
     url: 'https://qrco.de/bgTBWh',
     ...logo('get-your-guide.webp'),
@@ -173,6 +180,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'smallpdf',
+    venueNames: ['Smallpdf'],
     name: 'Smallpdf',
     url: 'https://smallpdf.com',
     ...logo('smallpdf.webp'),
@@ -183,6 +191,7 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   },
   {
     id: 'orbiz-josef',
+    venueNames: ['Orbiz'],
     name: 'Orbiz Josef Zurich',
     url: 'https://orbiz-flex.ch/standort/josef',
     ...logo('orbiz.webp'),
@@ -291,7 +300,15 @@ export const PARTNER_RECORDS: Sourced<Partner>[] = [
   { id: 'voxxed-days-zurich', name: 'Voxxed Days Zurich', ...logo('voxxed-days-zurich.webp'), kinds: ['conference'], current: true, source: 'old-previous' },
   { id: 'dotjs', name: 'DotJS', ...logo('dotjs.webp'), kinds: ['conference'], current: false, delisted: true, source: 'old-previous' },
   { id: 'react-paris', name: 'React Paris', ...logo('react-paris.webp'), kinds: ['conference'], current: false, delisted: true, source: 'old-previous' },
-  { id: 'dynatrace', name: 'Dynatrace', ...logo('dynatrace.webp'), kinds: ['sponsor'], current: false, source: 'old-previous' },
+  {
+    id: 'dynatrace',
+    supportedEvents: [{ event: 'pro-zurichjs-meetup-9', role: 'sponsor' }],
+    name: 'Dynatrace',
+    ...logo('dynatrace.webp'),
+    kinds: ['sponsor'],
+    current: false,
+    source: 'old-previous',
+  },
 
   // Past sponsors named on the event photos' sponsor banners [photo-banners].
   { id: 'aws', name: 'AWS', url: 'https://aws.amazon.com', ...logo('aws.svg'), kinds: ['sponsor'], current: false, source: 'owner' },
@@ -342,58 +359,21 @@ export const isDelisted = (p: Pick<Partner, 'id' | 'name' | 'delisted'>) =>
 /** The partner list without the source notes. */
 export const PARTNERS: Partner[] = PARTNER_RECORDS.map(({ source: _source, ...p }) => p);
 
-/**
- * Partners thanked on a specific event, by event slug (production Sanity ids).
- * Only what production stated for that evening.
- */
-export const EVENT_SUPPORTERS: Record<string, Sourced<{ partnerId: string; role: SupporterRole }>[]> = {
-  // The conference warm-up: "Today's Sponsors" on production's Tonight page.
-  'sep-2026': [
-    { partnerId: 'getyourguide', role: 'venue', source: 'old-today' },
-    { partnerId: 'gyff', role: 'sponsor', source: 'old-today' },
-    { partnerId: 'fin', role: 'sponsor', source: 'old-today' },
-  ],
-  // "A Halloween meetup … with the support of Dynatrace."
-  'pro-zurichjs-meetup-9': [{ partnerId: 'dynatrace', role: 'sponsor', source: 'old-about' }],
-};
+const TIER_ORDER: (Partner['tier'] | undefined)[] = ['champion', 'builder', 'friend', 'supporter', undefined];
 
-/** How each venue partner's name appears in an event's `location` [sanity-event]. */
-const VENUE_NAMES: Record<string, RegExp> = {
-  ginetta: /\bginetta\b/i,
-  novu: /\bnovu\b/i,
-  getyourguide: /\bget\s?your\s?guide\b/i,
-  smallpdf: /\bsmallpdf\b/i,
-  'orbiz-josef': /\borbiz\b/i,
-};
-
-/** The venue partner whose name is the event's location, if any. */
-export function venueHost(venueName: string | undefined, partners: Partner[]): string | undefined {
-  if (!venueName) return undefined;
-  return partners.find((p) => p.kinds.includes('venue') && VENUE_NAMES[p.id]?.test(venueName))?.id;
+/** Each event's host and supporters from the partner records. An event's own hosts and supporters always win. */
+export function withEventPartners(events: Event[], partners: Partner[]): Event[] {
+  const byTier = [...partners].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || a.name.localeCompare(b.name));
+  return events.map((e) => {
+    const host = venueHost(e.venue?.name, partners);
+    const stated = byTier.flatMap((p) => (p.supportedEvents ?? []).filter((s) => s.event === e.slug).map(({ role }) => ({ partnerId: p.id, role })));
+    return { ...e, hosts: e.hosts?.length ? e.hosts : host ? [host] : [], supporters: e.supporters?.length ? e.supporters : stated };
+  });
 }
 
-/**
- * Sanity partners when there are any; otherwise the production record above,
- * with each event's host (from its location) and stated supporters filled in
- * where Sanity has none. Sanity's own event hosts and supporters always win.
- */
-export function withPartnerFallback(partners: Partner[], events: Event[]): { partners: Partner[]; events: Event[]; source: 'sanity' | 'code' } {
-  if (partners.length > 0) return { partners: partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)), events, source: 'sanity' };
-  const fallback = PARTNERS;
-  return {
-    partners: fallback,
-    source: 'code',
-    events: events.map((e) => {
-      const host = venueHost(e.venue?.name, fallback);
-      const stated = (EVENT_SUPPORTERS[e.slug] ?? []).map(({ partnerId, role }) => ({ partnerId, role }));
-      return {
-        ...e,
-        hosts: e.hosts?.length ? e.hosts : host ? [host] : [],
-        supporters: e.supporters?.length ? e.supporters : stated,
-      };
-    }),
-  };
-}
+/** Sanity partners when there are any; otherwise the production record above. */
+export const withPartnerFallback = (partners: Partner[]): Partner[] =>
+  partners.length > 0 ? partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)) : PARTNERS;
 
 /* -------------------------------------------------------------------------- */
 /* The sponsorship offering [old-tiers]                                         */

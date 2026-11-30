@@ -14,7 +14,7 @@ import {
 } from './map.ts';
 import { EVENTS_QUERY, PARTNERS_QUERY, SINGLETONS_QUERY, SPEAKERS_QUERY } from './queries.ts';
 import { MILESTONES, TEAM, VOLUNTEERS } from './community.ts';
-import { isDelisted, withPartnerFallback } from './partners.ts';
+import { isDelisted, withEventPartners, withPartnerFallback } from './partners.ts';
 import { applySponsorships, type ContentDatabase, type PartnerSource, type SponsorshipSource } from './sponsorships.ts';
 import { loadMedia, MediaUnavailableError, type MediaCollection } from './media.ts';
 import { attachSane } from './sane.ts';
@@ -24,6 +24,7 @@ export * from './map.ts';
 export * from './media.ts';
 export * from './queries.ts';
 export * from './partners.ts';
+export { venueHost } from './venue.ts';
 export * from './sponsorships.ts';
 export * from './sane.ts';
 export { PHOTOS, SITE } from './sample.ts';
@@ -35,6 +36,8 @@ export interface SiteContent {
   events: Event[];
   speakers: Speaker[];
   partners: Partner[];
+  /** The partners are records of the database, at least one: then only running sponsorships make a current sponsor (sponsorships.ts). */
+  partnersInDatabase?: true;
   rating: RatingRecord | null;
   award: AwardRecord;
   conference: { state: ConferenceState; copy: ConferenceCopy; url: string };
@@ -160,13 +163,12 @@ async function sanityContent(env: Env): Promise<SiteContent> {
   const conf = singletons.conference;
   // Until Sanity has partner documents, production's sourced partner list (partners.ts) is used.
   // Events linked to Sane get its link and registration state; on any Sane failure they keep Meetup.
-  const withPartners = withPartnerFallback(partners.map(mapPartner), await attachSane(events.map(mapEvent), events, env));
-  const mappedEvents = withPartners.events;
+  const mappedEvents = await attachSane(events.map(mapEvent), events, env);
   return {
     source: 'sanity',
     events: mappedEvents,
     speakers: visibleSpeakers(speakers).map(mapSpeaker),
-    partners: withPartners.partners,
+    partners: withPartnerFallback(partners.map(mapPartner)),
     // Until the meetupRating singleton exists (Phase 3), keep the sourced record from the design handoff.
     rating: singletons.rating ? mapRating(singletons.rating) : fallback.rating,
     award: fallback.award,
@@ -222,13 +224,16 @@ export function loadContent(env: Env = process.env, fetchSanity: (env: Env) => P
       return sampleContent();
     }
   })();
-  if (!db?.partners && !db?.sponsorships) return cached;
+  if (!db?.partners && !db?.sponsorships) return cached.then(attributed);
   if (!overlaid || (db.refreshMs !== undefined && Date.now() - overlaid.at >= db.refreshMs)) {
-    const value = cached.then(async (content) => withSponsorships(await withPartners(content, env, db.partners), env, db.sponsorships));
+    const value = cached.then(async (content) => withSponsorships(attributed(await withPartners(content, env, db.partners)), env, db.sponsorships));
     overlaid = { at: Date.now(), value };
   }
   return overlaid.value;
 }
+
+/** Sample events state their own hosts and supporters. */
+const attributed = (c: SiteContent): SiteContent => (c.source === 'sample' ? c : { ...c, events: withEventPartners(c.events, c.partners) });
 
 /** How long a build waits for the database before it carries on without it. */
 export const SPONSORSHIPS_TIMEOUT_MS = 15_000;
@@ -274,7 +279,10 @@ export async function withPartners(content: SiteContent, env: Env, source: Partn
     (guard.log ?? console.warn)('[content] partners: the partners table is empty, so the list in code is shown. Seed it (docs/domains/partners/overview.md).');
     return content;
   }
-  return { ...content, partners: rows.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)) };
+  // Until the table holds the whole list, a partner it does not have yet stays as it is.
+  const ids = new Set(rows.map((p) => p.id));
+  const partners = [...rows, ...content.partners.filter((p) => !ids.has(p.id))];
+  return { ...content, partners: partners.map((p) => (isDelisted(p) ? { ...p, current: false, delisted: true } : p)), partnersInDatabase: true };
 }
 
 /**
@@ -284,7 +292,7 @@ export async function withPartners(content: SiteContent, env: Env, source: Partn
 export async function withSponsorships(content: SiteContent, env: Env, source: SponsorshipSource | undefined, guard: Guard = {}): Promise<SiteContent> {
   const rows = await readDatabase(source, env, 'Sponsors and tiers come from the partner list alone.', guard);
   if (!rows) return content;
-  const { partners, events, notes } = applySponsorships(content.partners, rows, content.events);
+  const { partners, events, notes } = applySponsorships(content.partners, rows, content.events, { decide: content.partnersInDatabase });
   for (const n of notes) (guard.log ?? console.warn)(`[content] sponsorships: ${n}`);
   return { ...content, partners, events };
 }

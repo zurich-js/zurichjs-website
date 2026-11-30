@@ -17,7 +17,8 @@ import { membershipUrl } from './db-url.ts';
 import type { Env } from './http.ts';
 
 /**
- * Running sponsorships, and ended ones that name a partner record (they mark it as past), with the
+ * Running sponsorships, and ended ones that name a partner record (they mark it as past; one that
+ * never ran does not), with the
  * meetups a one-time sponsorship covers now. A meetup taken off it keeps its row with `removed_at`
  * set (covered meetups, #98) and is not one of them; the column is read through `to_jsonb` so the
  * query works on a database with or without it.
@@ -25,7 +26,8 @@ import type { Env } from './http.ts';
 export const PUBLIC_SPONSORSHIPS_SQL = `select s.id, s.company_name, s.website, s.tier, s.status, s.partner_id, s.cycle,
     array(select m.event_id from sponsor_meetups m where m.sponsor_id = s.id and to_jsonb(m) ->> 'removed_at' is null order by m.date, m.event_id) as event_ids
   from sponsors s
-  where s.status in ('active', 'past_due', 'ending') or (s.status = 'ended' and s.partner_id is not null)`;
+  where s.status in ('active', 'past_due', 'ending') or (s.status = 'ended' and s.partner_id is not null
+      and exists (select 1 from sponsor_events e where e.sponsor_id = s.id and e.to_status = 'active'))`;
 
 interface Row {
   id: string;
@@ -89,6 +91,8 @@ export function sitePartner(p: PartnerWithLogos, logoBase: string): Partner {
     description: p.description ?? undefined,
     blurb: p.blurb ?? undefined,
     allowReferrer: p.allowReferrer,
+    venueNames: p.venueNames,
+    supportedEvents: p.supportedEvents,
   };
 }
 

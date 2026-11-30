@@ -83,6 +83,38 @@ describe('sponsorship board actions that fail half-way', () => {
     expect((await store.search({ q: 'Hooli' }))[0]).toMatchObject({ status: 'active', paidUntil: '2026-12-10' });
   });
 
+  it('refuses import dates that cannot be right, and saves nothing', async () => {
+    const add = (over: Record<string, unknown>) =>
+      handleAddSponsor(
+        asAdmin('/api/membership/admin/sponsors', {
+          mode: 'import',
+          companyName: 'Acme',
+          contactName: 'Grace',
+          contactEmail: 'grace@acme.ch',
+          tier: 'friend',
+          cycle: 'yearly',
+          startedAt: '2026-06-01',
+          paidUntil: '2027-06-01',
+          ...over,
+        }),
+        deps(),
+      );
+    const once = { cycle: 'once', eventIds: ['event-dec'], paidUntil: undefined };
+    for (const [over, field] of [
+      [{ paidUntil: '2026-06-01' }, 'paidUntil'],
+      // Over: it is a past sponsor (owner, 30th November 2026).
+      [{ paidUntil: '2026-06-02' }, 'paidUntil'],
+      [{ paidUntil: '2026-02-30' }, 'paidUntil'],
+      [{ paidUntil: undefined }, 'paidUntil'],
+      [{ startedAt: '0026-06-01' }, 'startedAt'],
+      [{ startedAt: undefined }, 'startedAt'],
+      [{ ...once, startedAt: '2026-12-31' }, 'startedAt'],
+    ] as const)
+      expect(await answer(await add(over))).toMatchObject({ status: 400, body: { field } });
+    expect(await store.search({})).toHaveLength(0);
+    expect((await add({ startedAt: '2026-11-18', paidUntil: '2026-11-19' })).status).toBe(200);
+  });
+
   it('adds a sponsor in one write: a failure leaves nothing, and the same form again works', async () => {
     fs.failNext('create');
     const body = {

@@ -3,7 +3,7 @@
  * (/api/membership/admin/raffles/[id]/sharing). The board previews the entrants whose permission
  * counts now, narrows the selection, chooses the recipient, the fields and how long, confirms, and
  * releases. Releases can be withdrawn; entries are erased after the retention period. Off unless the
- * owner configured the sharing gate.
+ * owner approved sharing.
  */
 import { useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';

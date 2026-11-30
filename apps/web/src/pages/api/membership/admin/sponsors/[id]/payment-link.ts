@@ -5,7 +5,7 @@
  *
  * Every link belongs to a frozen quote (docs/domains/sponsorship/fees.md): base, surcharge and total
  * in rappen, who covers the fees, and the tariff and policy versions. "Sponsor covers the fees"
- * needs the fee gate open (a tariff and SPONSOR_FEE_POLICY_VERSION). The board previews the figures
+ * needs the fee gate open (a tariff and an approved fee policy). The board previews the figures
  * first and confirms the total it saw; a new link switches every earlier one off first, and is
  * published only while its quote still owns the offer (sponsor-offers.ts).
  *   GET ?feeChoice=absorb|pass_through → 200 { ok, preview: { purpose, base, surcharge, total, totalMinor, feeChoice, tariffVersion, policyVersion, estimate } }
@@ -29,7 +29,7 @@ export const handlePaymentLink = (request: Request, id: string, deps: SponsorAdm
   sponsorAdminRoute(
     request,
     deps,
-    async ({ store, origin, lifecycle, env }) => {
+    async ({ store, origin, policy, lifecycle, env }) => {
       const s = await store.get(id);
       if (!s) return fail(404, 'No such sponsor.');
       const refused = await refusal(s, store);
@@ -41,7 +41,7 @@ export const handlePaymentLink = (request: Request, id: string, deps: SponsorAdm
       if (request.method === 'GET') {
         const choice = new URL(request.url).searchParams.get('feeChoice') ?? 'absorb';
         if (!isFeeChoice(choice)) return fail(400, 'Choose who covers the fees.', { field: 'feeChoice' });
-        const p = await previewOffer(s, meetups, choice, fees, env);
+        const p = await previewOffer(s, meetups, choice, fees, policy);
         return json(200, { ok: true, preview: previewView(p.figures, p.purpose, p.estimate) });
       }
 
@@ -53,7 +53,7 @@ export const handlePaymentLink = (request: Request, id: string, deps: SponsorAdm
       const expect = body.expectTotalMinor;
       if (typeof expect !== 'number' || !Number.isSafeInteger(expect)) return fail(400, 'Check the amounts first.', { field: 'expectTotalMinor' });
       try {
-        const { quote, url, reused } = await publishOffer(s, meetups, choice, expect, { fees, store, stripe: lifecycle.stripe, origin, env, requestId });
+        const { quote, url, reused } = await publishOffer(s, meetups, choice, expect, { fees, store, stripe: lifecycle.stripe, origin, policy, requestId });
         if (!reused) await note(`:link: Payment link created for ${who(s)}${quote.surchargeMinor ? ' (sponsor covers the fees)' : ''}: ${chfMinor(quote.totalMinor)}.`, lifecycle);
         return json(200, { ok: true, url, quote: quoteView(quote) });
       } catch (cause) {

@@ -1,10 +1,9 @@
 /**
  * Processing fees on the server (docs/domains/sponsorship/fees.md): the fee store, the fee gate, the
- * quote as sponsors and the board see it, and the Stripe line item for a surcharge.
+ * quote as sponsors and the board see it, and the Stripe line item for a passed-on fee.
  *
- * The gate opens only with a tariff the board entered and SPONSOR_FEE_POLICY_VERSION, the surcharge
- * policy version the owner approved, set in the environment by the owner. Without both, every quote
- * is "ZurichJS covers the fees".
+ * The gate opens only with a tariff the board entered and a fee policy version the owner
+ * approved (sponsor-policy.ts). Without both, every quote is "ZurichJS covers the fees".
  */
 import {
   FEE_CHOICE_LABEL,
@@ -21,10 +20,11 @@ import {
 } from '@zurichjs/sponsorship';
 import type { Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
+import type { SponsorPolicy } from './sponsor-policy.ts';
 
 export const feeStore = (env: Env): FeeStore => postgresFeeStore(membershipDb(env));
 
-export const currentGate = async (fees: FeeStore, env: Env): Promise<FeeGate> => feeGate(await fees.latestTariff(), env.SPONSOR_FEE_POLICY_VERSION);
+export const currentGate = async (fees: FeeStore, policy: SponsorPolicy): Promise<FeeGate> => feeGate(await fees.latestTariff(), policy.feePassThrough?.version ?? null);
 
 export const tariffView = (t: Tariff) => ({
   version: t.version,

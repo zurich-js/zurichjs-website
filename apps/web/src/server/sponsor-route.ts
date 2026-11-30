@@ -23,6 +23,7 @@ import type { MembershipSlack } from './membership-slack.ts';
 import { sponsorStore } from './sponsor.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
 import { AlreadySubscribed, PaymentLinkPending, PaymentLinkRace, UnreadableSchedule } from './sponsor-stripe.ts';
 import { StripeUnavailable } from './stripe.ts';
 
@@ -41,6 +42,8 @@ export interface SponsorRouteDeps {
   fees?: FeeStore;
   /** Raffle add-ons (raffle.ts); the database by default. */
   raffles?: RaffleStore;
+  /** Approved raffle and fee policies (sponsor-policy.ts). */
+  policy?: SponsorPolicy;
 }
 
 export interface Meetup {
@@ -59,6 +62,7 @@ export interface SponsorCtx {
   /** A colleague added this email to a sponsorship; the person has not accepted yet. */
   invitation: { contact: Contact; sponsor: Sponsor } | null;
   origin: string;
+  policy: SponsorPolicy;
   deps: SponsorRouteDeps;
   lifecycle: LifecycleDeps;
 }
@@ -72,8 +76,19 @@ export async function contactFor(user: AuthUser, store: SponsorStore): Promise<{
   return { contact: await store.linkContact(byEmail.id, user.id), invitation: null };
 }
 
-export function lifecycleDeps(env: Env, store: SponsorStore, origin: string, deps: Pick<SponsorRouteDeps, 'fetch' | 'slack' | 'log' | 'now' | 'fees'>): LifecycleDeps {
-  return { env, store, origin, fetch: deps.fetch, slack: deps.slack, log: deps.log, now: deps.now, fees: deps.fees, stripe: { env, fetch: deps.fetch, now: deps.now } };
+export function lifecycleDeps(env: Env, store: SponsorStore, origin: string, deps: Pick<SponsorRouteDeps, 'fetch' | 'slack' | 'log' | 'now' | 'fees' | 'policy'>): LifecycleDeps {
+  return {
+    env,
+    store,
+    origin,
+    fetch: deps.fetch,
+    slack: deps.slack,
+    log: deps.log,
+    now: deps.now,
+    fees: deps.fees,
+    policy: deps.policy,
+    stripe: { env, fetch: deps.fetch, now: deps.now },
+  };
 }
 
 /** Errors every sponsorship route answers the same way. Returns null for anything unexpected. */
@@ -111,6 +126,7 @@ export async function signedInSponsor(request: Request, routeDeps: SponsorRouteD
       sponsor,
       invitation: invitation && invited ? { contact: invitation, sponsor: invited } : null,
       origin,
+      policy: deps.policy ?? SPONSOR_POLICY,
       deps,
       lifecycle: lifecycleDeps(env, store, origin, deps),
     });

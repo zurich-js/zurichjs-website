@@ -90,12 +90,15 @@ import {
   type CheckoutFee,
 } from './sponsor-stripe.ts';
 import { INTERVAL_OF, currentGate, feeStore } from './sponsor-fees.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
 
 export interface LifecycleDeps extends NotifyDeps {
   stripe: StripeDeps;
   now?: () => Date;
   /** Payment quotes (sponsor-fees.ts); the database by default. */
   fees?: FeeStore;
+  /** Approved raffle and fee policies (sponsor-policy.ts). */
+  policy?: SponsorPolicy;
 }
 
 /** The fee store, or null where there is no database (the in-memory tests without one). */
@@ -575,8 +578,18 @@ export async function suggestChange(
     if (!s.stripeSubscriptionId || !isRecurring(c.cycle) || !applies || applies.timing === 'none') throw new SponsorshipError('Choose a different recurring plan.');
     const claimed = await fees.openQuote(s.id, 'sponsorship', null);
     if (claimed?.applyingBy) await releaseExpiredClaim(claimed, fees, deps.stripe);
-    const figures = quoteFigures(fee(c.tier, c.cycle) * 100, prior.feeChoice, await currentGate(fees, deps.env));
-    const plan = await previewFeePlan(s.stripeSubscriptionId, prior.id, { tier: c.tier, cycle: c.cycle }, figures.baseMinor, figures.surchargeMinor, applies.timing, deps.stripe);
+    const policy = deps.policy ?? SPONSOR_POLICY;
+    const figures = quoteFigures(fee(c.tier, c.cycle) * 100, prior.feeChoice, await currentGate(fees, policy));
+    const plan = await previewFeePlan(
+      s.stripeSubscriptionId,
+      prior.id,
+      { tier: c.tier, cycle: c.cycle },
+      figures.baseMinor,
+      figures.surchargeMinor,
+      applies.timing,
+      policy.feeProration,
+      deps.stripe,
+    );
     const purpose = planLabel(c) + ', ' + chfMinor(figures.totalMinor) + ' per payment';
     const notice = emailNotice('', 'sponsor-change-request', {
       kind: 'plan',

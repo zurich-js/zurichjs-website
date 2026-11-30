@@ -19,8 +19,8 @@ describe('fee quotes', () => {
 
   it('refuses pass-through until a tariff and an approved policy exist', () => {
     expect(() => quoteFigures(150_000, 'pass_through', feeGate(null, 'p-1'))).toThrow(FeeGateClosed);
-    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, ''))).toThrow(/surcharge policy/);
-    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, '   '))).toThrow(FeeGateClosed);
+    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, ''))).toThrow(/not approved/);
+    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, null))).toThrow(FeeGateClosed);
   });
 
   it('grosses up so the base is left after the fee, rounded up to the rappen', () => {

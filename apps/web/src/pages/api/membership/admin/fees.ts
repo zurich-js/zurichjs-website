@@ -2,8 +2,8 @@
  * Processing-fee settings for the board: the fee gate and the card tariffs.
  *   GET → { ok, gate: { open, reason? , policyVersion?, tariff? }, tariffs: [...] }
  *   POST { version, ratePercent ("2.9"), fixedChf ("0.30"), note? } → 200 { ok, gate, tariffs } · 400 · 409 (version exists)
- * A tariff is never changed: a new one is a new version. The surcharge policy is approved by the
- * owner through SPONSOR_FEE_POLICY_VERSION, never here.
+ * A tariff is never changed: a new one is a new version. The fee policy is approved by the
+ * owner in sponsor-policy.ts, never here.
  */
 import { DuplicateTariff, MAX_FIXED_MINOR, MAX_RATE_PPM, francsToMinor, percentToPpm } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
@@ -19,9 +19,9 @@ export const handleFees = (request: Request, deps: SponsorAdminDeps = {}) =>
   sponsorAdminRoute(
     request,
     deps,
-    async ({ env }) => {
+    async ({ env, policy }) => {
       const fees = deps.fees ?? feeStore(env);
-      const answer = async () => json(200, { ok: true, gate: gateView(await currentGate(fees, env)), tariffs: (await fees.tariffs()).map(tariffView) });
+      const answer = async () => json(200, { ok: true, gate: gateView(await currentGate(fees, policy)), tariffs: (await fees.tariffs()).map(tariffView) });
       if (request.method === 'GET') return answer();
       const body = (await readJsonObject(request)) ?? {};
       const version = typeof body.version === 'string' ? body.version.trim() : '';

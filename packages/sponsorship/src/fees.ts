@@ -3,12 +3,12 @@
  * Pure arithmetic in minor units (rappen); the server computes every quote, the browser only shows it.
  *
  * "ZurichJS covers the fees" (absorb) is the default. "Sponsor covers the fees" (pass-through) needs
- * the fee gate open: a tariff the board entered (rate and fixed fee per card payment) and a surcharge
+ * the fee gate open: a tariff the board entered (rate and fixed fee per card payment) and a fee
  * policy version the owner approved. Nothing here ships a tariff or a policy.
  *
  * Gross-up: for rate r and fixed fee f, the total that leaves the base B after fees is
- * G = ceil((B + f) / (1 - r)); the surcharge is G - B. Adding r × B instead under-recovers, because
- * the fee is charged on the surcharge too.
+ * G = ceil((B + f) / (1 - r)); the passed-on fee is G - B. Adding r × B instead under-recovers, because
+ * Stripe charges its fee on that part too.
  */
 
 export type FeeChoice = 'absorb' | 'pass_through';
@@ -42,11 +42,10 @@ export interface Tariff {
 export type FeeGate = { open: true; tariff: Tariff; policyVersion: string } | { open: false; reason: string };
 
 /** Pass-through is allowed only with a tariff and an approved policy version. */
-export function feeGate(tariff: Tariff | null, policyVersion: string | null | undefined): FeeGate {
-  const policy = policyVersion?.trim();
-  if (!policy) return { open: false, reason: 'No surcharge policy is approved (SPONSOR_FEE_POLICY_VERSION is not set). ZurichJS covers the fees.' };
+export function feeGate(tariff: Tariff | null, policyVersion: string | null): FeeGate {
+  if (!policyVersion) return { open: false, reason: 'Passing the fee on is not approved. ZurichJS covers the fees.' };
   if (!tariff) return { open: false, reason: 'No card tariff is entered yet. ZurichJS covers the fees.' };
-  return { open: true, tariff, policyVersion: policy };
+  return { open: true, tariff, policyVersion };
 }
 
 /** What a quote freezes. `formula` names the arithmetic, so a later formula never rereads old quotes. */

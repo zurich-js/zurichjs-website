@@ -4,8 +4,8 @@
  *
  * The raffle terms gate: the approved sponsorship agreement says sponsors run their own raffles and
  * ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs a raffle terms version the
- * owner approved (RAFFLE_TERMS_VERSION, with RAFFLE_TERMS_URL where sponsors read it). Without both,
- * sponsors can propose and the board can review, but nothing is offered, accepted or paid.
+ * owner approved (sponsor-policy.ts). Without one, sponsors can propose and the board can review,
+ * but nothing is offered, accepted or paid.
  *
  * Slack gets counts and company names only. Nothing here holds entrant data.
  */
@@ -31,6 +31,7 @@ import type { Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
 import { stripeApi, stripeForm } from './stripe.ts';
 import { SURCHARGE_NAME, quoteView } from './sponsor-fees.ts';
+import type { SponsorPolicy } from './sponsor-policy.ts';
 import { zurichDay } from './sponsor.ts';
 
 type Fetch = typeof fetch;
@@ -55,56 +56,35 @@ export async function requireHost(id: string, env: Env, deps: { meetups?: () => 
   if (!ok) throw new RaffleRuleError('The host meetup is no longer available.');
 }
 
-export function termsGate(env: Env): TermsGate {
-  const version = env.RAFFLE_TERMS_VERSION?.trim();
-  const url = env.RAFFLE_TERMS_URL?.trim();
-  if (!version || !approvedHttps(url))
-    return { open: false, reason: 'The raffle terms are not approved yet (RAFFLE_TERMS_VERSION and RAFFLE_TERMS_URL). Proposals can wait as drafts.' };
-  return { open: true, version, url };
+export function termsGate({ raffleTerms }: SponsorPolicy): TermsGate {
+  return raffleTerms ? { open: true, ...raffleTerms } : { open: false, reason: 'The raffle terms are not approved yet. Proposals can wait as drafts.' };
 }
 
 /**
- * The entrant rules gate: entries open only under a raffle rules version the owner approved
- * (RAFFLE_RULES_VERSION) and published (RAFFLE_RULES_URL). The version and URL are frozen on the
- * raffle when entries open.
+ * The entrant rules gate: entries open only under a raffle rules version the owner approved. The
+ * version and URL are frozen on the raffle when entries open.
  */
-export function rulesGate(env: Env): TermsGate {
-  const version = env.RAFFLE_RULES_VERSION?.trim();
-  const url = env.RAFFLE_RULES_URL?.trim();
-  if (!version || !approvedHttps(url)) return { open: false, reason: 'The raffle rules for entrants are not approved yet (RAFFLE_RULES_VERSION and RAFFLE_RULES_URL).' };
-  return { open: true, version, url };
+export function rulesGate({ raffleRules }: SponsorPolicy): TermsGate {
+  return raffleRules ? { open: true, ...raffleRules } : { open: false, reason: 'The raffle rules for entrants are not approved yet.' };
 }
 
 /**
- * The sharing gate: contacts reach a sponsor only when the owner configured all of it, and only for
- * a raffle whose sponsor accepted the raffle terms version that covers sharing:
- *   RAFFLE_SHARING_POLICY_VERSION   the approved raffle notice and recipient policy, as one version
- *   RAFFLE_SHARING_NOTICE_URL       where entrants read it (https)
- *   RAFFLE_RETENTION_DAYS           how long entries are kept after the raffle (1 to 3650)
- *   RAFFLE_SHARING_TERMS_VERSION    the raffle terms version (sponsor agreement) that allows sharing
- * Off by default; checked when entries open, on every release and on every read.
+ * The sharing gate: contacts reach a sponsor only under an approved sharing policy and a retention
+ * period, and only for a raffle whose sponsor accepted the raffle terms version that covers sharing.
+ * Checked when entries open, on every release and on every read.
  */
 export type SharingGate = { open: true; version: string; noticeUrl: string; retentionDays: number } | { open: false; reason: string };
 
-export function retentionSchedule(env: Env): number | null {
-  const days = Number(env.RAFFLE_RETENTION_DAYS);
-  return env.RAFFLE_RETENTION_ANCHOR === 'fulfilled_or_cancelled' && Number.isInteger(days) && days > 0 && days <= 3650 ? days : null;
-}
-export function sharingGate(env: Env, r?: Pick<Raffle, 'acceptedVersion' | 'sharingVersion' | 'noticeUrl' | 'openedAt'>): SharingGate {
-  const version = env.RAFFLE_SHARING_POLICY_VERSION?.trim();
-  const noticeUrl = env.RAFFLE_SHARING_NOTICE_URL?.trim();
-  const days = retentionSchedule(env) ?? 0;
-  const terms = env.RAFFLE_SHARING_TERMS_VERSION?.trim();
-  if (!version || !approvedHttps(noticeUrl) || !Number.isInteger(days) || days < 1 || days > 3650 || !terms)
-    return {
-      open: false,
-      reason:
-        'Sharing with sponsors is off: the raffle notice, recipient policy, retention period and sharing terms are not all approved (RAFFLE_SHARING_POLICY_VERSION, RAFFLE_SHARING_NOTICE_URL, RAFFLE_RETENTION_DAYS, RAFFLE_SHARING_TERMS_VERSION).',
-    };
-  if (r && (!termsGate(env).open || env.RAFFLE_TERMS_VERSION?.trim() !== r.acceptedVersion)) return { open: false, reason: 'The approved raffle agreement changed.' };
-  if (r && r.acceptedVersion !== terms) return { open: false, reason: `The sponsor accepted raffle terms ${r.acceptedVersion ?? 'none'}, not ${terms}, which covers sharing.` };
+export function sharingGate(policy: SponsorPolicy, r?: Pick<Raffle, 'acceptedVersion' | 'sharingVersion' | 'noticeUrl' | 'openedAt'>): SharingGate {
+  const { raffleSharing: sharing, raffleRetentionDays: retentionDays } = policy;
+  if (!sharing || !retentionDays)
+    return { open: false, reason: 'Sharing with sponsors is off: the raffle notice, recipient policy, retention period and sharing terms are not all approved.' };
+  const { version, noticeUrl, termsVersion } = sharing;
+  if (r && policy.raffleTerms?.version !== r.acceptedVersion) return { open: false, reason: 'The approved raffle agreement changed.' };
+  if (r && r.acceptedVersion !== termsVersion)
+    return { open: false, reason: `The sponsor accepted raffle terms ${r.acceptedVersion ?? 'none'}, not ${termsVersion}, which covers sharing.` };
   if (r?.openedAt && (r.sharingVersion !== version || r.noticeUrl !== noticeUrl)) return { open: false, reason: 'The approved sharing notice changed. Sharing is paused.' };
-  return { open: true, version, noticeUrl, retentionDays: days };
+  return { open: true, version, noticeUrl, retentionDays };
 }
 
 /** An entrant's own link: a random token we email, kept only as its SHA-256. */
@@ -258,7 +238,13 @@ export const adminRaffleView = (
 export type AdminRaffleView = ReturnType<typeof adminRaffleView> & { sharing?: SharingSummary };
 
 /** Loads everything the board's view of one raffle needs. */
-export async function loadAdminView(r: Raffle, raffles: RaffleStore, fees: FeeStore, origin: string, env: Env = {}): Promise<AdminRaffleView & { sharing: SharingSummary }> {
+export async function loadAdminView(
+  r: Raffle,
+  raffles: RaffleStore,
+  fees: FeeStore,
+  origin: string,
+  policy: SponsorPolicy,
+): Promise<AdminRaffleView & { sharing: SharingSummary }> {
   const [quote, ledger, events, counts, draws, entries] = await Promise.all([
     r.quoteId ? fees.quote(r.quoteId) : null,
     raffles.ledger(r.id),
@@ -269,7 +255,7 @@ export async function loadAdminView(r: Raffle, raffles: RaffleStore, fees: FeeSt
   ]);
   const byId = new Map(entries.map((e) => [e.id, e]));
   const withWinners = draws.filter((d) => byId.has(d.entryId)).map((d) => ({ ...d, winner: byId.get(d.entryId)! }));
-  const gate = sharingGate(env, r);
+  const gate = sharingGate(policy, r);
   return {
     ...adminRaffleView(
       r,

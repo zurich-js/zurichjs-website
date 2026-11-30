@@ -234,6 +234,12 @@ None.
 - Web Zurich is a community partner on the site again: nothing is lost by listing it. This replaces its removal of 19th November 2026.
 - Svelte Society Zurich stays where it is named, on `/about/why-zurichjs`.
 
+## Raffle and fee policies are code (owner, 30th November 2026)
+
+- The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
+- Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
+- Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it. ZurichJS charges no surcharge of its own. An immediate upgrade prorates the passed-on fee with the base.
+
 ## The sponsor account opens with its status (owner, 30th November 2026)
 
 - `/partners/account` opens with a status banner: the state of the sponsorship and the one thing to do, with colour codes and clear separation, and contents beside the groups. A failed payment or a payment that is needed was hard to see.

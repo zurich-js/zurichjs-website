@@ -16,13 +16,13 @@ export const handleShareRead = (request: Request, id: string, deps: SponsorRoute
   signedInSponsor(
     request,
     deps,
-    async ({ sponsor: s, contact, env, user }) => {
+    async ({ sponsor: s, contact, env, user, policy }) => {
       if (!s || !contact) return fail(404, 'No sponsorship for this email.');
       const raffles = deps.raffles ?? raffleStore(env);
       const r = await raffles.get(id);
       const share = await raffles.getShare(new URL(request.url).searchParams.get('s') ?? '');
       if (!r || r.sponsorId !== s.id || !share || share.raffleId !== r.id || share.recipientContactId !== contact.id) return fail(404, 'No such share.');
-      const gate = sharingGate(env, r);
+      const gate = sharingGate(policy, r);
       if (!gate.open) return fail(409, 'Sharing is switched off. Write to us.');
       const read = await raffles.readShare(share.id, { kind: 'sponsor', id: user.id }, deps.now?.() ?? new Date());
       return json(200, {

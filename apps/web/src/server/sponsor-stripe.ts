@@ -37,6 +37,7 @@ import {
   type RecurringCycle,
 } from '@zurichjs/sponsorship';
 import { INTERVAL_OF, SURCHARGE_NAME, stripeRecurring } from './sponsor-fees.ts';
+import type { SponsorPolicy } from './sponsor-policy.ts';
 import { longDate } from './dates.ts';
 import type { Env } from './http.ts';
 import { StripeRequestError, StripeUnavailable, stripeApi, stripeForm } from './stripe.ts';
@@ -783,11 +784,10 @@ export async function previewFeePlan(
   baseMinor: number,
   surchargeMinor: number,
   timing: 'now' | 'renewal',
+  proration: SponsorPolicy['feeProration'],
   deps: StripeDeps,
 ): Promise<FeePlanChange> {
-  const policy = deps.env.SPONSOR_FEE_PRORATION_POLICY_VERSION?.trim();
-  if (timing === 'now' && (!policy || deps.env.SPONSOR_FEE_PRORATION_MODE !== 'stripe_items'))
-    throw new StripeUnavailable('The board has not approved how to charge the processing fee on a prorated upgrade.');
+  if (timing === 'now' && !proration) throw new StripeUnavailable('The board has not approved how to charge the processing fee on a prorated upgrade.');
   const sub = await getSub(subscription, deps);
   const items = planFeeItems(sub);
   const product = items.surcharge.price?.product;
@@ -817,7 +817,7 @@ export async function previewFeePlan(
     at,
     deps,
   );
-  return { ...terms, charge: { timing, at, dueMinor, policy: policy! } };
+  return { ...terms, charge: { timing, at, dueMinor, policy: proration!.version } };
 }
 
 export class UpgradeDeclined extends Error {}
@@ -850,7 +850,13 @@ export async function claimedPlanExpired(quote: Quote, terms: FeePlanChange, dep
   return renewedUnapplied(sub, planFeeItems(sub), quote, terms);
 }
 
-export async function applyFeePlan(quote: Quote, terms: FeePlanChange, deps: StripeDeps, claim: () => Promise<void>): Promise<{ schedule: string } | { item: string }> {
+export async function applyFeePlan(
+  quote: Quote,
+  terms: FeePlanChange,
+  proration: SponsorPolicy['feeProration'],
+  deps: StripeDeps,
+  claim: () => Promise<void>,
+): Promise<{ schedule: string } | { item: string }> {
   const sub = await getSub(terms.subscription, deps);
   const items = planFeeItems(sub);
   if (quote.applyingBy && items.basePrice === terms.basePrice && items.surcharge.price?.metadata?.quoteId === quote.id) return { item: items.surcharge.id };
@@ -859,7 +865,7 @@ export async function applyFeePlan(quote: Quote, terms: FeePlanChange, deps: Str
   const originalPrices = items.basePrice === terms.previousBasePrice && items.feePrice === terms.previousFeePrice;
   if (renewedUnapplied(sub, items, quote, terms)) throw new UnappliedPlanExpired();
   if (!originalPrices || end !== terms.periodEnd || nowUnix(deps) >= terms.periodEnd) throw new StripeUnavailable('The subscription changed. Ask the board for a fresh offer.');
-  if (charge.timing === 'now' && (sub.schedule || deps.env.SPONSOR_FEE_PRORATION_MODE !== 'stripe_items' || deps.env.SPONSOR_FEE_PRORATION_POLICY_VERSION !== charge.policy))
+  if (charge.timing === 'now' && (sub.schedule || proration?.version !== charge.policy))
     throw new StripeUnavailable('The renewal or the approved proration policy changed. Review a new offer.');
   if (terms.charge.timing === 'renewal' && quote.stripeRef) {
     const saved = await api<{ status: string; metadata?: Record<string, string>; phases?: { start_date: number; items: { price: string; quantity: number }[] }[] }>(

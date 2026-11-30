@@ -17,21 +17,22 @@ import { handleRaffles } from '../src/pages/api/sponsorship/raffles/index.ts';
 import { handleStripeWebhook } from '../src/pages/api/stripe/webhook.ts';
 import type { MembershipSlack } from '../src/server/membership-slack.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
+import type { SponsorPolicy } from '../src/server/sponsor-policy.ts';
+import { OFF } from './policy.ts';
 
 const WHSEC = 'whsec_raffle_test';
 const ADMIN = 'admin-password-for-tests';
-const base: Record<string, string> = {
+const env: Record<string, string> = {
   STRIPE_SECRET_KEY: 'sk_test_x',
   STRIPE_WEBHOOK_SECRET: WHSEC,
   BETTER_AUTH_URL: 'https://zurichjs.com',
   ADMIN_PASSWORD: ADMIN,
   SLACK_SPONSORSHIP_CHANNEL_ID: 'C1',
 };
-const gated: Record<string, string> = {
-  ...base,
-  RAFFLE_TERMS_VERSION: 'raffle-2026-12',
-  RAFFLE_TERMS_URL: 'https://zurichjs.com/partners/raffle-terms',
-  SPONSOR_FEE_POLICY_VERSION: 'surcharge-2026-12',
+const gated: SponsorPolicy = {
+  ...OFF,
+  raffleTerms: { version: 'raffle-2026-12', url: 'https://zurichjs.com/partners/raffle-terms' },
+  feePassThrough: { version: 'surcharge-2026-12' },
 };
 const NOW = new Date('2026-11-24T10:00:00Z');
 const MEETUPS = [{ id: 'event-dec', title: 'ZurichJS Meetup December', date: '2026-12-09' }];
@@ -95,8 +96,9 @@ describe('raffle add-ons', () => {
   let stripe: ReturnType<typeof stripeFake>;
   let slack: string[];
   const slackFake: MembershipSlack = { post: async (t) => (slack.push(t), '1'), update: async () => undefined, reply: async () => undefined, ephemeral: async () => undefined };
-  const sponsorDeps = (env: Record<string, string> = gated, user = ana) => ({
+  const sponsorDeps = (policy: SponsorPolicy = gated, user = ana) => ({
     env,
+    policy,
     store: sponsors,
     raffles,
     fees,
@@ -106,8 +108,9 @@ describe('raffle add-ons', () => {
     session: async () => user,
     now: () => NOW,
   });
-  const adminDeps = (env: Record<string, string> = gated) => ({
+  const adminDeps = (policy: SponsorPolicy = gated) => ({
     env,
+    policy,
     store: sponsors,
     raffles,
     fees,
@@ -116,13 +119,13 @@ describe('raffle add-ons', () => {
     meetups: async () => MEETUPS,
     now: NOW.getTime(),
   });
-  const list = async (env = gated, user = ana) => (await (await handleRaffles(new Request('https://zurichjs.com/x'), sponsorDeps(env, user))).json()) as Record<string, any>;
-  const propose = (body: Record<string, unknown> = {}, env = gated, user = ana) =>
-    handleRaffles(post({ eventId: 'event-dec', prize: 'Mechanical keyboard', quantity: 1, budgetChf: 500, fulfilment: 'zurichjs', ...body }), sponsorDeps(env, user));
-  const act = async (id: string, body: unknown, env = gated) => handleAdminRaffle(post(body, true), id, adminDeps(env));
+  const list = async (policy = gated, user = ana) => (await (await handleRaffles(new Request('https://zurichjs.com/x'), sponsorDeps(policy, user))).json()) as Record<string, any>;
+  const propose = (body: Record<string, unknown> = {}, policy = gated, user = ana) =>
+    handleRaffles(post({ eventId: 'event-dec', prize: 'Mechanical keyboard', quantity: 1, budgetChf: 500, fulfilment: 'zurichjs', ...body }), sponsorDeps(policy, user));
+  const act = async (id: string, body: unknown, policy = gated) => handleAdminRaffle(post(body, true), id, adminDeps(policy));
   const webhook = (req: Request) =>
     handleStripeWebhook(req, {
-      env: gated,
+      env,
       sponsorStore: sponsors,
       raffleHosts: async () => MEETUPS.map((m) => ({ ...m, datetime: m.date, status: 'published' })),
       raffles,
@@ -166,7 +169,7 @@ describe('raffle add-ons', () => {
   it('proposes, offers with a frozen quote under approved terms, accepts, pays apart from the sponsorship, and accounts for the gift', async () => {
     const { sponsor: s } = await sponsors.create(sponsorRow(), { email: ana.email, name: 'Ana', role: 'primary' }, board);
     // A proposal waits as a draft even before the raffle terms are approved.
-    const proposed = (await (await propose({}, base)).json()) as Record<string, any>;
+    const proposed = (await (await propose({}, OFF)).json()) as Record<string, any>;
     expect(proposed.raffle).toMatchObject({ stage: 'proposed', budget: 'CHF 500.00', payUrl: null });
     expect(slack.at(-1)).toContain('proposed a raffle');
     expect((await propose({ prize: 'x' })).status).toBe(400);
@@ -174,11 +177,11 @@ describe('raffle add-ons', () => {
     const id = proposed.raffle.id as string;
 
     // No offer without the owner's raffle terms.
-    const closed = await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, base);
+    const closed = await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, OFF);
     expect(closed.status).toBe(409);
     expect(((await closed.json()) as { error: string }).error).toMatch(/raffle terms are not approved/);
     // "Sponsor covers the fees" needs the fee policy as well.
-    expect((await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, { ...gated, SPONSOR_FEE_POLICY_VERSION: '' })).status).toBe(409);
+    expect((await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' }, { ...gated, feePassThrough: null })).status).toBe(409);
     const offered = (await (await act(id, { action: 'offer', amountChf: '500', feeChoice: 'pass_through' })).json()) as Record<string, any>;
     // (50'000 + 30) / 0.971 = 51'524.2… → 51'525
     expect(offered.raffle).toMatchObject({
@@ -191,10 +194,13 @@ describe('raffle add-ons', () => {
     expect((await act(id, { action: 'offer', amountChf: '500' })).status).toBe(409);
     expect(await fees.quote(offered.raffle.quote.id)).toMatchObject({ status: 'open' });
     // Accepting needs the box, the offer's terms version and an eligible sponsorship.
-    const answer = (body: unknown, user = ana) => handleRaffleAnswer(post(body), id, sponsorDeps(gated, user));
+    const answer = (body: unknown, user = ana, policy = gated) => handleRaffleAnswer(post(body), id, sponsorDeps(policy, user));
     expect((await answer({ action: 'accept', termsVersion: 'raffle-2026-12' })).status).toBe(400);
     expect((await answer({ action: 'accept', termsVersion: 'raffle-old', confirm: true })).status).toBe(409);
-    const accepted = (await (await answer({ action: 'accept', quoteId: offered.raffle.quote.id, termsVersion: 'raffle-2026-12', confirm: true })).json()) as Record<string, any>;
+    const acceptance = { action: 'accept', quoteId: offered.raffle.quote.id, termsVersion: 'raffle-2026-12', confirm: true };
+    expect((await answer(acceptance, ana, { ...gated, raffleTerms: { version: 'raffle-2027', url: 'https://zurichjs.com/partners/raffle-terms' } })).status).toBe(409);
+    expect((await answer(acceptance, ana, OFF)).status).toBe(409);
+    const accepted = (await (await answer(acceptance)).json()) as Record<string, any>;
     expect(accepted.raffle).toMatchObject({ accepted: true, payUrl: 'https://buy.stripe.com/raffle_1' });
     const link = stripe.calls.find((c) => c.path === 'payment_links')!;
     expect(link.params.get('metadata[source]')).toBe('zurichjs.com/partners/raffle');

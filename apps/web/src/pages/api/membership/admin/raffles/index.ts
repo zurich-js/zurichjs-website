@@ -14,21 +14,21 @@ export const handleAdminRaffles = (request: Request, deps: SponsorAdminDeps = {}
   sponsorAdminRoute(
     request,
     deps,
-    async ({ env, origin }) => {
+    async ({ env, origin, policy }) => {
       const raffles = deps.raffles ?? raffleStore(env);
       const fees = deps.fees ?? feeStore(env);
       const sponsorId = new URL(request.url).searchParams.get('sponsorId');
       const list = sponsorId ? await raffles.bySponsor(sponsorId) : await raffles.list();
-      const views = await Promise.all(list.map((r) => loadAdminView(r, raffles, fees, origin, env)));
-      const gate = termsGate(env);
-      const rules = rulesGate(env);
+      const views = await Promise.all(list.map((r) => loadAdminView(r, raffles, fees, origin, policy)));
+      const gate = termsGate(policy);
+      const rules = rulesGate(policy);
       return json(200, {
         ok: true,
         raffles: views,
         unmatchedPayments: sponsorId ? undefined : await raffles.unmatchedPayments(),
         terms: gate.open ? { open: true, version: gate.version } : gate,
         rules: rules.open ? { open: true, version: rules.version } : rules,
-        fees: gateView(await currentGate(fees, env)),
+        fees: gateView(await currentGate(fees, policy)),
       });
     },
     'load the raffles',

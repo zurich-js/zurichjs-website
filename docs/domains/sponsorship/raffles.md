@@ -3,12 +3,12 @@ type: Domain
 title: Raffle add-ons
 description: The optional, separately paid raffle an existing sponsor can add to a meetup, from proposal and board offer to payment, gift accounting and readiness, with the raffle terms gate and the eligibility rule.
 tags: [sponsorship, raffle, stripe]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-11-30T00:00:00Z'
 ---
 
 # Raffle add-ons
 
-Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql` and `apps/web/database/migrations/20261124140000_raffle_sharing.sql`.
+Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql` and `apps/web/database/migrations/20261124140000_raffle_sharing.sql`.
 
 ## What it is
 
@@ -22,7 +22,7 @@ A sponsorship that is `active`, or `ending` and still inside its paid term. `pen
 
 ## The raffle terms gate
 
-The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. Until the owner sets `RAFFLE_TERMS_VERSION` and `RAFFLE_TERMS_URL` ([Environment variables](/systems/operations/environment.md)), sponsors can propose and the board can review, but nothing can be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer.
+The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. They are approved in code: `raffleTerms` in `apps/web/src/server/sponsor-policy.ts`, a version and the URL where sponsors read it. While it is null, sponsors can propose and the board can review, but nothing can be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer.
 
 ## Stages and funding
 
@@ -58,7 +58,7 @@ Cancelling or pausing a raffle with money in flags it `refund_review`. The board
 
 ## Entering
 
-- **The entrant rules gate:** entries open only under an entrant rules version the owner approved and published (`RAFFLE_RULES_VERSION`, `RAFFLE_RULES_URL`). Opening freezes on the raffle the rules version and URL, the closing time (by the end of the meetup day), the prize and the meetup; the database refuses later changes to them.
+- **The entrant rules gate:** entries open only under an entrant rules version the owner approved and published (`raffleRules` in `apps/web/src/server/sponsor-policy.ts`). Opening freezes on the raffle the rules version and URL, the closing time (by the end of the meetup day), the prize and the meetup; the database refuses later changes to them.
 - **The entry page** `/raffle?r=<raffle id>` (noindex) shows the prize, the meetup, "Raffle supported by" the sponsor, the closing time and the rules. Entry is free and needs no account: a name or nickname, an email and the rules box. One entry per email per raffle, checked on the server, with rate limits per address and per connection and a honeypot. The answer is the same for a new and a repeated email, so nobody learns whether an address entered. A link alone does not prove someone was at the meetup.
 - **The entry email** has the claim code and the entrant's own link, `/raffle/manage#t=…` (the token is in the fragment and kept only as a SHA-256 hash). Opening the link shows the entry; the email counts as verified only when its owner clicks Confirm, so a mail scanner cannot confirm it. The entry counts either way. Entry, recovery and winner messages are queued durably and retried using the same provider key. Entrants can request another private link on the raffle page. The management page clears its token from the address bar and omits third-party analytics.
 
@@ -71,16 +71,16 @@ Cancelling or pausing a raffle with money in flags it `refund_review`. The board
 
 ## Sharing with the sponsor
 
-Off unless the owner configured all of it. Entering and the draw never depend on it.
+Off unless the owner approved all of it. Entering and the draw never depend on it.
 
-- **The sharing gate** (`RAFFLE_SHARING_POLICY_VERSION`, `RAFFLE_SHARING_NOTICE_URL`, `RAFFLE_RETENTION_DAYS`, `RAFFLE_SHARING_TERMS_VERSION`; [Environment variables](/systems/operations/environment.md)): an approved raffle notice and recipient policy as one version, where entrants read it, the retention period, and the raffle terms version that allows sharing. It is open for a raffle only if its sponsor accepted that terms version. It is checked when entries open, on every release and on every read.
+- **The sharing gate** (`raffleSharing` and `raffleRetentionDays` in `apps/web/src/server/sponsor-policy.ts`; `raffleSharing` is null): an approved raffle notice and recipient policy as one version, where entrants read it, the retention period, and the raffle terms version that allows sharing. It is open for a raffle only if its sponsor accepted that terms version. It is checked when entries open, on every release and on every read.
 - **Per raffle:** when opening entries with the gate open, the board may give the purpose entrants read and the sponsor's privacy notice. Both notices and the purpose are frozen with the policy version. Changing the approved version or operator notice URL pauses releases and reads. An entry records whether the displayed notice was accepted or declined; a raffle opened without them never asks anyone.
 - **The box** on the entry form is unticked, names the sponsor and the purpose, and links the sponsor's privacy notice and our raffle notice. It is separate from the rules box. A choice made there counts only once the entrant confirms the email; one made from the entrant's own link counts at once (the link proves the address).
 - **Withdrawal** works from the entrant's own link, without an account, at any time, even with sharing switched off. It stops any later share; a new choice afterwards is a new record.
 - **Release:** the board previews the entrants whose permission counts now, selects rows, picks one confirmed sponsor contact, the fields (name, email) and 1 to 30 days, and confirms with a tick. The share is the selection narrowed to valid permission at that moment: the board narrows, never widens. Each release is logged with the recipient, purpose, fields, entry ids and expiry.
 - **Access:** only the named contact, signed in, until expiry, while the gate is open. Every read is narrowed again to permission valid at that moment, so a withdrawal before access removes the row, and records exactly which entry references that recipient received. Withdrawal creates an outstanding deletion or suppression request against each delivery. Recipients see these requests in their account after expiry or when sharing is off. The board can see which requests the recipient acknowledged. One sponsor can never read another's share. Releases can be withdrawn by the board.
 - **Copies cannot be recalled.** The sponsor page says so; the recipient policy says what the sponsor must delete or stop using after a withdrawal.
-- **Retention.** At opening, the raffle freezes the approved number of days when the owner configures both `RAFFLE_RETENTION_DAYS` and `RAFFLE_RETENTION_ANCHOR=fulfilled_or_cancelled`. Fulfilment or cancellation starts that clock. The daily job or the board can erase expired entrant records independently of sharing. Erasure removes contact information, management access, outstanding mail and private delivery notes. Draws, pseudonymous delivery references and deletion acknowledgements remain. Existing raffles without a frozen schedule require an owner decision.
+- **Retention.** At opening, the raffle freezes the approved number of days (`raffleRetentionDays` in `apps/web/src/server/sponsor-policy.ts`, 90). Fulfilment or cancellation starts that clock. The daily job or the board can erase expired entrant records independently of sharing. Erasure removes contact information, management access, outstanding mail and private delivery notes. Draws, pseudonymous delivery references and deletion acknowledgements remain. Existing raffles without a frozen schedule require an owner decision.
 
 ## Slack and data
 
@@ -109,7 +109,7 @@ Open for the owner: the reply window and redraw timing, whether the winner must 
 ## Related concepts
 
 - [Sponsorship](/domains/sponsorship/overview.md), [Processing fees](/domains/sponsorship/fees.md), [Sponsorship payments and API](/domains/sponsorship/api.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)
-- [Stripe](/systems/stripe.md), [Environment variables](/systems/operations/environment.md)
+- [Stripe](/systems/stripe.md)
 
 ## Payment review and holds
 

@@ -490,7 +490,7 @@ const formOf = (p?: PartnerView): Form => ({
   description: p?.description ?? '',
   blurb: p?.blurb ?? '',
   allowReferrer: p?.allowReferrer ?? false,
-  venueNames: p?.venueNames.join(', ') ?? '',
+  venueNames: p?.venueNames.join('\n') ?? '',
   supportedEvents: p?.supportedEvents.map((s) => `${s.event}: ${s.role}`).join('\n') ?? '',
 });
 const split = (v: string, by: RegExp) =>
@@ -501,7 +501,7 @@ const split = (v: string, by: RegExp) =>
 const payload = ({ id: _id, ...f }: Form) => ({
   ...f,
   tier: f.tier || null,
-  venueNames: split(f.venueNames, /,/),
+  venueNames: split(f.venueNames, /\n/),
   supportedEvents: split(f.supportedEvents, /\n/).map((line) => {
     const [event, ...role] = line.split(':');
     return { event: event!.trim(), role: role.join(':').trim() };
@@ -626,10 +626,10 @@ function Fields({
         </>
       )}
       {f.kinds.includes('venue') && (
-        <TextField
+        <TextArea
           label={optional('Names in meetup locations')}
-          name="venueNames"
-          hint="Separated by commas. A meetup whose location has one of these names lists them as its host."
+          rows={3}
+          hint="One per line. A meetup whose location has one of these names lists them as its host."
           value={f.venueNames}
           invalid={!!err('venueNames')}
           error={err('venueNames')}

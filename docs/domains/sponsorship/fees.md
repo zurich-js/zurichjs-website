@@ -23,7 +23,7 @@ For each offer the board sends, it chooses **ZurichJS covers the fees** (the def
 | A card tariff                | `/admin/sponsors` › Processing fees › Add a tariff: a version, the rate per card payment and the fixed fee. Tariffs are never edited |
 | An approved surcharge policy | `surcharge` in `apps/web/src/server/sponsor-policy.ts`: a version the owner approved, or null                                        |
 
-The code ships no tariff, and `surcharge` is null: Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees ([Mastercard's notice](https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf), as of that notice). Turning the gate on is a reviewed change to that file.
+The code ships no tariff, and `surcharge` is null: Mastercard’s notice of 2017 forbids card surcharges by merchants in Switzerland, so ZurichJS covers the fees ([Mastercard's notice](https://www.mastercard.ch/content/dam/public/mastercardcom/eu/ch/images/geschaeftskunden/haendler/AN%201156-merchant_surcharging_prohibition_in_switzerland_reminder_28-9-2017.pdf)). Turning the gate on is a reviewed change to that file.
 
 ## Quotes
 

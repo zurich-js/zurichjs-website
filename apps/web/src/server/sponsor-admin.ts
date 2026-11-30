@@ -17,12 +17,17 @@
  */
 import {
   DuplicateContact,
+  DuplicatePartner,
+  PARTNER_ID,
   isCycle,
   isRunning,
   isTier,
+  partnerIdFor,
+  samePartnerName,
   type FeeStore,
   type Contact,
   type NewSponsor,
+  type PartnerStore,
   type Sponsor,
   type SponsorMeetup,
   type SponsorStore,
@@ -36,7 +41,7 @@ import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { afterLastMeetup, emailSponsor, meetupLabel, note, planLabel, slackText, sponsorFee, sponsorStore, who, zurichDay } from './sponsor.ts';
-import { isDate, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, PAID_OVER, STARTS_LATER, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
@@ -115,6 +120,10 @@ export interface NewSponsorInput {
   startedAt: string | null;
   paidUntil: string | null;
   notes: string | null;
+  /** Their partner record: an existing id, 'new' (made from the company), or none. */
+  partner: { id: string } | 'new' | null;
+  /** The board means it: a second sponsorship for a partner with one that has not ended. */
+  another: boolean;
   /** Our words in the email. */
   message: string | null;
   sendEmail: boolean;
@@ -122,7 +131,7 @@ export interface NewSponsorInput {
 
 export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponsorInput> {
   const mode = body.mode === 'import' ? 'import' : body.mode === 'invite' || body.mode === undefined ? 'invite' : null;
-  if (!mode) return no('Choose invite or import.', 'mode');
+  if (!mode) return no('Say how they pay.', 'mode');
   const details = parseDetails(body, true);
   if (!details.ok) return details;
   const name = text(body.contactName, 200);
@@ -137,21 +146,25 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
   const price = parsePrice(body.pricePerMeetup);
   if (!price.ok) return price;
   if (!once && price.value !== null) return no('A custom price is only for one-time sponsorships.', 'pricePerMeetup');
-  const startedAt = body.startedAt ? (isDate(body.startedAt) ? body.startedAt : null) : null;
-  const paidUntil = body.paidUntil ? (isDate(body.paidUntil) ? body.paidUntil : null) : null;
-  if (body.startedAt && !startedAt) return no('Give the date as YYYY-MM-DD.', 'startedAt');
-  if (body.paidUntil && !paidUntil) return no('Give the date as YYYY-MM-DD.', 'paidUntil');
-  if (mode === 'import' && !startedAt) return no('Say when the sponsorship started.', 'startedAt');
-  if (mode === 'import' && !once && !paidUntil) return no('Say until when it is paid (the first day not paid for).', 'paidUntil');
-  if (startedAt && paidUntil && paidUntil <= startedAt) return no('Paid until must be after the start.', 'paidUntil');
+  const startedAt = isRealDay(body.startedAt) ? body.startedAt : null;
+  const paidUntil = isRealDay(body.paidUntil) ? body.paidUntil : null;
+  if (body.startedAt && !startedAt) return no(CHECK_DAY, 'startedAt');
+  if (body.paidUntil && !paidUntil) return no(CHECK_DAY, 'paidUntil');
+  if (mode === 'import' && !startedAt) return no('Add the day it started.', 'startedAt');
+  if (mode === 'import' && !once && !paidUntil) return no('Add the last day they paid for.', 'paidUntil');
+  if (startedAt && paidUntil && paidUntil <= startedAt) return no(PAID_BEFORE_START, 'paidUntil');
   const notes = text(body.notes, 4000);
   if (notes === false) return no('Keep the notes under 4000 characters, without < or >.', 'notes');
   const message = text(body.message, 2000);
   if (message === false) return no('Keep the message under 2000 characters, without < or >.', 'message');
+  const partnerId = typeof body.partnerId === 'string' ? body.partnerId.trim() : '';
+  if (body.newPartner !== true && body.partnerId && !PARTNER_ID.test(partnerId)) return no('Choose a partner.', 'partnerId');
   return {
     ok: true,
     value: {
       mode,
+      another: body.another === true,
+      partner: body.newPartner === true ? 'new' : partnerId ? { id: partnerId } : null,
       details: {
         companyName: details.value.companyName!,
         legalName: details.value.legalName ?? null,
@@ -207,6 +220,52 @@ export async function sendInvitation(
 }
 
 /**
+ * The partner record a new sponsorship links to. A record made here has no kind, so the site does
+ * not list it until a sponsorship linked to it runs. A retry after a failure uses the same record,
+ * and a company that already has another record is refused, so it never gets a second one.
+ */
+async function linkedPartner(input: NewSponsorInput, partners: () => PartnerStore): Promise<string | null> {
+  if (!input.partner) return null;
+  if (input.partner !== 'new') {
+    if (!(await partners().get(input.partner.id))) throw new SponsorshipError('This partner does not exist. Choose another.', 400, 'partnerId');
+    return input.partner.id;
+  }
+  // An id taken now would make the seed skip that partner's logo and details.
+  const known = await partners().list();
+  if (known.length === 0) throw new SponsorshipError('There are no partners to add to yet. Choose their partner later, under Details.', 400, 'partnerId');
+  const same = known.filter((p) => samePartnerName(p.name, input.details.companyName));
+  const made = same.find((p) => p.kinds.length === 0);
+  if (same.length === 1 && made) return made.id;
+  if (same.length) throw new SponsorshipError(`${same[0]!.name} is already a partner. Choose it from the list.`, 400, 'partnerId');
+  const id = partnerIdFor(input.details.companyName);
+  if (!PARTNER_ID.test(id)) throw new SponsorshipError('Add this company under Partners first: its name needs letters from A to Z or numbers.', 400, 'partnerId');
+  try {
+    await partners().create({
+      id,
+      name: input.details.companyName,
+      url: input.details.website,
+      kinds: [],
+      tier: null,
+      current: false,
+      delisted: false,
+      description: null,
+      blurb: null,
+      allowReferrer: false,
+      logoBackground: null,
+      logoKnockout: false,
+      venueNames: [],
+      supportedEvents: [],
+    });
+  } catch (cause) {
+    if (!(cause instanceof DuplicatePartner)) throw cause;
+    const had = await partners().get(id);
+    if (had?.kinds.length !== 0 || !samePartnerName(had.name, input.details.companyName))
+      throw new SponsorshipError(`${had?.name ?? input.details.companyName} is already a partner with a name like this. Choose it from the list.`, 400, 'partnerId');
+  }
+  return id;
+}
+
+/**
  * Invites or imports a sponsor. The sponsor, its contact, its meetups and its starting status are
  * one store write, so a failure leaves nothing behind and the same form can be sent again. The
  * email and the Slack note come after it and never turn a saved sponsor into an error.
@@ -215,7 +274,8 @@ export async function createSponsor(
   input: NewSponsorInput,
   deps: LifecycleDeps,
   upcoming: () => Promise<Meetup[]>,
-): Promise<{ result: 'created'; sponsor: Sponsor; contact: Contact; emailed: number } | { result: 'exists'; contact: Contact }> {
+  partners: () => PartnerStore,
+): Promise<{ result: 'created'; sponsor: Sponsor; contact: Contact; emailed: number } | { result: 'exists'; contact: Contact } | { result: 'open'; sponsor: Sponsor }> {
   const { store } = deps;
   const existing = await store.contactByEmail(input.contact.email);
   // A colleague-added contact nobody accepted does not block the board: it moves to the new sponsor.
@@ -223,6 +283,14 @@ export async function createSponsor(
   if (existing && !claimable) return { result: 'exists', contact: existing };
   const meetups = input.cycle === 'once' ? await resolveMeetups(input.eventIds, upcoming) : [];
   const imported = input.mode === 'import';
+  const today = zurichDay(deps.now?.() ?? new Date());
+  const paidUntil = imported ? (input.cycle === 'once' ? afterLastMeetup(meetups) : input.paidUntil) : null;
+  if (imported && input.startedAt && input.startedAt > today) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
+  // One that is over never ran here: it is a past sponsor (addPastSponsor). One saved while it ran was found above, by its contact.
+  if (paidUntil && paidUntil <= today) throw new SponsorshipError(PAID_OVER, 400, input.cycle === 'once' ? 'eventIds' : 'paidUntil');
+  const partnerId = await linkedPartner(input, partners);
+  const open = partnerId && !input.another ? (await store.search({ limit: 5000 })).find((s) => s.partnerId === partnerId && s.status !== 'ended') : undefined;
+  if (open) return { result: 'open', sponsor: open };
   let created: { sponsor: Sponsor; contact: Contact };
   try {
     created = await store.create(
@@ -234,13 +302,13 @@ export async function createSponsor(
         status: imported ? 'active' : 'pending',
         source: imported ? 'imported' : 'invited',
         startedAt: imported ? input.startedAt : null,
-        paidUntil: imported ? (input.cycle === 'once' ? afterLastMeetup(meetups) : input.paidUntil) : null,
+        paidUntil,
         pricePerMeetup: input.pricePerMeetup,
         notes: input.notes,
       },
       { email: input.contact.email, name: input.contact.name, role: 'primary', addedBy: 'board' },
       BOARD,
-      { meetups, claimUnconfirmed: claimable },
+      { meetups, claimUnconfirmed: claimable, partnerId },
     );
   } catch (cause) {
     if (cause instanceof DuplicateContact) return { result: 'exists', contact: (await store.contactByEmail(input.contact.email))! };
@@ -284,7 +352,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
   invite_waiting: 'Invitation not answered',
   checkout_abandoned: 'Started online, not paid',
   no_partner: 'No logo on the site',
-  new_logo: 'New logo for the partner record',
+  new_logo: 'New logo to check',
   meetup_passed_unpaid: 'Meetup passed, unpaid',
 };
 

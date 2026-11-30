@@ -21,7 +21,7 @@ export const handleRecordPayment = (request: Request, id: string, deps: SponsorA
       const s = await store.get(id);
       if (!s) return fail(404, 'No such sponsor.');
       const body = (await readJsonObject(request)) ?? {};
-      if (!isDate(body.paidUntil)) return fail(400, 'Give the first day not paid for, as YYYY-MM-DD.', { field: 'paidUntil' });
+      if (!isDate(body.paidUntil)) return fail(400, 'Add the last day they paid for.', { field: 'paidUntil' });
       const amount = parsePrice(body.amount);
       if (!amount.ok) return fail(400, 'Give the amount in whole francs, or leave it empty.', { field: 'amount' });
       const reference = text(body.reference, 100);

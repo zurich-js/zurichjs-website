@@ -11,6 +11,7 @@ import {
   ContactRequired,
   DuplicateContact,
   DuplicatePartner,
+  StalePartner,
   NotFound,
   TransitionError,
   postgresPartners,
@@ -44,6 +45,8 @@ const acme: NewSponsor = {
   pricePerMeetup: null,
   notes: 'Met at the conference',
 };
+
+const SPONSOR = acme;
 
 d('sponsorship database', () => {
   const pgdb = db as Pg;
@@ -363,6 +366,32 @@ d('sponsorship database', () => {
     expect(mixedCase.get(bare.id)).toEqual(summaries.get(bare.id));
   });
 
+  it('says which of many sponsorships ever ran in one query, as their own events do', async () => {
+    const add = async (n: number, path: ('active' | 'pending')[], reason: 'withdrawn' | 'completed') => {
+      const { sponsor: s } = await store.create({ ...acme, companyName: `Ran ${n}` }, { email: `ran-${n}@x.ch`, name: 'R', role: 'primary' }, board);
+      for (const to of path) {
+        if (to === 'pending') await store.transition(s.id, { to: 'ended', actor: board, reason: 'completed' });
+        await store.transition(s.id, { to, actor: board });
+      }
+      await store.transition(s.id, { to: 'ended', actor: board, reason });
+      return s.id;
+    };
+    const { sponsor: imported } = await store.create({ ...acme, companyName: 'Ran import', status: 'active' }, { email: 'ran-import@x.ch', name: 'R', role: 'primary' }, board);
+    const ids = [await add(1, ['active'], 'completed'), await add(2, [], 'withdrawn'), await add(3, ['active', 'pending'], 'withdrawn'), imported.id];
+    let queries = 0;
+    const counted = postgresStore({ query: (text, params) => (queries++, pool.query(text, params)) });
+    const ran = await counted.everRan([...ids, 'not-a-uuid']);
+    expect(queries).toBe(1);
+    const each = await Promise.all(ids.map(async (id) => (await store.events(id)).some((e) => e.toStatus === 'active')));
+    expect(each).toEqual([true, false, true, true]);
+    expect(ids.map((id) => ran.has(id))).toEqual(each);
+    expect(ran.has('not-a-uuid')).toBe(false);
+    expect(await counted.everRan([ids[0]!.toUpperCase()])).toEqual(new Set([ids[0]!.toUpperCase()]));
+    // Nothing to ask about: no query.
+    expect(await counted.everRan(['not-a-uuid'])).toEqual(new Set());
+    expect(queries).toBe(2);
+  });
+
   it('handles each Stripe event once, separately from memberships', async () => {
     expect(await store.stripeEventSeen('evt_9')).toBe(false);
     await store.markStripeEvent('evt_9', 'invoice.paid');
@@ -386,10 +415,19 @@ d('sponsorship database', () => {
       allowReferrer: false,
       logoBackground: '#635bff',
       logoKnockout: false,
+      venueNames: [],
+      supportedEvents: [],
     };
     expect(await partners.create(acme)).toMatchObject({ id: 'acme', kinds: ['sponsor', 'venue'], logoBackground: '#635bff' });
     await expect(partners.create(acme)).rejects.toBeInstanceOf(DuplicatePartner);
     expect(await partners.update('acme', { current: false, tier: null, logoBackground: null })).toMatchObject({ current: false, tier: null, logoBackground: null, name: 'Acme' });
+
+    // A save of what was read before another save is refused; a logo does not count as one.
+    const seen = (await partners.get('acme'))!.updatedAt;
+    const saved = await partners.update('acme', { description: 'One' }, seen);
+    expect(saved.updatedAt > seen).toBe(true);
+    await expect(partners.update('acme', { description: 'Two' }, seen)).rejects.toBeInstanceOf(StalePartner);
+    await expect(partners.update('nobody', { description: 'Two' }, seen)).rejects.toThrow('No partner');
 
     const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>');
     const first = await partners.setLogo('acme', 'colour', { contentType: 'image/svg+xml', filename: 'acme.svg', data: svg, ratio: 2, opaque: false });
@@ -404,6 +442,17 @@ d('sponsorship database', () => {
     expect(got.logos.mono?.filename).toBe('acme-black.svg');
     expect((await partners.logoFiles()).map((l) => l.variant).sort()).toEqual(['colour', 'mono']);
     expect((await partners.list()).map((p) => p.id)).toEqual(['acme']);
+
+    const events = [{ event: 'sep-2026', role: 'venue' as const }];
+    await partners.update('acme', { description: null }, saved.updatedAt);
+    await partners.update('acme', { venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
+    expect(await partners.get('acme')).toMatchObject({ venueNames: ['Acme Labs', 'Acme'], supportedEvents: events });
+
+    // A sponsorship can only be linked to a partner that exists.
+    const linked = (partnerId: string, email: string) =>
+      postgresStore(pool).create({ ...SPONSOR, companyName: 'Linked' }, { email, name: 'L', role: 'primary' }, board, { partnerId });
+    expect((await linked('acme', 'linked@acme.ch')).sponsor.partnerId).toBe('acme');
+    await expect(linked('nobody', 'other@acme.ch')).rejects.toThrow('sponsors_partner_fkey');
 
     await partners.removeLogo('acme', 'mono');
     expect((await partners.get('acme'))!.logos.mono).toBeUndefined();

@@ -19,6 +19,10 @@ export const UNREACHABLE = 'We couldn’t reach the site. Check your connection 
 const UNREACHABLE_WRITE = 'We couldn’t reach the site, so we don’t know whether this was saved. Reload the page to check before you try again.';
 export const UNKNOWN_WRITE = 'The site did not confirm this, so we don’t know whether it was saved. Reload the page to check before you try again.';
 
+/** The site did not say whether a write was saved. */
+export const isUnknown = (status: number, body: { error?: string; outcome?: string }) => status === 0 || body.outcome === 'unknown' || body.error === UNKNOWN_WRITE;
+export const ADD_AGAIN = 'We don’t know if this worked. Try again: nobody is added twice.';
+
 export async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; body: ApiBody<T> }> {
   const json = !(init?.body instanceof FormData);
   const read = !init?.method || init.method === 'GET';

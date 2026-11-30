@@ -10,7 +10,7 @@
 import { RaffleRuleError, eligibility } from '@zurichjs/raffle';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../server/http.ts';
-import { RAFFLES_OFF, assertEligible, raffleStore, raffleView, termsGate } from '../../../../server/raffle.ts';
+import { RAFFLES_OFF, assertEligible, parsePrize, raffleStore, raffleView, termsGate } from '../../../../server/raffle.ts';
 import { note, slackText, zurichDay } from '../../../../server/sponsor.ts';
 import { feeStore } from '../../../../server/sponsor-fees.ts';
 import { upcomingMeetups } from '../../../../server/sponsor-meetups.ts';
@@ -63,12 +63,9 @@ export const handleRaffles = (request: Request, deps: SponsorRouteDeps = {}) =>
       if (!s.rafflesEnabled) throw new RaffleRuleError(RAFFLES_OFF, 'not_eligible');
       assertEligible(s, now);
       const body = (await readJsonObject(request)) ?? {};
-      const prize = typeof body.prize === 'string' ? body.prize.replace(/\s+/g, ' ').trim() : '';
-      if (prize.length < 2 || prize.length > 200) return fail(400, 'Say what the prize is, in up to 200 characters.', { field: 'prize' });
-      const quantity = typeof body.quantity === 'number' ? body.quantity : Number(body.quantity);
-      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) return fail(400, 'Choose how many prizes, from 1 to 50.', { field: 'quantity' });
-      const fulfilment = body.fulfilment === 'in_kind' ? 'in_kind' : body.fulfilment === 'zurichjs' ? 'zurichjs' : null;
-      if (!fulfilment) return fail(400, 'Say who gets the prize: ZurichJS buys it, or you send it.', { field: 'fulfilment' });
+      const parsed = parsePrize(body);
+      if (!parsed.ok) return fail(400, parsed.error, { field: parsed.field });
+      const { prize, quantity, fulfilment } = parsed.value;
       const budget = fulfilment === 'in_kind' ? 0 : Number(body.budgetChf);
       if (fulfilment === 'zurichjs' && (!Number.isInteger(budget) || budget < 1 || budget > 10_000))
         return fail(400, 'Give a budget in whole francs, from 1 to 10’000.', { field: 'budgetChf' });

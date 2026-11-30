@@ -73,7 +73,7 @@ async function refusal(s: Sponsor, store: SponsorStore): Promise<Response | null
   return null;
 }
 
-const previewView = (
+export const previewView = (
   f: { baseMinor: number; surchargeMinor: number; totalMinor: number; feeChoice: FeeChoice; tariffVersion: string | null; policyVersion: string | null },
   purpose: string,
   estimate: { tariffVersion: string; feeMinor: number; netMinor: number } | null,

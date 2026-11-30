@@ -24,6 +24,7 @@ import {
 } from '@zurichjs/raffle';
 import type { FeeStore } from '@zurichjs/sponsorship';
 import { chfMinor, type Quote, type QuotePayment, type SponsorStore, type Sponsor } from '@zurichjs/sponsorship';
+import type { Parsed } from './sponsor-input.ts';
 import { deactivateLink } from './sponsor-stripe.ts';
 import { sanityMeetups, type LiveLookup } from './sponsor-coverage.ts';
 import { longDate } from './dates.ts';
@@ -151,7 +152,20 @@ export function assertEligible(s: Sponsor, now: Date = new Date()): void {
   if (!e.ok) throw new RaffleRuleError(e.reason, 'not_eligible');
 }
 
+/** The prize as the sponsor proposes it or the board adds it. */
+export function parsePrize(body: Record<string, unknown>): Parsed<Pick<Raffle, 'prize' | 'quantity' | 'fulfilment'>> {
+  const prize = typeof body.prize === 'string' ? body.prize.replace(/\s+/g, ' ').trim() : '';
+  if (prize.length < 2 || prize.length > 200) return { ok: false, error: 'Say what the prize is, in up to 200 characters.', field: 'prize' };
+  const quantity = typeof body.quantity === 'number' ? body.quantity : Number(body.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) return { ok: false, error: 'Choose how many prizes, from 1 to 50.', field: 'quantity' };
+  const fulfilment = body.fulfilment;
+  if (fulfilment !== 'in_kind' && fulfilment !== 'zurichjs') return { ok: false, error: 'Say who gets the prize.', field: 'fulfilment' };
+  return { ok: true, value: { prize, quantity, fulfilment } };
+}
+
 export const STAGE_LABEL: Record<Raffle['stage'], string> = {
+  draft: 'Draft',
+  discarded: 'Draft discarded',
   proposed: 'Proposed, waiting for the board',
   offered: 'Offered, waiting for you',
   ready: 'Ready',
@@ -239,6 +253,8 @@ export const adminRaffleView = (
       review: p.reason,
     })),
   sponsorId: r.sponsorId,
+  /** Added by the board, with the amount and who pays Stripe's fee as it chose them; null for a sponsor's proposal. */
+  added: r.requestId ? { amountChf: (r.budgetMinor / 100).toFixed(r.budgetMinor % 100 ? 2 : 0), feeChoice: r.feeChoice } : null,
   flags: r.flags,
   amount: r.amountMinor === null ? null : chfMinor(r.amountMinor),
   acceptedAt: r.acceptedAt,

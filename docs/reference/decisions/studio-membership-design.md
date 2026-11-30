@@ -238,4 +238,4 @@ None.
 
 - The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
 - Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
-- Card surcharges and prorated surcharges stay off: Mastercard and Visa rules forbid card surcharges by merchants in Switzerland, so ZurichJS covers the fees.
+- Card surcharges and prorated surcharges stay off: Mastercard’s notice of 2017 forbids card surcharges by merchants in Switzerland, so ZurichJS covers the fees.

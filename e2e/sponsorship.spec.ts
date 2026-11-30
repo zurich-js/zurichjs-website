@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { SPONSOR_POLICY } from '../apps/web/src/server/sponsor-policy.ts';
 import { AGREEMENT } from '../packages/sponsorship/src/agreement.ts';
 import { CYCLES, TIERS, feeLabel } from '../packages/sponsorship/src/tiers.ts';
 
@@ -528,6 +529,48 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await expect(panel).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Community Friend');
     await expect(page).toHaveURL(new RegExp(ACCOUNT + '$'));
+  });
+
+  test('a raffle offer links the raffle terms the sponsor accepts', async ({ page }) => {
+    await mockMe(page, () => ({ ...me(sponsor()), rafflesShown: true }));
+    const terms = { open: true, ...SPONSOR_POLICY.raffleTerms };
+    await page.route('**/api/sponsorship/raffles', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          eligible: true,
+          reason: null,
+          terms,
+          raffles: [
+            {
+              id: 'r-1',
+              eventTitle: 'ZurichJS Meetup December',
+              eventDateLabel: '9th December 2026',
+              prize: 'Mechanical keyboard',
+              quantity: 1,
+              fulfilment: 'zurichjs',
+              stage: 'offered',
+              stageLabel: 'Offered, waiting for you',
+              funding: 'unpaid',
+              termsVersion: terms.version,
+              accepted: false,
+              quote: { id: 'q-1', base: 'CHF 500.00', surcharge: null, total: 'CHF 500.00' },
+              payUrl: null,
+              reason: null,
+              entries: null,
+              shares: [],
+              deletionTasks: [],
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(ACCOUNT);
+    const offer = page.locator('#raffle-r-1');
+    await expect(offer.getByRole('link', { name: 'raffle terms' })).toHaveAttribute('href', terms.url);
+    await expect(offer.getByText('(version 2026-11-30)')).toBeVisible();
+    await expect(offer.getByRole('button', { name: 'Accept the offer' })).toBeDisabled();
+    expect(await axe(page)).toEqual([]);
   });
 
   test('retrying the raffle meetup list preserves the proposal', async ({ page }) => {
@@ -1585,6 +1628,36 @@ test('the sponsorship agreement: one h1, every tier with the fees of the fees mo
   await expect(tiers.filter({ hasText: 'Community Champion' })).toContainText('CHF 750 a month, CHF 2’100 a quarter, CHF 7’500 a year, CHF 1’000 for one meetup.');
 });
 
+const RAFFLE_PAGES = [
+  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'The total in the offer is what the sponsor pays'],
+  [
+    'Raffle rules',
+    SPONSOR_POLICY.raffleRules.url,
+    ['privacy policy', '/policies/privacy-policy#raffle-entries'],
+    '90 days after the prize is delivered or the raffle is cancelled',
+  ],
+] as const;
+for (const [title, url, [linkText, href], text] of RAFFLE_PAGES)
+  test(`${title}: one h1, the approved version, not indexed, no horizontal scroll, no axe violations`, async ({ page }) => {
+    const path = new URL(url).pathname;
+    expect((await page.goto(path))?.status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', url);
+    await expect(page.getByText('Version of 30th November 2026.')).toBeVisible();
+    const main = page.getByRole('main');
+    await expect(main).toContainText(text);
+    await expect(main.locator(`a[href="${href}"]`)).toHaveText(new RegExp(`^${linkText}$`, 'i'));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(await axe(page)).toEqual([]);
+  });
+
+test('the privacy policy covers raffle entries, where the raffle rules link to it', async ({ page }) => {
+  await page.goto('/policies/privacy-policy#raffle-entries');
+  await expect(page.getByRole('heading', { name: 'Raffle Entries', exact: true })).toBeInViewport();
+  expect(await axe(page)).toEqual([]);
+});
+
 test('a raffle entry page: entering needs a name, an email and the rules; the answer never says whether the email entered before; no axe violations', async ({ page }) => {
   const sent: Record<string, unknown>[] = [];
   await page.route('**/api/raffle/info?*', (route) =>
@@ -1600,7 +1673,7 @@ test('a raffle entry page: entering needs a name, an email and the rules; the an
           sponsorName: 'Acme AG',
           state: 'open',
           closesAt: '2026-12-09T19:30:00.000Z',
-          rulesUrl: 'https://zurichjs.com/raffle-rules',
+          rulesUrl: SPONSOR_POLICY.raffleRules.url,
           winningCodes: [],
         },
       },
@@ -1613,6 +1686,7 @@ test('a raffle entry page: entering needs a name, an email and the rules; the an
   await page.goto('/raffle?r=r-1');
   await expect(page.getByRole('heading', { name: 'Mechanical keyboard' })).toBeVisible();
   await expect(page.getByText('Raffle supported by Acme AG.')).toBeVisible();
+  await expect(page.locator(`a[href="${SPONSOR_POLICY.raffleRules.url}"]`)).toHaveText(['Raffle rules', 'raffle rules']);
   const submit = page.getByRole('button', { name: 'Enter', exact: true });
   await submit.click();
   await expect(page.getByText('Accept the raffle rules to enter.', { exact: true })).toBeVisible();

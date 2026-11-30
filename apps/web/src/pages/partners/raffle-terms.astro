@@ -1,0 +1,58 @@
+---
+/**
+ * The raffle terms (SPONSOR_POLICY.raffleTerms): what a sponsor accepts with a raffle offer on
+ * /partners/account. Legal wording is owner-only: any change needs the owner and a new version there.
+ */
+import PageOpening from '@zurichjs/design/components/PageOpening.astro';
+import LegalSections, { type LegalSection } from '~/components/LegalSections.astro';
+import BaseLayout from '~/layouts/BaseLayout.astro';
+import { SITE } from '~/lib/content';
+import { longDate } from '~/server/dates';
+import { SPONSOR_POLICY } from '~/server/sponsor-policy';
+
+const SECTIONS: LegalSection[] = [
+  [
+    'The raffle add-on',
+    [
+      'A raffle add-on is optional, and the sponsor pays for it separately from the sponsorship. The sponsor proposes a prize for an upcoming meetup. ZurichJS sends an offer that confirms the meetup and the amount.',
+      ['The ', ['sponsorship agreement', '/partners/agreement'], ' stays in force.'],
+    ],
+  ],
+  [
+    'The amount',
+    [
+      'The total in the offer is what the sponsor pays. It covers the prize, its delivery and, if the offer says so, the payment processing fee. A sponsor that sends the prize itself pays nothing.',
+      'If ZurichJS spends more or less than the total, it agrees with the sponsor what happens to the difference.',
+    ],
+  ],
+  [
+    'Running the raffle',
+    [
+      [
+        'ZurichJS runs the raffle. It buys the prize with the sponsor’s payment or receives the prize the sponsor sends, and delivers it to the winner. It publishes the ',
+        ['raffle rules', '/raffle/rules'],
+        ' before entries open. It draws the winner at random and contacts the winner.',
+      ],
+      'Entry is free. Nobody has to agree to marketing to enter.',
+    ],
+  ],
+  ['Entrant data', ['The sponsor receives no names or emails of entrants.']],
+  [
+    'If the raffle cannot go ahead',
+    ['If the meetup is cancelled or the raffle cannot go ahead, ZurichJS and the sponsor agree on a new date or a refund of the money not spent.'],
+  ],
+];
+---
+
+<BaseLayout title="Raffle terms" description="The terms for a sponsor's raffle at a ZurichJS meetup." noindex>
+  <PageOpening slot="opening" title="Raffle terms" sub={`For sponsors adding a raffle to a meetup. Version of ${longDate(SPONSOR_POLICY.raffleTerms.version)}.`} />
+  <div class="px-gut py-section">
+    <div class="max-w-reading flex flex-col gap-9">
+      <LegalSections sections={SECTIONS} />
+      <p class="m-0 text-body text-ink-2">
+        Questions? <a href={`mailto:${SITE.email}`} class="font-bold text-black">{SITE.email}</a> · <a href="/policies/privacy-policy" class="font-bold text-black">Privacy policy</a> ·{' '}
+        <a href="/partners/account" class="font-bold text-black">Your sponsorship</a>
+      </p>
+    </div>
+  </div>
+</BaseLayout>

@@ -238,6 +238,7 @@ None.
 
 - The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
 - Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
+- The privacy policy covers raffle entries, and winners are normally drawn in person at the meetup.
 - Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it. ZurichJS charges no surcharge of its own. An immediate upgrade prorates the passed-on fee with the base.
 
 ## The sponsor account opens with its status (owner, 30th November 2026)

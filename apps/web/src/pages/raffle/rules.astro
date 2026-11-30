@@ -1,0 +1,55 @@
+---
+/**
+ * The raffle rules (SPONSOR_POLICY.raffleRules): what an entrant accepts on /raffle. Legal wording is
+ * owner-only: any change needs the owner and a new version there.
+ */
+import PageOpening from '@zurichjs/design/components/PageOpening.astro';
+import LegalSections, { type LegalSection } from '~/components/LegalSections.astro';
+import BaseLayout from '~/layouts/BaseLayout.astro';
+import { SITE } from '~/lib/content';
+import { longDate } from '~/server/dates';
+import { SPONSOR_POLICY } from '~/server/sponsor-policy';
+
+const { raffleRules, raffleRetentionDays } = SPONSOR_POLICY;
+
+const SECTIONS: LegalSection[] = [
+  [
+    'Entering',
+    [
+      'Entry is free and open to anyone. You do not need to buy anything or create an account.',
+      'Enter with a name or nickname and an email before the closing time on the entry page. Each email can enter once.',
+    ],
+  ],
+  [
+    'The draw',
+    [
+      'After entries close, we draw the winner at random from all entries. The entry page shows the winning claim code, never a name or email.',
+      'We normally draw the winner in person at the meetup named on the entry page. We also email the winner. A winner who is at the meetup can receive the prize there. Any other winner has 14 days from the email to reply. After that we draw again, without that winner.',
+    ],
+  ],
+  ['The prize', ['The sponsor named on the entry page pays for the prize or provides it. The prize cannot be exchanged for cash.']],
+  [
+    'Your data',
+    [
+      'We use your name or nickname and your email only to run the raffle. We send you your claim code and your own link, draw the winner, and contact you if you win. The sponsor receives no names or emails of entrants.',
+      [
+        `We delete your name and email ${raffleRetentionDays} days after the prize is delivered or the raffle is cancelled. The draw records we keep contain no name or email. The `,
+        ['privacy policy', '/policies/privacy-policy#raffle-entries'],
+        ' has the details.',
+      ],
+    ],
+  ],
+];
+---
+
+<BaseLayout title="Raffle rules" description="The rules for entering a raffle at a ZurichJS meetup." noindex>
+  <PageOpening slot="opening" title="Raffle rules" sub={`For everyone who enters a ZurichJS raffle. Version of ${longDate(raffleRules.version)}.`} />
+  <div class="px-gut py-section">
+    <div class="max-w-reading flex flex-col gap-9">
+      <LegalSections sections={SECTIONS} />
+      <p class="m-0 text-body text-ink-2">
+        Questions? <a href={`mailto:${SITE.email}`} class="font-bold text-black">{SITE.email}</a> · <a href="/policies/privacy-policy" class="font-bold text-black">Privacy policy</a>
+      </p>
+    </div>
+  </div>
+</BaseLayout>

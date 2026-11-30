@@ -8,7 +8,7 @@ timestamp: '2026-11-30T00:00:00Z'
 
 # Sponsorship frontend
 
-Pages: `apps/web/src/pages/partners/account.astro`, `apps/web/src/pages/partners/agreement.astro`, `apps/web/src/pages/admin/sponsors.astro`, `apps/web/src/pages/admin/partners.astro`. Islands: `apps/web/src/components/islands/SponsorAccount.tsx` with `apps/web/src/components/islands/sponsor-account`, `apps/web/src/components/islands/SponsorsAdmin.tsx` and `apps/web/src/components/islands/sponsors-admin`. Rules: [Sponsorship](/domains/sponsorship/overview.md); endpoints: [Sponsorship payments and API](/domains/sponsorship/api.md).
+Pages: `apps/web/src/pages/partners/account.astro`, `apps/web/src/pages/partners/agreement.astro`, `apps/web/src/pages/partners/raffle-terms.astro`, `apps/web/src/pages/raffle/rules.astro`, `apps/web/src/pages/admin/sponsors.astro`, `apps/web/src/pages/admin/partners.astro`. Islands: `apps/web/src/components/islands/SponsorAccount.tsx` with `apps/web/src/components/islands/sponsor-account`, `apps/web/src/components/islands/SponsorsAdmin.tsx` and `apps/web/src/components/islands/sponsors-admin`. Rules: [Sponsorship](/domains/sponsorship/overview.md); endpoints: [Sponsorship payments and API](/domains/sponsorship/api.md).
 
 ## `/partners/account` (noindex)
 
@@ -32,6 +32,10 @@ A static shell with a Preact island; it holds no sponsor data in the HTML. Sign-
 ## `/partners/agreement` (noindex)
 
 The sponsorship agreement, approved by the owner on 18th November 2026 and changed on 30th November 2026 (adding meetups, moving to a recurring sponsorship, the processing fee). Its version is recorded with each signature.
+
+## `/partners/raffle-terms` and `/raffle/rules` (noindex)
+
+`apps/web/src/pages/partners/raffle-terms.astro` is what a sponsor accepts with a raffle offer, and `apps/web/src/pages/raffle/rules.astro` what an entrant accepts. Their versions and URLs are in `apps/web/src/server/sponsor-policy.ts` ([Raffle add-ons](/domains/sponsorship/raffles.md)). The account page links the terms next to the box that accepts them, and the entry page and the entry emails link the rules.
 
 ## `/raffle` and `/raffle/manage` (noindex)
 

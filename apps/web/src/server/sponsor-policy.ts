@@ -17,16 +17,16 @@ export interface SponsorPolicy {
   readonly feeProration: { readonly version: string } | null;
 }
 
-export const SPONSOR_POLICY: SponsorPolicy = {
-  // Not approved yet: raffles stay proposals.
-  raffleTerms: null,
-  // Not approved yet: entries cannot open.
-  raffleRules: null,
+export const SPONSOR_POLICY = {
+  // The page is /partners/raffle-terms. A change to its text needs the owner and a new version.
+  raffleTerms: { version: '2026-11-30', url: 'https://zurichjs.com/partners/raffle-terms' },
+  // The page is /raffle/rules. A change to its text needs the owner and a new version.
+  raffleRules: { version: '2026-11-30', url: 'https://zurichjs.com/raffle/rules' },
   // The sponsorship agreement says ZurichJS gives sponsors no attendee data.
   raffleSharing: null,
-  // Entries are erased this long after the prize is delivered or the raffle is cancelled.
+  // Entries are erased this long after the prize is delivered or the raffle is cancelled. The privacy policy names the number.
   raffleRetentionDays: 90,
   // Each offer either passes Stripe's fee on to the sponsor or ZurichJS absorbs it (owner, 30th November 2026).
   feePassThrough: { version: '2026-11-30' },
   feeProration: { version: '2026-11-30' },
-};
+} satisfies SponsorPolicy;

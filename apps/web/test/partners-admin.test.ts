@@ -2,7 +2,7 @@
  * Partner records in the admin area and on the site: adding and editing them, their two logo
  * files and hover colour, linking a sponsorship to one, and what a build reads.
  */
-import { memoryPartners, memoryStore, type NewSponsor, type PartnerStore, type SponsorStore } from '@zurichjs/sponsorship';
+import { memoryPartners, memoryStore, type NewPartner, type NewSponsor, type PartnerStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAddPartner, handleAdminPartners } from '../src/pages/api/membership/admin/partners/index.ts';
 import { handleAdminPartner, handleUpdatePartner } from '../src/pages/api/membership/admin/partners/[id]/index.ts';
@@ -66,6 +66,22 @@ describe('partner records', () => {
     return { env, store, partners, logos, now: NOW.getTime(), rebuild: async (reason: string) => void rebuilds.push(reason) };
   };
   const body = async <T>(res: Response | Promise<Response>) => (await (await res).json()) as T & { error?: string; field?: string };
+  const newPartner = (name: string): NewPartner => ({
+    id: name.toLowerCase(),
+    name,
+    url: null,
+    kinds: ['sponsor'],
+    tier: null,
+    current: false,
+    delisted: false,
+    description: null,
+    blurb: null,
+    allowReferrer: false,
+    logoBackground: null,
+    logoKnockout: false,
+    venueNames: [],
+    supportedEvents: [],
+  });
   const add = (over: Record<string, unknown> = {}) => handleAddPartner(post({ name: 'FIN', url: 'https://trust-fin.ch/', kinds: ['sponsor'], ...over }), deps());
 
   beforeEach(() => {
@@ -87,10 +103,56 @@ describe('partner records', () => {
     expect(rebuilds).toEqual(['partner added']);
     const again = await add({ name: 'SAE Institute Zürich' });
     expect(again.status).toBe(409);
-    expect((await body(again)).field).toBe('id');
-    expect((await add({ name: 'Other', id: 'Not An Id' })).status).toBe(400);
+    expect(await body(again)).toMatchObject({ field: 'name', partner: { id: 'sae-institute-zurich', name: 'SAE Institute Zürich' } });
+    for (const name of ['sae institute zurich', 'SAE-Institute Zürich AG', 'SAE Institute Zürich GmbH', 'SAE Institute Zürich S.A.'])
+      expect((await add({ name })).status).toBe(409);
     expect((await add({ name: '' })).status).toBe(400);
     expect((await body<{ partners: PartnerView[] }>(handleAdminPartners(get(), deps()))).partners.map((p) => p.id)).toEqual(['sae-institute-zurich']);
+  });
+
+  it('makes the id itself: one that another company has gets a number, and the same company is never added twice', async () => {
+    const id = async (over: Record<string, unknown>) => (await body<{ partner: PartnerView }>(add(over))).partner.id;
+    expect(await id({ name: 'Acme', id: 'chosen' })).toBe('acme');
+    await handleUpdatePartner(post({ name: 'Bolt' }), 'acme', deps());
+    expect(await id({ name: 'Acme' })).toBe('acme-2');
+    expect(await id({ name: '日本' })).toBe('partner');
+    // Two people add the same company at once: the first look at the list does not have it yet.
+    await add({ name: 'Cloud' });
+    const { list } = partners;
+    let stale = true;
+    partners = { ...partners, list: async () => (stale ? ((stale = false), []) : list()) };
+    expect(await body(add({ name: 'Cloud' }))).toMatchObject({ field: 'name', partner: { id: 'cloud' } });
+  });
+
+  it('refuses a name another partner has, but never an unchanged one', async () => {
+    await add();
+    await add({ name: 'Bolt' });
+    expect(await body(handleUpdatePartner(post({ name: 'F.I.N. AG' }), 'bolt', deps()))).toMatchObject({ field: 'name', partner: { id: 'fin' } });
+    expect((await handleUpdatePartner(post({ name: 'Bolt AG' }), 'bolt', deps())).status).toBe(200);
+    await partners.create({ ...newPartner('FIN'), id: 'fin-old' });
+    expect((await handleUpdatePartner(post({ name: 'FIN', url: 'fin.ch' }), 'fin', deps())).status).toBe(200);
+  });
+
+  it('needs at least one kind, and never both current and hidden', async () => {
+    expect(await body(add({ kinds: [] }))).toMatchObject({ field: 'kinds' });
+    expect(await body(add({ kinds: undefined }))).toMatchObject({ field: 'kinds' });
+    expect(await body(add({ current: true, delisted: true }))).toMatchObject({ field: 'shown' });
+    await add({ current: true });
+    expect(await body(handleUpdatePartner(post({ kinds: [] }), 'fin', deps()))).toMatchObject({ field: 'kinds' });
+    const hidden = await body<{ partner: PartnerView }>(handleUpdatePartner(post({ delisted: true }), 'fin', deps()));
+    expect(hidden.partner).toMatchObject({ delisted: true, current: false });
+    expect(await body(handleUpdatePartner(post({ current: true }), 'fin', deps()))).toMatchObject({ field: 'shown' });
+    const back = await body<{ partner: PartnerView }>(handleUpdatePartner(post({ current: true, delisted: false }), 'fin', deps()));
+    expect(back.partner).toMatchObject({ delisted: false, current: true });
+    // A record an invitation made has no kind until the board chooses one; its other details can be saved.
+    await partners.create({ ...newPartner('Invited'), kinds: [] });
+    expect((await handleUpdatePartner(post({ url: 'invited.ch' }), 'invited', deps())).status).toBe(200);
+  });
+
+  it('takes a website without https://', async () => {
+    await add({ url: 'trust-fin.ch' });
+    expect((await partners.get('fin'))!.url).toBe('https://trust-fin.ch/');
+    for (const url of ['fin', 'mailto:a@fin.ch', 'data:text/html,x']) expect(await body(handleUpdatePartner(post({ url }), 'fin', deps()))).toMatchObject({ field: 'url' });
   });
 
   it('saves the hover colour in lowercase and refuses anything that is not a hex colour, kind or tier', async () => {
@@ -179,13 +241,13 @@ describe('partner records', () => {
 
   it('gives the form every published meetup, and one role per meetup', async () => {
     const rows = [
-      { slug: 'dec-2026', title: 'December', datetime: '2026-12-09T23:30:00Z' },
-      { slug: 'early', title: 'First', datetime: null },
+      { slug: 'dec-2026', title: 'December', datetime: '2026-12-09T23:30:00Z', venue: 'novu AG', location: 'Zurich' },
+      { slug: 'early', title: 'First', datetime: null, venue: null, location: 'Ginetta' },
     ];
     const fetchMeetups = (async () => Response.json({ result: rows })) as typeof fetch;
     expect((await body<{ meetups: unknown }>(handlePublishedMeetups(get(), { ...deps(), fetch: fetchMeetups }))).meetups).toEqual([
-      { slug: 'dec-2026', title: 'December', date: '2026-12-10' },
-      { slug: 'early', title: 'First', date: null },
+      { slug: 'dec-2026', title: 'December', date: '2026-12-10', location: 'novu AG' },
+      { slug: 'early', title: 'First', date: null, location: 'Ginetta' },
     ]);
     expect((await handlePublishedMeetups(new Request('https://zurichjs.com/x'), deps())).status).toBe(401);
     await add();

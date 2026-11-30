@@ -1,0 +1,106 @@
+/** The rules of the partner form (components/islands/partner-setup.ts). */
+import type { Status } from '@zurichjs/sponsorship';
+import { describe, expect, it } from 'vitest';
+import { decidedBy, flagsOf, hasTier, hostOf, setupItems, shownNow, shownOf, titles, SHOWN } from '../src/components/islands/partner-setup.ts';
+import type { PartnerView } from '../src/server/partner-admin.ts';
+
+const partner = (over: Partial<PartnerView> = {}): PartnerView => ({
+  id: 'fin',
+  name: 'FIN',
+  url: null,
+  kinds: ['sponsor'],
+  tier: null,
+  current: false,
+  delisted: false,
+  description: null,
+  blurb: null,
+  allowReferrer: false,
+  logoBackground: null,
+  logoKnockout: false,
+  venueNames: [],
+  supportedEvents: [],
+  createdAt: '2026-11-01T00:00:00Z',
+  updatedAt: '2026-11-01T00:00:00Z',
+  logos: { colour: null, mono: null },
+  ...over,
+});
+const logo = { colour: { src: '/l.svg' } as PartnerView['logos']['colour'], mono: null };
+const is = (...statuses: Status[]) => statuses.map((status) => ({ status }));
+const meetups = [
+  { slug: 'sep', title: 'September', date: null, location: 'novu ag, Zürich' },
+  { slug: 'oct', title: 'October', date: null, location: 'Renovus' },
+  { slug: 'nov', title: 'November', date: null, location: null },
+];
+const published = { meetups, failed: false };
+
+describe('how a partner is shown', () => {
+  it('is one choice, kept as the two flags', () => {
+    for (const s of SHOWN) expect(shownOf(flagsOf(s))).toBe(s);
+    expect(flagsOf('hidden')).toEqual({ current: false, delisted: true });
+    // Both flags, from before there was one choice: the site shows them nowhere.
+    expect(shownOf({ current: true, delisted: true })).toBe('hidden');
+  });
+
+  it('is decided by a running or ended sponsorship, as the site does', () => {
+    expect(decidedBy(['sponsor'], is('ended', 'active'))).toBe('running');
+    expect(decidedBy(['venue'], is('past_due'))).toBe('running');
+    expect(decidedBy(['sponsor'], is('ended'))).toBe('ended');
+    expect(decidedBy(['sponsor', 'venue'], is('ended'))).toBeNull();
+    expect(decidedBy([], is('pending'))).toBe('waiting');
+    expect(decidedBy(['sponsor'], is('pending'))).toBeNull();
+    expect(decidedBy([], [])).toBeNull();
+    expect(shownNow(partner(), 'running')).toBe('current');
+    expect(shownNow(partner({ current: true }), 'ended')).toBe('past');
+    expect(shownNow(partner({ delisted: true }), 'running')).toBe('hidden');
+    expect(shownNow(partner({ kinds: [] }), null)).toBeNull();
+  });
+
+  it('has a tier only as a current sponsor without a sponsorship', () => {
+    expect(hasTier(['sponsor'], 'current', null)).toBe(true);
+    expect(hasTier(['sponsor'], 'current', 'running')).toBe(false);
+    expect(hasTier(['sponsor'], 'past', null)).toBe(false);
+    expect(hasTier(['venue'], 'current', null)).toBe(false);
+  });
+});
+
+describe('the meetups a host name matches', () => {
+  const novu = partner({ id: 'novu', name: 'novu', kinds: ['venue'], venueNames: ['novu'] });
+  it('are the ones the site makes them the host of', () => {
+    expect(hostOf('novu', ['Novu AG'], meetups, [novu]).hosts.map((m) => m.slug)).toEqual(['sep']);
+    expect(hostOf('novu', ['novus'], meetups, [novu])).toEqual({ hosts: [], taken: [] });
+    expect(hostOf('novu', [], meetups, [novu]).hosts).toEqual([]);
+  });
+  it('are not the ones another partner is already the host of', () => {
+    const r = hostOf('fin', ['novu'], meetups, [novu, partner()]);
+    expect(r.hosts).toEqual([]);
+    expect(r.taken).toMatchObject([{ slug: 'sep', by: { name: 'novu' } }]);
+  });
+  it('are listed by name, the first three', () => {
+    expect(titles(meetups)).toBe('September, October, November');
+    expect(titles([...meetups, ...meetups])).toBe('September, October, November and 3 more');
+  });
+});
+
+describe('the setup list', () => {
+  const open = (p: PartnerView, decided: Parameters<typeof setupItems>[1] = null, pub: Parameters<typeof setupItems>[2] = published) =>
+    setupItems(p, decided, pub, [])
+      .filter((i) => !i.done)
+      .map((i) => i.key);
+  it('asks for the logo, what they do and the website, each with one action', () => {
+    expect(open(partner({ kinds: [] }))).toEqual(['logo', 'shown', 'website']);
+    expect(setupItems(partner({ kinds: [] }), null, published, []).every((i) => !!i.action)).toBe(true);
+    expect(open(partner({ logos: logo, url: 'https://fin.ch/', current: true }))).toEqual([]);
+  });
+  it('asks a host for a meetup, by location or by what they supported', () => {
+    const host = partner({ kinds: ['venue'], logos: logo, url: 'https://fin.ch/' });
+    expect(open(host)).toEqual(['host']);
+    expect(open({ ...host, venueNames: ['novu'] })).toEqual([]);
+    expect(open({ ...host, supportedEvents: [{ event: 'sep', role: 'venue' }] })).toEqual([]);
+    // Never done because the meetups did not load.
+    expect(open({ ...host, venueNames: ['novu'] }, null, { meetups: null, failed: true })).toEqual(['host']);
+  });
+  it('asks nothing of an invited sponsor before the sponsorship starts, and nothing of a hidden partner', () => {
+    expect(open(partner({ kinds: [] }), 'waiting')).toEqual(['logo', 'website']);
+    expect(setupItems(partner({ delisted: true }), null, published, [])).toEqual([]);
+  });
+});

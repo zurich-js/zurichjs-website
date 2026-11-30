@@ -19,11 +19,16 @@ export interface Supported {
 
 const isRole = (v: string): v is SupporterRole => (SUPPORTER_ROLES as readonly string[]).includes(v);
 
-export function SupportedMeetups({ value, onChange, error, onSignedOut }: { value: Supported[]; onChange: (v: Supported[]) => void; error?: string; onSignedOut: () => void }) {
+/** The published meetups, loaded once, with what to do when they did not load. */
+export interface Published {
+  meetups: PublishedMeetup[] | null;
+  failed: boolean;
+  load: () => Promise<void>;
+}
+
+export function usePublishedMeetups(onSignedOut: () => void): Published {
   const [meetups, setMeetups] = useState<PublishedMeetup[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const [focus, setFocus] = useState<string | null>(null);
   const load = async () => {
     setFailed(false);
     const { status, body } = await api<{ meetups: PublishedMeetup[] }>('/api/membership/admin/meetups');
@@ -35,6 +40,13 @@ export function SupportedMeetups({ value, onChange, error, onSignedOut }: { valu
     void load();
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
   }, []);
+  return { meetups, failed, load };
+}
+
+export function SupportedMeetups({ value, onChange, error, published }: { value: Supported[]; onChange: (v: Supported[]) => void; error?: string; published: Published }) {
+  const { meetups, failed, load } = published;
+  const root = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => {
     if (focus === null) return;
     root.current?.querySelector<HTMLSelectElement>(focus ? `select[name="role-${focus}"]` : 'select[name="supportedEvent"]')?.focus();
@@ -49,7 +61,7 @@ export function SupportedMeetups({ value, onChange, error, onSignedOut }: { valu
   const left = meetups?.filter((m) => !value.some((s) => s.event === m.slug)) ?? [];
 
   return (
-    <ChoiceGroup legend="Meetups they supported" hint="The meetup’s page thanks them in the role you choose. A host named in the location is added by itself." error={error}>
+    <ChoiceGroup legend="Meetups they supported" hint="The meetup’s page thanks them. A host found by name needs no entry here." error={error}>
       <div ref={root} class="flex flex-col gap-4">
         {value.length > 0 && (
           <ul class="m-0 flex list-none flex-col gap-4 p-0">
@@ -57,7 +69,7 @@ export function SupportedMeetups({ value, onChange, error, onSignedOut }: { valu
               <li key={s.event} class="flex flex-col gap-2 rounded-card bg-grey p-4 md:flex-row md:items-center md:justify-between md:gap-6">
                 <span class="min-w-0 flex-1 text-compact font-bold break-words">
                   {label(s.event)}
-                  {missing(s.event) && <span class="block font-normal text-danger">Not a published meetup: it shows nowhere. Remove it, or publish the meetup.</span>}
+                  {missing(s.event) && <span class="block font-normal text-danger">This meetup is not published. Publish it or remove it here.</span>}
                 </span>
                 <SelectField
                   label={<span class="sr-only">Role at {label(s.event)}</span>}

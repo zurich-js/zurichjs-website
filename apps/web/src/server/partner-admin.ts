@@ -5,13 +5,14 @@
  * (docs/domains/partners/overview.md). The site is static, so every change queues a rebuild.
  */
 import {
-  PARTNER_ID,
+  DuplicatePartner,
   PARTNER_KINDS,
   SUPPORTER_ROLES,
   isTier,
   partnerIdFor,
   partnerLogoFile,
   postgresPartners,
+  samePartnerName,
   type NewPartner,
   type PartnerKind,
   type PartnerLogo,
@@ -20,7 +21,7 @@ import {
   type PartnerWithLogos,
   type SupportedEvent,
 } from '@zurichjs/sponsorship';
-import { text, type Env } from './http.ts';
+import { fail, text, type Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
 import { sponsorAdminRoute, type SponsorAdminCtx, type SponsorAdminDeps } from './sponsor-admin.ts';
 import type { Parsed } from './sponsor-input.ts';
@@ -66,16 +67,38 @@ const logoView = (l: PartnerLogo | undefined) => (l ? { ...l, src: `${LOGO_BASE.
 export const partnerView = (p: PartnerWithLogos) => ({ ...p, logos: { colour: logoView(p.logos.colour), mono: logoView(p.logos.mono) } });
 export type PartnerView = ReturnType<typeof partnerView>;
 
+const NO_KIND = 'Choose at least one.';
 const no = (error: string, field: string) => ({ ok: false as const, error, field });
 
+/** A typed website as a full address: "example.com" is https://example.com/. */
 const webUrl = (v: string) => {
   try {
-    const u = new URL(v);
-    return (u.protocol === 'https:' || u.protocol === 'http:') && v.length <= 500 ? u.toString() : null;
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v}`);
+    const url = u.toString();
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname.includes('.') && url.length <= 500 ? url : null;
   } catch {
     return null;
   }
 };
+
+/** The partner that already has this name, if any. */
+export const partnerNamed = async (partners: PartnerStore, name: string, exceptId?: string) =>
+  (await partners.list()).find((p) => p.id !== exceptId && samePartnerName(p.name, name));
+
+export const nameTaken = ({ id, name }: Pick<PartnerView, 'id' | 'name'>) => fail(409, `${name} is already a partner. Open it instead.`, { field: 'name', partner: { id, name } });
+
+/** Adds a partner. An id that is taken by another company gets a number; the same company is never added twice. */
+export async function addPartner(partners: PartnerStore, p: NewPartner) {
+  for (let n = 1; ; n++) {
+    const taken = await partnerNamed(partners, p.name);
+    if (taken) return { taken };
+    try {
+      return { created: await partners.create({ ...p, id: n === 1 ? p.id : `${p.id.slice(0, 58)}-${n}` }) };
+    } catch (cause) {
+      if (!(cause instanceof DuplicatePartner) || n === 50) throw cause;
+    }
+  }
+}
 
 /** The fields of a partner that were sent, checked. Each failure names its field. */
 export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch> {
@@ -87,13 +110,14 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
   }
   if ('url' in body) {
     const v = text(body.url, 500);
-    if (v === false) return no('Give the website as a full address (https://…).', 'url');
+    if (v === false) return no('Check the website, for example example.com.', 'url');
     const url = v ? webUrl(v) : null;
-    if (v && !url) return no('Give the website as a full address (https://…).', 'url');
+    if (v && !url) return no('Check the website, for example example.com.', 'url');
     out.url = url;
   }
   if ('kinds' in body) {
-    if (!Array.isArray(body.kinds) || body.kinds.some((k) => !(PARTNER_KINDS as readonly unknown[]).includes(k))) return no('Choose what they are to ZurichJS.', 'kinds');
+    if (!Array.isArray(body.kinds) || body.kinds.some((k) => !(PARTNER_KINDS as readonly unknown[]).includes(k))) return no(NO_KIND, 'kinds');
+    if (body.kinds.length === 0) return no(NO_KIND, 'kinds');
     out.kinds = PARTNER_KINDS.filter((k) => (body.kinds as unknown[]).includes(k)) as PartnerKind[];
   }
   if ('tier' in body) {
@@ -105,6 +129,9 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
     if (typeof body[k] !== 'boolean') return no('Send yes or no.', k);
     out[k] = body[k];
   }
+  // Hidden or current, never both.
+  if (out.delisted && out.current) return no('Choose one: current supporter or hidden.', 'shown');
+  if (out.delisted) out.current = false;
   for (const [k, max] of [
     ['description', 500],
     ['blurb', 2000],
@@ -136,21 +163,20 @@ export function parsePartner(body: Record<string, unknown>): Parsed<PartnerPatch
   return { ok: true, value: out };
 }
 
-/** A new partner: a name, and an id (given, or made from the name). */
+/** A new partner: a name and what they do. Its id is made from the name. */
 export function parseNewPartner(body: Record<string, unknown>): Parsed<NewPartner> {
   const parsed = parsePartner(body);
   if (!parsed.ok) return parsed;
   const p = parsed.value;
   if (!p.name) return no('Add the name.', 'name');
-  const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : partnerIdFor(p.name);
-  if (!PARTNER_ID.test(id)) return no('Use lowercase letters, numbers and hyphens for the id, for example sae-institute.', 'id');
+  if (!p.kinds) return no(NO_KIND, 'kinds');
   return {
     ok: true,
     value: {
-      id,
+      id: partnerIdFor(p.name) || 'partner',
       name: p.name,
       url: p.url ?? null,
-      kinds: p.kinds ?? [],
+      kinds: p.kinds,
       tier: p.tier ?? null,
       current: p.current ?? false,
       delisted: p.delisted ?? false,

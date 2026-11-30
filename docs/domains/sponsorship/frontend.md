@@ -54,7 +54,7 @@ For the board, behind the same `ADMIN_PASSWORD` and protection as the membership
 
 ## `/admin/partners` (noindex)
 
-`apps/web/src/pages/admin/partners.astro`, `apps/web/src/components/islands/PartnersAdmin.tsx`: the third section of the admin area, behind the same password. The list groups the partner records the way the site shows them (current sponsors, current hosts, current partners, past, not shown). One partner: its two logo files and hover colour with a preview, the sponsorships linked to it, and its details. "Add a partner" creates a record. The rules are in [Partners and sponsorship](/domains/partners/overview.md), "The partner record, logos and hover colour".
+`apps/web/src/pages/admin/partners.astro`, `apps/web/src/components/islands/PartnersAdmin.tsx`: the third section of the admin area, behind the same password. The list groups the partner records the way the site shows them (current sponsors, current hosts, current partners, not set up yet, past, hidden). "Add a partner" asks for the name, the website, what they do and how they are shown; a name that is there already offers to open that partner instead. One partner: what is left to set up with a button per open step, its two logo files and hover colour with a preview, the sponsorships linked to it, and its details, where a host sees the meetups its names match while typing. Rare fields are under "More details". Leaving with unsaved changes asks first. The rules are in [Partners and sponsorship](/domains/partners/overview.md), "The partner record, logos and hover colour".
 
 ## Related concepts
 

@@ -2,6 +2,7 @@
 
 ## 2026-11-30
 
+- **Update**: adding a partner asks four things and opens a computed setup list; how a partner is shown is one choice; the id is made from the name; the server refuses a duplicate name, a missing kind, and current and hidden together ([Partners](/domains/partners/overview.md), [Sponsorship frontend](/domains/sponsorship/frontend.md)).
 - **Update**: a partner record also holds the names meetup locations use for it and the meetups it supported, which were a list in code; inviting or importing a sponsor can link or make its partner record; `partners:seed` can seed a deployed database after a dry run, in one transaction ([Partners](/domains/partners/overview.md), [Sponsorship](/domains/sponsorship/overview.md)).
 
 ## 2026-11-27

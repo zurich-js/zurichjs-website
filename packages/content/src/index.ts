@@ -24,6 +24,7 @@ export * from './map.ts';
 export * from './media.ts';
 export * from './queries.ts';
 export * from './partners.ts';
+export { venueHost } from './venue.ts';
 export * from './sponsorships.ts';
 export * from './sane.ts';
 export { PHOTOS, SITE } from './sample.ts';

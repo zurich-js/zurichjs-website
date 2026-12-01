@@ -14,6 +14,7 @@ import {
   NotFound,
   contactRequired,
   normaliseEmail,
+  requestAnswered,
   type SponsorStore,
   type SponsorSummary,
   type StripeExpect,
@@ -24,8 +25,10 @@ import type {
   CoverageRow,
   Agreement,
   Contact,
+  ContactRequest,
   LinkAttempt,
   Logo,
+  NewContact,
   NewNotice,
   Sponsor,
   SponsorDocument,
@@ -260,6 +263,53 @@ export function postgresStore(db: Queryable): SponsorStore {
     throw new NotFound('sponsor');
   }
 
+  /**
+   * One statement: the open request for this email is resolved first, then the contact and its audit
+   * row are written (`s` reads `r`, so it runs after it; every writer locks in that order). With
+   * `requestId`, only while that request is open: null otherwise.
+   */
+  async function insertContact(sponsorId: string, c: NewContact, actor: Actor, requestId: string | null = null): Promise<Contact | null> {
+    const rows = await q(
+      `with r as (update sponsor_contact_requests set status = 'added', resolved_at = now(), resolved_by = $6
+                  where sponsor_id = $1 and email = $2 and status = 'open' and ($9::uuid is null or id = $9) returning id),
+            s as (insert into sponsor_contacts (sponsor_id, email, name, role, added_by)
+                  select $1, $2, $3, $4, $5 from (select count(*) as n from r) done where $9::uuid is null or done.n > 0 returning *),
+            e as (insert into sponsor_events (sponsor_id, type, actor_kind, actor_id, payload) select sponsor_id, 'contact_added', $6, $7, $8::jsonb from s)
+       select * from s`,
+      [
+        sponsorId,
+        normaliseEmail(c.email),
+        c.name,
+        c.role,
+        c.addedBy ?? 'board',
+        actor.kind,
+        actor.id,
+        JSON.stringify({ role: c.role, addedBy: c.addedBy ?? 'board', ...(requestId ? { requestId } : {}) }),
+        requestId,
+      ],
+    );
+    return rows[0] ? camel<Contact>(rows[0]) : null;
+  }
+  const contactRequest = async (sponsorId: string, requestId: string) => {
+    const r = UUID.test(requestId) ? (await q('select * from sponsor_contact_requests where id = $1 and sponsor_id = $2', [requestId, sponsorId]))[0] : undefined;
+    if (!r) throw new NotFound('request');
+    return camel<ContactRequest>(r);
+  };
+  const contactByEmail = async (email: string) => {
+    const r = (await q('select * from sponsor_contacts where email = $1', [normaliseEmail(email)]))[0];
+    return r ? camel<Contact>(r) : null;
+  };
+  /** Nothing when it is not open any more. */
+  const resolveRequest = (sponsorId: string, requestId: string, status: 'added' | 'declined', type: string, actor: Actor) =>
+    audited(
+      `update sponsor_contact_requests set status = $3, resolved_at = now(), resolved_by = $4
+       where id = $1 and sponsor_id = $2 and status = 'open' returning *, sponsor_id as sponsor_ref`,
+      [requestId, sponsorId, status, actor.kind],
+      type,
+      actor,
+      { requestId },
+    );
+
   return {
     get: (id) => one('id', id),
     byStripeSubscription: (id) => one('stripe_subscription_id', id),
@@ -389,19 +439,21 @@ export function postgresStore(db: Queryable): SponsorStore {
       await q('update sponsors set meetup_rebuild_id = null where meetup_rebuild_id = any($1::uuid[])', [versions]);
     },
     async summaries(sponsorIds) {
-      const byId = new Map<string, SponsorSummary>(sponsorIds.map((id) => [id.toLowerCase(), { meetups: [], hasContract: false, latestLogo: null }]));
+      const byId = new Map<string, SponsorSummary>(sponsorIds.map((id) => [id.toLowerCase(), { meetups: [], hasContract: false, latestLogo: null, openRequests: 0 }]));
       const out = new Map(sponsorIds.map((id) => [id, byId.get(id.toLowerCase())!]));
       const ids = [...byId.keys()].filter((id) => UUID.test(id));
       if (!ids.length) return out;
-      const [meetups, contracts, logos] = await Promise.all([
+      const [meetups, contracts, logos, requests] = await Promise.all([
         q('select sponsor_id, event_id, title, date from sponsor_meetups where sponsor_id = any($1::uuid[]) and removed_at is null order by date, event_id', [ids]),
         q('select distinct sponsor_id from sponsor_documents where sponsor_id = any($1::uuid[])', [ids]),
         q('select distinct on (sponsor_id) * from sponsor_logos where sponsor_id = any($1::uuid[]) order by sponsor_id, uploaded_at desc', [ids]),
+        q("select sponsor_id, count(*)::int as n from sponsor_contact_requests where sponsor_id = any($1::uuid[]) and status = 'open' group by sponsor_id", [ids]),
       ]);
       const of = (sponsorId: unknown) => byId.get(String(sponsorId).toLowerCase())!;
       for (const { sponsor_id, ...m } of meetups) of(sponsor_id).meetups.push(camel<SponsorMeetup>(m));
       for (const r of contracts) of(r.sponsor_id).hasContract = true;
       for (const r of logos) of(r.sponsor_id).latestLogo = camel<Logo>(r);
+      for (const r of requests) of(r.sponsor_id).openRequests = Number(r.n);
       return out;
     },
     async everRan(sponsorIds) {
@@ -465,21 +517,8 @@ export function postgresStore(db: Queryable): SponsorStore {
       const r = (await q('select * from sponsor_contacts where user_id = $1', [userId]))[0];
       return r ? camel<Contact>(r) : null;
     },
-    contactByEmail: async (email) => {
-      const r = (await q('select * from sponsor_contacts where email = $1', [normaliseEmail(email)]))[0];
-      return r ? camel<Contact>(r) : null;
-    },
-    async addContact(sponsorId, c, actor) {
-      const rows = await audited(
-        `insert into sponsor_contacts (sponsor_id, email, name, role, added_by) values ($1, $2, $3, $4, $5) returning *, sponsor_id as sponsor_ref`,
-        [sponsorId, normaliseEmail(c.email), c.name, c.role, c.addedBy ?? 'board'],
-        'contact_added',
-        actor,
-        { role: c.role, addedBy: c.addedBy ?? 'board' },
-      );
-      const { sponsorRef: _, ...contact } = camel<Contact & { sponsorRef: string }>(rows[0]!);
-      return contact;
-    },
+    contactByEmail,
+    addContact: async (sponsorId, c, actor) => (await insertContact(sponsorId, c, actor))!,
     async linkContact(contactId, userId) {
       const r = (await q('update sponsor_contacts set user_id = $2 where id = $1 returning *', [contactId, userId]))[0];
       if (!r) throw new NotFound('contact');
@@ -500,6 +539,53 @@ export function postgresStore(db: Queryable): SponsorStore {
         if (refused) throw refused;
         await auditedOn(t)(`delete from sponsor_contacts where id = $1 returning sponsor_id as sponsor_ref`, [contactId], 'contact_removed', actor, { contactId });
       }),
+
+    requestContact: async (sponsorId, r, actor) =>
+      (
+        await audited(
+          `insert into sponsor_contact_requests (sponsor_id, name, email, note, requested_by) values ($1, $2, $3, $4, $5)
+           on conflict (sponsor_id, email) where status = 'open' do nothing returning *, sponsor_id as sponsor_ref`,
+          [sponsorId, r.name, normaliseEmail(r.email), r.note, r.requestedBy],
+          'contact_requested',
+          actor,
+        )
+      ).length > 0,
+    openContactRequests: async (sponsorId) =>
+      UUID.test(sponsorId)
+        ? (await q("select * from sponsor_contact_requests where sponsor_id = $1 and status = 'open' order by created_at, id", [sponsorId])).map((r) => camel<ContactRequest>(r))
+        : [],
+    async fulfilContactRequest(sponsorId, requestId, role, actor) {
+      const before = await contactRequest(sponsorId, requestId);
+      if (before.status === 'open' && !(await contactByEmail(before.email))) {
+        // Nothing back: someone answered the request since it was read. A contact added since: below.
+        const contact = await insertContact(sponsorId, { name: before.name, email: before.email, role }, actor, requestId).catch((cause: unknown) => {
+          if (cause instanceof DuplicateContact) return null;
+          throw cause;
+        });
+        if (contact) return { contact, added: true };
+      }
+      const r = await contactRequest(sponsorId, requestId);
+      if (r.status === 'declined') throw requestAnswered('declined');
+      const had = await contactByEmail(r.email);
+      if (had?.sponsorId !== sponsorId) throw r.status === 'open' ? new DuplicateContact(r.email) : requestAnswered('removed');
+      if (r.status === 'open') await resolveRequest(sponsorId, requestId, 'added', 'contact_request_resolved', actor);
+      return { contact: had, added: false };
+    },
+    async declineContactRequest(sponsorId, requestId, actor) {
+      const r = await contactRequest(sponsorId, requestId);
+      if (r.status === 'open' && (await resolveRequest(sponsorId, requestId, 'declined', 'contact_request_declined', actor)).length) return;
+      if ((await contactRequest(sponsorId, requestId)).status === 'added') throw requestAnswered('added');
+    },
+    deleteContactRequests: async (before, limit) =>
+      (
+        await q(
+          `delete from sponsor_contact_requests where id in (
+             select r.id from sponsor_contact_requests r join sponsors s on s.id = r.sponsor_id
+             where case when r.status = 'open' then s.status = 'ended' and s.ended_at < $1 else r.resolved_at < $1 end
+             limit $2) returning id`,
+          [before.toISOString(), limit],
+        )
+      ).length,
 
     acceptAgreement: (sponsorId, a, actor, notices) =>
       tx(async (t) => {

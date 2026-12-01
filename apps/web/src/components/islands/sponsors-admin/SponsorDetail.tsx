@@ -21,6 +21,7 @@ import { SubmitButton, TextButton, optional } from '../forms/shared.tsx';
 import { SponsorPayments } from './fees.tsx';
 import { Coverage } from './Coverage.tsx';
 import { Raffles } from './Raffles.tsx';
+import { RequestedPeople } from './RequestedPeople.tsx';
 import { SponsorFees } from './SponsorFees.tsx';
 import { ActionForm, actionsFor, canRecordPayment, planName, type Done, type OpenAction } from './actions.tsx';
 import {
@@ -41,6 +42,7 @@ import {
   usePartners,
   type Attention,
   type Contact,
+  type ContactRequest,
   type Contract,
   type Detail,
   type FieldError,
@@ -257,7 +259,7 @@ export function SponsorDetail({
       {s.cycle !== 'once' && <Coverage sponsor={s} {...ctx} />}
       <Raffles enabled={s.rafflesEnabled} {...ctx} />
       {s.cycle !== 'once' && s.status !== 'ended' && <SponsorFees id={id} pending={s.status === 'pending'} onSignedOut={onSignedOut} />}
-      <Contacts contacts={d.contacts} sponsor={s} {...ctx} />
+      <Contacts contacts={d.contacts} requests={d.contactRequests ?? []} sponsor={s} {...ctx} />
       <Logos logos={d.logos} ended={s.status === 'ended'} site={site} {...ctx} />
       <Contracts contracts={d.contracts} {...ctx} />
       <Records d={d} />
@@ -290,6 +292,7 @@ function ActionNeeded({
     onResent(body.emailed ?? 0);
   };
   const toLogos = () => focusHeading(document.getElementById('h-logos'));
+  const toRequests = () => focusHeading(document.getElementById('h-requested'));
   const toDetails = () => focusHeading(document.getElementById('h-edit'));
   const record = canRecordPayment(s) ? (
     <Button variant="primary" grow onClick={() => onOpen('payment')}>
@@ -327,6 +330,15 @@ function ActionNeeded({
         };
       case 'checkout_abandoned':
         return { text: `Started online on ${longDate(s.createdAt)} and not paid yet. They can finish on their sponsorship page; nothing to send.`, action: null };
+      case 'person_requested':
+        return {
+          text: 'They asked us to add a person. Add or decline them under Contacts.',
+          action: (
+            <Button variant="primary" grow onClick={toRequests}>
+              See the request
+            </Button>
+          ),
+        };
       case 'no_partner':
         return {
           text: 'Their sponsorship is running without a partner. The site shows their name only, without a logo. Choose their partner under Details.',
@@ -472,7 +484,7 @@ function Pairs({ rows }: { rows: [string, ComponentChildren][] }) {
 
 /* ------------------------------------------------------------------ contacts */
 
-function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { contacts: Contact[]; sponsor: AdminSponsorView }) {
+function Contacts({ contacts, requests, sponsor: s, id, onChanged, onSignedOut }: Ctx & { contacts: Contact[]; requests: ContactRequest[]; sponsor: AdminSponsorView }) {
   const [inviting, setInviting] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -511,6 +523,7 @@ function Contacts({ contacts, sponsor: s, id, onChanged, onSignedOut }: Ctx & { 
 
   return (
     <Block id="h-contacts" title="Contacts" intro="The people who sign in to the sponsorship page. Each email belongs to one sponsor.">
+      <RequestedPeople requests={requests} contacts={contacts} ended={ended} running={running} id={id} onChanged={onChanged} onSignedOut={onSignedOut} />
       <ul class="m-0 flex list-none flex-col gap-3 p-0">
         {contacts.map((c) => (
           <li key={c.id} class={cardClass('outline', 'md')}>

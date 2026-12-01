@@ -2,7 +2,7 @@
  * The sponsorship page (/partners/account). Sign in with an emailed link (Better Auth, the same
  * sign-in as members; the session is an httpOnly cookie), then start a sponsorship, finish one we
  * set up with the sponsor, or manage a running one: the plan, payment by card (Stripe), ending
- * it, company details, the logo, people, agreements and contracts. The API is
+ * it, company details, the logo, asking for a person, agreements and contracts. The API is
  * /api/sponsorship/* (each route's header comment is the contract). The status and its one action
  * come first on the page (sponsor-account/status.ts).
  *
@@ -32,6 +32,7 @@ import { longDate, shortDate, shortDateTime, zurichDay as zurichToday } from '..
 import type { SponsorView } from '../../server/sponsor.ts';
 import { TextButton, optional, useFocusFirstError, useFocusWhen } from './forms/shared.tsx';
 import { AccountStatus } from './sponsor-account/AccountStatus.tsx';
+import { AddPerson } from './sponsor-account/AddPerson.tsx';
 import { CoveredMeetups } from './sponsor-account/CoveredMeetups.tsx';
 import { Offer } from './sponsor-account/Offer.tsx';
 import { Overview } from './sponsor-account/Overview.tsx';
@@ -41,10 +42,8 @@ import { SetupSteps } from './sponsor-account/SetupSteps.tsx';
 import { AccountPage, Group, type Account } from './sponsor-account/layout.tsx';
 import { Actions, Mail, ResultNotice, Rows, body, call, hint, inlineLink, useResult, type Fail, type Message } from './sponsor-account/shared.tsx';
 import { SECTION, accountStatus, canAddCard, canChange, paidByLink, planName, running, setupSteps, type SectionKey, type Step } from './sponsor-account/status.ts';
-import type { AgreementView, ContactView, Ctx, Link, Me } from './sponsor-account/types.ts';
+import type { AgreementView, Ctx, Link, Me } from './sponsor-account/types.ts';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
-
-type Role = ContactView['role'];
 
 interface Meetup {
   id: string;
@@ -66,12 +65,10 @@ const note = noticeClass('note', 'm-0 text-body');
 const fieldset = 'm-0 flex min-w-0 flex-col gap-4 border-0 p-0';
 const legend = 'mb-2 p-0 text-card-title font-bold';
 
-const ROLE_LABEL: Record<Role, string> = { primary: 'Primary contact', billing: 'Billing contact', other: 'Colleague' };
 const CONTEXT_LABEL: Record<AgreementView['context'], string> = { start: 'Sponsorship', change: 'Change' };
 const CYCLE_CHOICE: Record<Cycle, string> = { monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly', once: 'One-time, one meetup' };
 const LOGO_TYPES = 'image/svg+xml,image/png,image/webp';
 const LOGO_MAX = 2 * 1024 * 1024;
-const MAX_CONTACTS = 10;
 const POLLS = 10;
 
 const benefitsOf = (t: Tier) => SPONSORSHIP_TIERS.find((o) => o.id === t)?.perks ?? [];
@@ -248,7 +245,7 @@ function Signature({
     <fieldset class={fieldset}>
       <legend class={legend}>{legendText}</legend>
       <p class={hint}>
-        Read the <AgreementLink /> of {date} (opens in a new tab). You sign it for {company || 'the company'}, and everyone under People gets a copy by email.
+        Read the <AgreementLink /> of {date} (opens in a new tab). You sign it for {company || 'the company'}, and everyone with access gets a copy by email.
       </p>
       {tick(`I have read and accept the sponsorship agreement on behalf of ${company || 'the company'}.`)}
       <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -474,7 +471,7 @@ export default function SponsorAccount({ contactEmail }: { contactEmail: string 
           <div class={cardClass('filled', 'lg')}>
             <Heading size="card">Who can sign in</Heading>
             <ul class="m-0 flex list-disc flex-col gap-2 pl-5 text-body text-ink-2">
-              <li>People your company added sign in with their own email.</li>
+              <li>The people we added for your company sign in with their own email.</li>
               <li>If your company does not sponsor ZurichJS yet, sign in to start.</li>
             </ul>
           </div>
@@ -617,8 +614,6 @@ function Invitation({
 
 /* ------------------------------------------------------------------ a sponsorship */
 
-const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
-
 function Sponsorship({
   ctx,
   s,
@@ -661,7 +656,7 @@ function Sponsorship({
     !pending && item('payments', 'Payments'),
     item('meetups', meetupsTitle),
     s.status !== 'ended' && item('logo', 'Logo', me.logos?.length ? undefined : 'Missing'),
-    item('people', 'People', people(me.contacts?.length ?? 0)),
+    s.status !== 'ended' && item('person', 'Add a person'),
     item('documents', 'Documents'),
     canEnd && s.status !== 'ending' && item('end', 'End sponsorship'),
   ].filter((x): x is ContentsItem => !!x);
@@ -735,7 +730,7 @@ function Sponsorship({
         <CoveredMeetups id={SECTION.meetups} title={meetupsTitle} contactEmail={contactEmail} onSignedOut={onSignedOut} />
       )}
       {s.status !== 'ended' && <LogoSection ctx={ctx} s={s} />}
-      <People ctx={ctx} />
+      {s.status !== 'ended' && <AddPerson ctx={ctx} />}
       <Documents ctx={ctx} />
       {canEnd && <EndSection ctx={ctx} s={s} />}
     </AccountPage>
@@ -1310,7 +1305,7 @@ function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: Sponsor
   );
 }
 
-/* ------------------------------------------------------------------ details, logo, people, documents */
+/* ------------------------------------------------------------------ details, logo, documents */
 
 function DetailsSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   const [editing, setEditing] = useState(false);
@@ -1485,7 +1480,8 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
             <figcaption class="flex min-w-0 flex-col gap-1 text-compact">
               <span class="font-bold break-all">{latest.filename}</span>
               <span class="break-words text-grey-text">
-                Uploaded on {shortDate(zurichDay(latest.uploadedAt))} by {latest.uploadedBy === 'board' ? 'ZurichJS' : latest.uploadedBy}
+                Uploaded on {shortDate(zurichDay(latest.uploadedAt))}
+                {latest.uploadedBy === 'board' && ' by ZurichJS'}
               </span>
             </figcaption>
           </figure>
@@ -1512,170 +1508,6 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
         </details>
       </div>
       <ResultNotice result={result} />
-    </Group>
-  );
-}
-
-function People({ ctx }: { ctx: Ctx }) {
-  const { me } = ctx;
-  const contacts = me.contacts ?? [];
-  const [form, setForm] = useState<{ name: string; email: string; role: Role }>({ name: '', email: '', role: 'billing' });
-  const [busy, setBusy] = useState('');
-  const [confirm, setConfirm] = useState('');
-  // The pressed Remove button is replaced by the question: keyboard focus moves to it.
-  const confirmRef = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (confirm) confirmRef.current?.focus();
-  }, [confirm]);
-  const errs = useErrors();
-  const result = useResult();
-  const listResult = useResult();
-  const formRef = useRef<HTMLFormElement>(null);
-  const focusError = useFocusFirstError(formRef);
-  const local: Record<string, string> = {
-    name: form.name.trim() ? '' : 'Add their name.',
-    email: isEmail(form.email) ? '' : 'Enter an email like name@example.com.',
-  };
-  const errorOf = (k: string) => errs.errorOf(local, k);
-  const full = contacts.length >= MAX_CONTACTS;
-
-  const add = async (e: Event) => {
-    e.preventDefault();
-    if (busy) return;
-    result.set(null);
-    if (local.name || local.email) {
-      errs.setTried(true);
-      focusError();
-      return;
-    }
-    setBusy('add');
-    errs.setServer(null);
-    const name = form.name.trim();
-    const email = form.email.trim().toLowerCase();
-    const r = await call('/api/sponsorship/contacts', { json: { name, email, role: form.role } }, ctx);
-    setBusy('');
-    if (!r) return;
-    if (!r.ok) {
-      errs.setServer(r);
-      if (r.field === 'name' || r.field === 'email') focusError();
-      else result.set({ tone: 'danger', text: r.error });
-      return;
-    }
-    errs.setTried(false);
-    result.set({ tone: 'success', text: `Tell ${name} to sign in at zurichjs.com/partners/account with ${email} to join.` });
-    setForm({ name: '', email: '', role: 'billing' });
-    void ctx.reload();
-  };
-
-  const remove = async (c: ContactView) => {
-    setBusy(c.id);
-    listResult.set(null);
-    const r = await call(`/api/sponsorship/contacts/${encodeURIComponent(c.id)}`, { method: 'DELETE' }, ctx);
-    setBusy('');
-    setConfirm('');
-    if (!r) return;
-    if (!r.ok) return listResult.set({ tone: 'danger', text: r.error });
-    listResult.set({ tone: 'success', text: `Done. ${c.name} is no longer on your sponsorship page.` });
-    void ctx.reload();
-  };
-
-  return (
-    <Group id={SECTION.people} title="People">
-      <p class={body}>Everyone listed can sign in here with their own email. Billing contacts get the payment emails and receipts. Without one, those go to the primary contact.</p>
-      <ul class="m-0 flex list-none flex-col gap-3 p-0">
-        {contacts.map((c) => {
-          const self = c.id === me.contact?.id;
-          return (
-            <li key={c.id} class={cardClass('outline', 'md', 'md:flex-row md:items-center md:justify-between')}>
-              <div class="flex min-w-0 flex-col gap-0.5">
-                <span class="flex flex-wrap items-center gap-2">
-                  <span class="text-body font-bold break-words">{c.name}</span>
-                  {self && <Tag tone="black">You</Tag>}
-                  {c.pending && <Tag>Not joined yet</Tag>}
-                </span>
-                <span class="text-compact">{ROLE_LABEL[c.role]}</span>
-                <span class="text-compact break-all text-grey-text">{c.email}</span>
-              </div>
-              {!self &&
-                (confirm === c.id ? (
-                  <div class="flex flex-col gap-3 md:items-end">
-                    <span ref={confirmRef} tabIndex={-1} class="text-compact outline-hidden">
-                      Remove {c.name}?
-                    </span>
-                    <Actions>
-                      <Button variant="primary" disabled={!!busy} onClick={() => void remove(c)}>
-                        {busy === c.id ? 'Removing…' : 'Remove'}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          setConfirm('');
-                          requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-remove="${c.id}"] button`)?.focus());
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                    </Actions>
-                  </div>
-                ) : (
-                  <div data-remove={c.id}>
-                    <Actions>
-                      <Button variant="secondary" disabled={!!busy} onClick={() => setConfirm(c.id)}>
-                        Remove
-                      </Button>
-                    </Actions>
-                  </div>
-                ))}
-            </li>
-          );
-        })}
-      </ul>
-      <ResultNotice result={listResult} />
-      {full ? (
-        <p class={hint}>A sponsorship can have up to {MAX_CONTACTS} people. Remove someone to add another.</p>
-      ) : (
-        <details>
-          <summary id="h-add" class={buttonClass({ variant: 'secondary' })}>
-            Add a person
-          </summary>
-          <form ref={formRef} onSubmit={add} noValidate aria-labelledby="h-add" class="flex max-w-form flex-col gap-4 pt-4">
-            <p class={hint}>We do not email them. They join by signing in here with the email you add.</p>
-            <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <TextField
-                label="Name"
-                name="name"
-                autoComplete="off"
-                value={form.name}
-                onInput={(e) => setForm({ ...form, name: (e.target as HTMLInputElement).value })}
-                invalid={!!errorOf('name')}
-                error={errorOf('name') || undefined}
-              />
-              <TextField
-                label="Email"
-                name="email"
-                type="email"
-                autoComplete="off"
-                value={form.email}
-                onInput={(e) => setForm({ ...form, email: (e.target as HTMLInputElement).value })}
-                invalid={!!errorOf('email')}
-                error={errorOf('email') || undefined}
-              />
-            </div>
-            <ChipGroup<Role>
-              label="Role"
-              value={form.role}
-              onChange={(role) => setForm({ ...form, role })}
-              options={(['primary', 'billing', 'other'] as Role[]).map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
-            />
-            <ResultNotice result={result} />
-            <Actions>
-              <Button type="submit" variant="primary" disabled={busy === 'add'}>
-                {busy === 'add' ? 'Adding…' : 'Add this person'}
-              </Button>
-            </Actions>
-          </form>
-        </details>
-      )}
     </Group>
   );
 }

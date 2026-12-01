@@ -16,7 +16,7 @@ export const SECTION = {
   payments: 'h-payments',
   meetups: 'h-meetups',
   logo: 'h-logo',
-  people: 'h-people',
+  person: 'h-person',
   documents: 'h-documents',
   end: 'h-end',
 } as const;

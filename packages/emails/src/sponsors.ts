@@ -66,9 +66,20 @@ export interface SponsorInviteProps extends SponsorProps {
   contractOnFile?: boolean;
   /** The sponsorship already runs: this only gives the contact access to its page. */
   access?: boolean;
+  /** The company asked us to add this person, who gave us no data themselves. */
+  requested?: { privacyUrl: string };
 }
 
 function sponsorInvite(p: SponsorInviteProps): EmailContent {
+  const content = invitation(p);
+  if (!p.requested) return content;
+  return {
+    ...content,
+    blocks: [{ kind: 'p', text: `${p.companyName} asked us to give you access.` }, ...content.blocks, { kind: 'url', text: 'How we use your data:', url: p.requested.privacyUrl }],
+  };
+}
+
+function invitation(p: SponsorInviteProps): EmailContent {
   if (p.access)
     return {
       subject: `You can now manage ${p.companyName}’s ZurichJS sponsorship`,
@@ -78,7 +89,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         { kind: 'p', text: `You have access to ${p.companyName}’s ZurichJS sponsorship page.` },
         ...say(p.message),
         plan(p, []),
-        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and add colleagues.' },
+        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and ask us to add a colleague.' },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
     };
@@ -94,7 +105,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         ...benefits(p.tierName, p.benefits),
         {
           kind: 'p',
-          text: 'Sign in with this email address to check your billing details, upload your logo and add colleagues. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
+          text: 'Sign in with this email address to check your billing details, upload your logo and ask us to add a colleague. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
         },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
@@ -115,7 +126,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
           : 'Sign in with this email address to check it, sign the sponsorship agreement, add your billing details and logo, and pay by card.',
       },
       { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
-      { kind: 'small', text: 'Nothing is charged until you pay on that page. Colleagues can be added there too.' },
+      { kind: 'small', text: 'Nothing is charged until you pay on that page. You can ask us to add a colleague there too.' },
     ],
   };
 }
@@ -175,8 +186,8 @@ function sponsorWelcome(p: SponsorWelcomeProps): EmailContent {
       {
         kind: 'small',
         text: recurring
-          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and add colleagues.'
-          : 'On your sponsorship page you can see your receipt, update your logo and add colleagues.',
+          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and ask us to add a colleague.'
+          : 'On your sponsorship page you can see your receipt, update your logo and ask us to add a colleague.',
       },
     ],
   };

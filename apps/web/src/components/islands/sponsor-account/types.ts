@@ -1,12 +1,12 @@
 /** The shapes every part of /partners/account shares. The API is /api/sponsorship/me (its header comment is the contract). */
 import type { Cycle, Tier } from '@zurichjs/sponsorship';
-import type { SponsorView, agreementView, contactView, documentView, logoView } from '../../../server/sponsor.ts';
+import type { SponsorView, contactView, documentView, sponsorAgreementView, sponsorLogoView } from '../../../server/sponsor.ts';
 import type { FeesView } from './Fees.tsx';
 import type { OfferView } from './Offer.tsx';
 
-export type ContactView = ReturnType<typeof contactView>;
-export type AgreementView = ReturnType<typeof agreementView>;
-type LogoView = ReturnType<typeof logoView>;
+type ContactView = ReturnType<typeof contactView>;
+export type AgreementView = ReturnType<typeof sponsorAgreementView>;
+type LogoView = ReturnType<typeof sponsorLogoView>;
 type DocumentView = ReturnType<typeof documentView>;
 
 export interface PendingChange {
@@ -20,9 +20,9 @@ export interface PendingChange {
 export interface Me {
   email: string;
   agreementVersion: string;
+  /** The signed-in person. Colleagues are never in the answer. */
   contact: ContactView | null;
   sponsor: SponsorView | null;
-  contacts?: ContactView[];
   agreements?: AgreementView[];
   logos?: LogoView[];
   contracts?: DocumentView[];

@@ -10,7 +10,7 @@ import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed } from '../../../../server/http.ts';
 import { clientKey, rateLimited } from '../../../../server/rateLimit.ts';
 import { isRunning } from '@zurichjs/sponsorship';
-import { adminUrl, logoView, note, who } from '../../../../server/sponsor.ts';
+import { adminUrl, note, sponsorLogoView, who } from '../../../../server/sponsor.ts';
 import { blobLogos, checkLogo, logoExtension } from '../../../../server/sponsor-logo.ts';
 import { signedInSponsor, type SponsorRouteDeps } from '../../../../server/sponsor-route.ts';
 
@@ -48,7 +48,7 @@ export const handleLogoUpload = (request: Request, deps: SponsorRouteDeps = {}) 
           log: deps.log,
         },
       );
-      return json(200, { ok: true, logo: logoView(logo) });
+      return json(200, { ok: true, logo: sponsorLogoView(logo) });
     },
     'upload the logo',
   );

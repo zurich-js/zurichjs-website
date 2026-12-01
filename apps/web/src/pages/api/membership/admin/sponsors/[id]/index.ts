@@ -1,13 +1,13 @@
 /**
  * One sponsor for the admin area.
- *   GET → { ok, sponsor, attention, contacts, agreements, logos, contracts, events, pendingChange }
+ *   GET → { ok, sponsor, attention, contacts, contactRequests (open), agreements, logos, contracts, events, pendingChange }
  *   POST { companyName?, legalName?, billingAddress?, vatId?, website?, notes?, partnerId?, rafflesEnabled? } → { ok, sponsor } (details; synced to Stripe).
  *        `partnerId` is the id of a partner (/admin/partners), or null to unlink. `rafflesEnabled` offers them raffle add-ons.
  */
 import type { SponsorPatch } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject, text } from '../../../../../../server/http.ts';
-import { adminSponsorView, agreementView, contactView, documentView, logoView, zurichDay } from '../../../../../../server/sponsor.ts';
+import { adminSponsorView, agreementView, contactRequestView, contactView, documentView, logoView, zurichDay } from '../../../../../../server/sponsor.ts';
 import { partnerStore, type PartnerDeps } from '../../../../../../server/partner-admin.ts';
 import { BOARD, attention, sponsorAdminRoute, type SponsorAdminDeps } from '../../../../../../server/sponsor-admin.ts';
 import { parseDetails } from '../../../../../../server/sponsor-input.ts';
@@ -26,8 +26,9 @@ export const handleAdminSponsor = (request: Request, id: string, deps: SponsorAd
       const s = await store.get(id);
       if (!s) return fail(404, 'No such sponsor.');
       const today = zurichDay(deps.now ? new Date(deps.now) : new Date());
-      const [contacts, agreements, logos, documents, meetups, events, pending] = await Promise.all([
+      const [contacts, requests, agreements, logos, documents, meetups, events, pending] = await Promise.all([
         store.contacts(s.id),
+        store.openContactRequests(s.id),
         store.agreements(s.id),
         store.logos(s.id),
         store.documents(s.id),
@@ -38,8 +39,9 @@ export const handleAdminSponsor = (request: Request, id: string, deps: SponsorAd
       return json(200, {
         ok: true,
         sponsor: adminSponsorView(s, meetups, documents.length > 0),
-        attention: attention(s, { meetups, latestLogo: logos[0] ?? null }, today),
+        attention: attention(s, { meetups, latestLogo: logos[0] ?? null, openRequests: requests.length }, today),
         contacts: contacts.map(contactView),
+        contactRequests: requests.map((r) => contactRequestView(r, contacts)),
         agreements: agreements.map(agreementView),
         logos: logos.map(logoView),
         contracts: documents.map(documentView),

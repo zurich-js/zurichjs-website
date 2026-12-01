@@ -135,6 +135,7 @@ const SAMPLES: { [N in TemplateName]: TemplateProps<N>[] } = {
     { ...sponsor, message: 'Great talking to you at the conference. Here is the Builder package we discussed.' },
     { ...once, message: 'As agreed, CHF 500 per meetup for the next three meetups.', contractOnFile: true },
     { ...sponsor, paymentLabel: 'By bank transfer to ZurichJS', message: null, existingPaidThrough: '31st March 2027' },
+    { ...sponsor, message: null, access: true, requested: { privacyUrl: 'https://zurichjs.com/policies/privacy-policy#sponsor-contacts' } },
   ],
   'sponsor-agreement': [
     {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { contactRequestRules } from './contact-requests.ts';
 import {
   TransitionError,
   changeTiming,
@@ -152,7 +153,12 @@ describe('memory store', () => {
     await store.addDocument(a.id, { blobKey: 'd1', filename: 'contract.pdf', bytes: 10, signedOn: '2026-11-10', uploadedBy: 'board' }, board);
     const summaries = await store.summaries([a.id, b.id]);
     for (const id of [a.id, b.id])
-      expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
+      expect(summaries.get(id)).toEqual({
+        meetups: await store.meetups(id),
+        hasContract: (await store.documents(id)).length > 0,
+        latestLogo: (await store.logos(id))[0] ?? null,
+        openRequests: 0,
+      });
     expect(summaries.get(a.id)?.latestLogo?.filename).toBe('new.png');
   });
 
@@ -165,6 +171,11 @@ describe('memory store', () => {
     expect(await store.everRan([ran, withdrawn, pending, 'nobody'])).toEqual(new Set([ran]));
     expect(await store.everRan([])).toEqual(new Set());
   });
+});
+
+describe('requests for people, in memory', () => {
+  const store = memoryStore();
+  contactRequestRules(() => store, acme);
 });
 
 describe('partner names', () => {

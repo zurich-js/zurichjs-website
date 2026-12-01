@@ -22,6 +22,7 @@ import {
   tierInfo,
   type Agreement,
   type Contact,
+  type ContactRequest,
   type Logo,
   type Sponsor,
   type SponsorDocument,
@@ -182,6 +183,16 @@ export type AdminSponsorView = ReturnType<typeof adminSponsorView>;
 /** `pending`: added by a colleague and not signed in yet (gets no email until then). */
 export const contactView = (c: Contact) => ({ id: c.id, name: c.name, email: c.email, role: c.role, hasAccount: !!c.userId, pending: !confirmed(c), addedBy: c.addedBy });
 
+/** For the board: a person the sponsor asked for, and who asked (null once that contact is removed). */
+export const contactRequestView = (r: ContactRequest, contacts: Contact[]) => ({
+  id: r.id,
+  name: r.name,
+  email: r.email,
+  note: r.note,
+  requestedBy: contacts.find((c) => c.id === r.requestedBy)?.name ?? null,
+  createdAt: r.createdAt,
+});
+
 export const agreementView = (a: Agreement) => ({
   id: a.id,
   version: a.version,
@@ -193,7 +204,16 @@ export const agreementView = (a: Agreement) => ({
   acceptedAt: a.acceptedAt,
 });
 
+/** What the sponsor sees: the signer's name and role, not their email. */
+export function sponsorAgreementView(a: Agreement) {
+  const { signerEmail: _, ...view } = agreementView(a);
+  return view;
+}
+
 export const logoView = (l: Logo) => ({ id: l.id, filename: l.filename, contentType: l.contentType, bytes: l.bytes, uploadedBy: l.uploadedBy, uploadedAt: l.uploadedAt });
+
+/** What the sponsor sees: whether ZurichJS uploaded it, never which colleague did. */
+export const sponsorLogoView = (l: Logo) => ({ ...logoView(l), uploadedBy: l.uploadedBy === 'board' ? ('board' as const) : ('sponsor' as const) });
 
 export const documentView = (d: SponsorDocument) => ({ id: d.id, kind: d.kind, filename: d.filename, bytes: d.bytes, signedOn: d.signedOn, uploadedAt: d.uploadedAt });
 

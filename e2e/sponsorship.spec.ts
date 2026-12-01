@@ -57,7 +57,6 @@ const me = (s: ReturnType<typeof sponsor> | null) => ({
   agreementVersion: AGREEMENT.version,
   contact: s ? contact : null,
   sponsor: s,
-  contacts: s ? [contact] : [],
   agreements: [],
   logos: [],
   contracts: [],
@@ -690,7 +689,7 @@ const quote = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const yearly = quote({ interval: 'year', per: 'a year', base: 'CHF 3’000.00', surcharge: 'CHF 90.00', total: 'CHF 3’090.00' });
-const LOGO = { id: 'l', filename: 'acme.svg', contentType: 'image/svg+xml', bytes: 90, uploadedBy: EMAIL, uploadedAt: '2026-11-03T10:00:00Z' };
+const LOGO = { id: 'l', filename: 'acme.svg', contentType: 'image/svg+xml', bytes: 90, uploadedBy: 'sponsor', uploadedAt: '2026-11-03T10:00:00Z' };
 /** An account with its logo, so that nothing but the state under test asks for something. */
 const withLogo = (s: Record<string, unknown> | null, over: Record<string, unknown> = {}) => ({ ...me(s && sponsor(s)), logos: s ? [LOGO] : [], ...over });
 
@@ -929,20 +928,12 @@ test.describe('the status on the sponsorship page', () => {
   test('the contents lead to every section by keyboard and say where you are', async ({ page, isMobile }) => {
     await open(page, withLogo({ status: 'past_due' }, { logos: [] }));
     const contents = page.getByRole('navigation', { name: 'On this page' });
-    const names = ['Overview', 'Payments', 'Meetups', 'Logo', 'People', 'Documents', 'End sponsorship'];
+    const names = ['Overview', 'Payments', 'Meetups', 'Logo', 'Add a person', 'Documents', 'End sponsorship'];
     if (isMobile) {
       const button = contents.getByRole('button', { name: 'On this page' });
       await button.focus();
       await page.keyboard.press('Enter');
-      await expect(contents.getByRole('menuitem')).toHaveText([
-        'Overview',
-        'Payments: Action needed',
-        'Meetups',
-        'Logo: Missing',
-        'People: 1 person',
-        'Documents',
-        'End sponsorship',
-      ]);
+      await expect(contents.getByRole('menuitem')).toHaveText(['Overview', 'Payments: Action needed', 'Meetups', 'Logo: Missing', 'Add a person', 'Documents', 'End sponsorship']);
       await expect(contents.getByRole('menuitem').first()).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(button).toBeFocused();
@@ -952,7 +943,7 @@ test.describe('the status on the sponsorship page', () => {
       await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeFocused();
     } else {
-      await expect(contents.getByRole('link')).toHaveText(['Overview', 'PaymentsAction needed', 'Meetups', 'LogoMissing', 'People1 person', 'Documents', 'End sponsorship']);
+      await expect(contents.getByRole('link')).toHaveText(['Overview', 'PaymentsAction needed', 'Meetups', 'LogoMissing', 'Add a person', 'Documents', 'End sponsorship']);
       for (const [i, name] of names.entries()) {
         const link = contents.getByRole('link').nth(i);
         await link.focus();
@@ -969,8 +960,8 @@ test.describe('the status on the sponsorship page', () => {
       await page.evaluate(() => scrollTo(0, 0));
       await expect(contents.locator('[aria-current="location"]')).toHaveText('Overview');
       // It scrolls with the page on its own, without a key or a click.
-      await page.getByRole('heading', { name: 'People', exact: true }).evaluate((h) => scrollTo(0, h.getBoundingClientRect().top + scrollY - 100));
-      await expect(contents.locator('[aria-current="location"]')).toHaveText(/^People/);
+      await page.getByRole('heading', { name: 'Add a person', exact: true }).evaluate((h) => scrollTo(0, h.getBoundingClientRect().top + scrollY - 100));
+      await expect(contents.locator('[aria-current="location"]')).toHaveText(/^Add a person/);
     }
   });
 

@@ -154,6 +154,8 @@ export interface SponsorStore {
   fulfilContactRequest(sponsorId: string, requestId: string, role: ContactRole, actor: Actor): Promise<{ contact: Contact; added: boolean }>;
   /** Declining again changes nothing; a TransitionError when the person was added. */
   declineContactRequest(sponsorId: string, requestId: string, actor: Actor): Promise<void>;
+  /** Deletes up to `limit` requests answered before `before`, or still open on a sponsorship that ended before it. How many. */
+  deleteContactRequests(before: Date, limit: number): Promise<number>;
 
   /** With `notices`: what the signature owes (its signed copy), written in the same step from the saved agreement. */
   acceptAgreement(sponsorId: string, a: NewAgreement, actor: Actor, notices?: (saved: Agreement) => NewNotice[]): Promise<Agreement>;
@@ -626,6 +628,16 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       if (r.status === 'declined') return;
       resolveRequest(r, 'declined', actor);
       record(sid, 'contact_request_declined', actor, { payload: { requestId: rid } });
+    },
+    async deleteContactRequests(before, limit) {
+      const cutoff = before.toISOString();
+      const endedAt = (sid: string) => (must(sid).status === 'ended' ? log.findLast((e) => e.sponsorId === sid && e.toStatus === 'ended')?.at : undefined);
+      const old = [...contactRequests.values()].filter((r) => {
+        const closedAt = r.status === 'open' ? endedAt(r.sponsorId) : r.resolvedAt;
+        return !!closedAt && closedAt < cutoff;
+      });
+      for (const r of old.slice(0, limit)) contactRequests.delete(r.id);
+      return Math.min(old.length, limit);
     },
     async acceptAgreement(sid, a, actor, notices) {
       must(sid);

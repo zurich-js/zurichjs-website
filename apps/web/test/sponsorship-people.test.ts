@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs';
 import { AGREEMENT, memoryStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleResendInvite } from '../src/pages/api/membership/admin/sponsors/[id]/invite.ts';
 import { handleAdminAddContact } from '../src/pages/api/membership/admin/sponsors/[id]/contacts/index.ts';
 import { handleContactRequestAnswer } from '../src/pages/api/membership/admin/sponsors/[id]/contact-requests/[rid].ts';
 import { handleAdminSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
@@ -149,6 +150,8 @@ describe('the board answers', () => {
     expect(await store.contacts(id)).toHaveLength(2);
     expect(await store.contactByEmail(felix.email)).toMatchObject({ role: 'billing', addedBy: 'board' });
     expect(w.emails.map((e) => [e.to, e.subject])).toEqual([[['felix@acme.ch'], 'You can now manage Acme’s ZurichJS sponsorship']]);
+    expect(w.emails[0]!.text).toContain('Hi Felix\n\nAcme asked us to give you access.\n');
+    expect(w.emails[0]!.text).toContain('How we use your data:\nhttps://zurichjs.com/policies/privacy-policy#sponsor-contacts\n');
     expect(await detail(id)).toMatchObject({ contactRequests: [] });
     expect((await detail(id)).attention).not.toContain('person_requested');
     // They sign in without an invitation to accept.
@@ -196,6 +199,8 @@ describe('the board answers', () => {
   it('adding the same email by hand resolves the request', async () => {
     const { id } = await asked();
     expect((await handleAdminAddContact(asAdmin('/x', { name: 'Felix', email: 'FELIX@acme.ch' }), id, admin())).status).toBe(200);
+    expect((await answer(await handleResendInvite(asAdmin('/x', { requestId: 'click-000001' }), id, admin()))).body).toMatchObject({ emailed: 2 });
+    for (const e of w.emails) expect(e.text).not.toMatch(/asked us to give you access|privacy-policy/);
     expect((await detail(id)).contactRequests).toEqual([]);
   });
 

@@ -309,6 +309,18 @@ describe('sponsor emails', () => {
     }
   });
 
+  it('tells someone the company asked for who asked, and how we use their data; nobody else', () => {
+    const requested = { privacyUrl: 'https://zurichjs.com/policies/privacy-policy#sponsor-contacts' };
+    for (const kind of [{}, { access: true }, { existingPaidThrough: '31st March 2027' }, { contractOnFile: true }]) {
+      const e = renderEmail('sponsor-invite', { ...sponsor, ...kind, message: null, requested });
+      expect(e.text).toContain('Hi Grace\n\nAcme AG asked us to give you access.\n');
+      expect(e.text).toContain(`How we use your data:\n${requested.privacyUrl}\n`);
+      expect(e.html).toContain(`href="${requested.privacyUrl}"`);
+      const other = renderEmail('sponsor-invite', { ...sponsor, ...kind, message: null });
+      expect(other.text).not.toMatch(/asked us|How we use/);
+    }
+  });
+
   it('keeps the line breaks in our own words', () => {
     const e = renderEmail('sponsor-invite', { ...sponsor, message: 'As discussed on our call.\nThe logo goes up next week.\n\nThanks!' });
     expect(e.html).toContain('>As discussed on our call.<br>The logo goes up next week.</p>');

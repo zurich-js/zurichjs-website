@@ -576,6 +576,16 @@ export function postgresStore(db: Queryable): SponsorStore {
       if (r.status === 'open' && (await resolveRequest(sponsorId, requestId, 'declined', 'contact_request_declined', actor)).length) return;
       if ((await contactRequest(sponsorId, requestId)).status === 'added') throw requestAnswered('added');
     },
+    deleteContactRequests: async (before, limit) =>
+      (
+        await q(
+          `delete from sponsor_contact_requests where id in (
+             select r.id from sponsor_contact_requests r join sponsors s on s.id = r.sponsor_id
+             where case when r.status = 'open' then s.status = 'ended' and s.ended_at < $1 else r.resolved_at < $1 end
+             limit $2) returning id`,
+          [before.toISOString(), limit],
+        )
+      ).length,
 
     acceptAgreement: (sponsorId, a, actor, notices) =>
       tx(async (t) => {

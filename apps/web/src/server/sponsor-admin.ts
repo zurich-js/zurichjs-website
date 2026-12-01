@@ -198,20 +198,21 @@ export async function resolveMeetups(eventIds: string[], meetups: () => Promise<
  * Emails the invitation (not started), the "now online" note (imported, paid by bank transfer) or,
  * for a sponsorship that already runs, access to its page. `requestId` marks a resend the board
  * asked for: each click is its own email (a double click is still one), where the automatic
- * invitation is one per plan and day.
+ * invitation is one per plan and day. `requested`: the sponsor asked for this person, and the email says so.
  */
 export async function sendInvitation(
   s: Sponsor,
   contacts: Contact[],
   message: string | null,
   deps: LifecycleDeps,
-  opts: { meetups?: SponsorMeetup[]; requestId?: string } = {},
+  opts: { meetups?: SponsorMeetup[]; requestId?: string; requested?: boolean } = {},
 ): Promise<number> {
   const day = zurichDay(deps.now?.() ?? new Date());
   const existing = s.source === 'imported' && s.paymentMode === 'manual' && s.paidUntil && s.cycle !== 'once' ? longDate(lastDay(s.paidUntil)) : null;
   const access = isRunning(s.status) && !existing;
   const contractOnFile = (await deps.store.documents(s.id)).length > 0;
-  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile, access }), {
+  const requested = opts.requested ? { privacyUrl: new URL('/policies/privacy-policy#sponsor-contacts', deps.origin).toString() } : undefined;
+  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile, access, requested }), {
     ...deps,
     contacts,
     meetups: opts.meetups,

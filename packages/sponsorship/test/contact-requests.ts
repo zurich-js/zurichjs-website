@@ -88,6 +88,29 @@ export function contactRequestRules(store: () => SponsorStore, acme: NewSponsor)
     expect(await other.open()).toHaveLength(1);
   });
 
+  it('deletes what was answered, or is open on an ended sponsorship, before a day; in batches, once', async () => {
+    const { tag, sponsor, ask, open, types } = await setup();
+    const ended = await setup();
+    const soon = () => new Date(Date.now() + 3_600_000);
+    const answered = async (rid: string) => store().declineContactRequest(sponsor.id, rid, board);
+    await ask(`felix@${tag}.ch`);
+    const [r] = await open();
+    await answered(r!.id);
+    await ask(`mia@${tag}.ch`);
+    await ended.ask(`felix@${ended.tag}.ch`);
+    await store().transition(ended.sponsor.id, { to: 'ended', actor: board, reason: 'withdrawn' });
+    expect(await store().deleteContactRequests(new Date(Date.now() - 3_600_000), 100)).toBe(0);
+    await answered(r!.id);
+    expect(await ended.open()).toHaveLength(1);
+    expect(await store().deleteContactRequests(soon(), 1)).toBe(1);
+    expect(await store().deleteContactRequests(soon(), 100)).toBeGreaterThan(0);
+    expect(await store().deleteContactRequests(soon(), 100)).toBe(0);
+    await expect(answered(r!.id)).rejects.toBeInstanceOf(NotFound);
+    expect(await ended.open()).toEqual([]);
+    expect((await open()).map((x) => x.email)).toEqual([`mia@${tag}.ch`]);
+    expect(await types()).toEqual(['created', 'contact_requested', 'contact_request_declined', 'contact_requested']);
+  });
+
   it('finds no request of another sponsor, and keeps one whose author was removed', async () => {
     const { tag, sponsor, ask, open } = await setup();
     const other = await setup();

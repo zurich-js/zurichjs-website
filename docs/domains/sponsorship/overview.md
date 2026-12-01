@@ -117,8 +117,9 @@ A sponsor does not see, add or remove people; it asks for one, and the board add
 
 - **Asking:** any contact of a sponsorship that has not ended, with a name, a work email and optionally what for (`sponsor_contact_requests`). There is one open request per sponsor and email. The answer is the same for someone new, someone already asked for and someone with access, so it tells nobody who has access. Someone who has access already is recorded too, because the page promises an email.
 - **Slack:** one note per request, with the company and a link to the admin area. The person's name and email stay in the database and the admin area, and the history holds ids only.
-- **Adding:** the board adds the person with a role, as it adds any contact, and emails the invitation (or the sign-in email of a running sponsorship) unless it unticks that. The contact and the resolved request are one statement, so a double click adds one person and sends one email. Adding the same email by hand resolves the request too. An email of another sponsor is refused and the request stays open.
+- **Adding:** the board adds the person with a role, as it adds any contact, and emails the invitation (or the sign-in email of a running sponsorship) unless it unticks that. The contact and the resolved request are one statement, so a double click adds one person and sends one email. That email says the company asked for them and links the privacy policy; no other invitation does. Adding the same email by hand resolves the request too. An email of another sponsor is refused and the request stays open.
 - **Declining** emails nobody; the board writes to the sponsor if they should know. An ended sponsorship can only be declined.
+- **Kept for 90 days** (owner, 1st December 2026): the daily check deletes a request 90 days after the board answered it, and one still open 90 days after its sponsorship ended. Open requests of a pending or running sponsorship stay. The number is `CONTACT_REQUEST_RETENTION_DAYS` in `apps/web/src/server/sponsor-request-retention.ts`; the privacy policy ("Sponsor Contacts") names it, and a test fails when they differ. The history keeps the events, with ids only.
 - **What names a colleague:** the signer's name and role on a signed agreement, and the agreement copy emailed to the contacts. Who uploaded a logo is for the board only.
 - **Colleagues a sponsor added before** and who have not accepted keep their invitation (accept or decline); nothing else adds them.
 
@@ -156,6 +157,7 @@ A running one-time sponsorship records a new rebuild ID in the same database tra
 - every notice still queued is sent; given a time budget (`deadline`), it stops early and leaves the rest for the next run
 - an ended sponsorship that still points at a Stripe subscription, Checkout session or payment link (a close that failed) is closed again; a Stripe failure is retried the next day and never stops the other sponsors
 - a payment link attempt that was not kept (see Payment links) is switched off, for pending and running sponsorships too
+- last, old requests for people are deleted ("People"), in batches of 200 while at least 8 s of the budget are left. This step catches its own failures, runs also when a step before failed, and continues in the next run
 
 Card sponsorships need nothing here: Stripe renews, retries and ends them through the webhook.
 
@@ -177,9 +179,8 @@ The schedule is set only in the function's source (`export const config`). `apps
 - **Refunds and disputes:** whether a refund or a lost dispute ends the sponsorship, or takes benefits away, is not decided; the site records and flags them only.
 - **Terminated sponsors:** how the board reviews a request to sponsor again after a termination is not written down; the site only stops the sponsor from restarting alone.
 
-- **Requests for people:** how long answered requests (name, email, note) are kept is not decided; they are kept.
 - **VAT:** the site and receipts say nothing about VAT. If the association is or becomes VAT registered, the prices and the Stripe tax settings change.
-- **Privacy policy:** it should name sponsor contacts (names, emails, roles), people a sponsor asked for and contracts as data kept (a legal page, owner).
+- **Privacy policy:** it says nothing on how long sponsor contacts, agreements and contracts are kept (a legal page, owner); nothing deletes them.
 - **Host tier:** "covering speaker travel qualifies you as Community Friend" is not modelled; the board can import such a sponsorship as Friend, paid by bank transfer.
 - **Invoices:** removed for now. Bringing them back needs reconciling bank transfers against Stripe invoices.
 - **No minimum term** and one email per sponsor are assumptions to confirm.

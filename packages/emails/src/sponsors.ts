@@ -66,9 +66,20 @@ export interface SponsorInviteProps extends SponsorProps {
   contractOnFile?: boolean;
   /** The sponsorship already runs: this only gives the contact access to its page. */
   access?: boolean;
+  /** The company asked us to add this person, who gave us no data themselves. */
+  requested?: { privacyUrl: string };
 }
 
 function sponsorInvite(p: SponsorInviteProps): EmailContent {
+  const content = invitation(p);
+  if (!p.requested) return content;
+  return {
+    ...content,
+    blocks: [{ kind: 'p', text: `${p.companyName} asked us to give you access.` }, ...content.blocks, { kind: 'url', text: 'How we use your data:', url: p.requested.privacyUrl }],
+  };
+}
+
+function invitation(p: SponsorInviteProps): EmailContent {
   if (p.access)
     return {
       subject: `You can now manage ${p.companyName}’s ZurichJS sponsorship`,

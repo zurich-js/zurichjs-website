@@ -9,14 +9,15 @@
  *     ([id]/index.ts): the raffle terms, an eligible sponsorship, an upcoming published meetup, and the
  *     total the board saw (expectTotalMinor, for a prize ZurichJS buys).
  *     The same requestId again returns the raffle it added.
- *     → 200 { ok, raffle } · 400 · 404 · 409
+ *     An offer emails the sponsor's contacts (`email`: whether it went out and to how many; null for a draft).
+ *     → 200 { ok, raffle, email } · 400 · 404 · 409
  */
-import { RaffleRuleError, sameDraft } from '@zurichjs/raffle';
+import { RaffleRuleError, sameDraft, type Raffle } from '@zurichjs/raffle';
 import { quoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../server/http.ts';
 import { loadAdminView, parsePrize, raffleStore, rulesGate, termsGate } from '../../../../../server/raffle.ts';
-import { addBlocks, checkTotal, offerRaffle, parseAmount } from '../../../../../server/raffle-offer.ts';
+import { addBlocks, checkTotal, deliverOffer, offerRaffle, parseAmount } from '../../../../../server/raffle-offer.ts';
 import { raffleTransaction } from '../../../../../server/raffle-transaction.ts';
 import { BOARD, sponsorAdminRoute, type SponsorAdminDeps } from '../../../../../server/sponsor-admin.ts';
 import { currentGate, feeStore, gateView } from '../../../../../server/sponsor-fees.ts';
@@ -74,8 +75,12 @@ export const handleAddRaffle = (request: Request, deps: SponsorAdminDeps = {}) =
       if (!s) return fail(404, 'No such sponsor.');
 
       const content = { ...prize.value, sponsorId: s.id, eventId, budgetMinor: amount?.value.amountMinor ?? 0, feeChoice: amount?.value.feeChoice ?? null, requestId };
+      const answer = async (r: Raffle) => {
+        const email = await deliverOffer(r, raffles, lifecycle);
+        return json(200, { ok: true, raffle: await loadAdminView(r, raffles, fees, origin, policy), email });
+      };
       const before = await raffles.byRequest(requestId);
-      if (before && (!offer || before.stage !== 'draft')) return json(200, { ok: true, raffle: await loadAdminView(sameDraft(before, content), raffles, fees, origin, policy) });
+      if (before && (!offer || before.stage !== 'draft')) return answer(sameDraft(before, content));
 
       const gate = termsGate(policy);
       const figures = amount ? quoteFigures(amount.value.amountMinor, amount.value.feeChoice, await currentGate(fees, policy)) : null;
@@ -89,9 +94,9 @@ export const handleAddRaffle = (request: Request, deps: SponsorAdminDeps = {}) =
         const draft = await stores.raffles.createDraft({ ...content, eventTitle: meetup.title, eventDate: meetup.date }, BOARD);
         // Read again: a second click waited here for the first one's commit.
         if (!(await stores.store.get(s.id))!.rafflesEnabled) await stores.store.update(s.id, { rafflesEnabled: true }, BOARD);
-        return offer && gate.open && draft.stage === 'draft' ? offerRaffle(draft, figures, gate.version, stores) : draft;
+        return offer && gate.open && draft.stage === 'draft' ? offerRaffle(draft, figures, gate, origin, stores) : draft;
       });
-      return json(200, { ok: true, raffle: await loadAdminView(r, raffles, fees, origin, policy) });
+      return answer(r);
     },
     'add the raffle',
   );

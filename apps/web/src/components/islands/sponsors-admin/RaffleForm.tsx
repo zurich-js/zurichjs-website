@@ -10,7 +10,7 @@ import type { FeeChoice } from '@zurichjs/sponsorship';
 import { longDate } from '../../../server/dates.ts';
 import type { PaymentLinkPreview } from '../../../pages/api/membership/admin/sponsors/[id]/payment-link.ts';
 import type { AdminRaffleView } from '../../../server/raffle.ts';
-import type { addBlocks } from '../../../server/raffle-offer.ts';
+import type { OfferEmail, addBlocks } from '../../../server/raffle-offer.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, isUnknown, post } from '../admin-api.ts';
 import { FeeChoiceField, OfferPreview } from './fees.tsx';
@@ -49,6 +49,20 @@ export function useRafflePreview(amountChf: string, feeChoice: FeeChoice, onSign
   };
   return { ...(amount && answer?.key === key ? answer : { preview: null, error: '' }), refresh };
 }
+
+/** Who was emailed about an offer, after it was made. */
+export const emailedLabel = (email: OfferEmail | null | undefined) =>
+  !email
+    ? 'The sponsor sees it on their sponsorship page.'
+    : email.contacts === 0
+      ? 'Nobody was emailed, because no contact has accepted an invitation yet.'
+      : email.sent
+        ? `Emailed to ${email.contacts} ${email.contacts === 1 ? 'contact' : 'contacts'}.`
+        : 'The email was not sent yet. The site tries again every day.';
+
+export const OfferEmailNote = () => (
+  <p class="m-0 text-compact text-ink-2">The sponsor’s contacts get an email when you offer it. A colleague who has not accepted an invitation gets none.</p>
+);
 
 type Preview = ReturnType<typeof useRafflePreview>;
 
@@ -96,7 +110,7 @@ export function AddRaffle({
   enabled: boolean;
   gate: Gate;
   blocks: AddBlocks;
-  onAdded: (r: AdminRaffleView) => void;
+  onAdded: (r: AdminRaffleView, email: OfferEmail | null) => void;
   /** The site did not confirm the save, or the form was used before: the list may have changed. */
   onUnsure: () => void;
   onCancel: () => void;
@@ -129,7 +143,7 @@ export function AddRaffle({
     setError(wrong);
     if (wrong) return;
     setBusy(action);
-    const { status, body } = await post<{ raffle: AdminRaffleView; outcome?: string }>(RAFFLES, {
+    const { status, body } = await post<{ raffle: AdminRaffleView; email: OfferEmail | null; outcome?: string }>(RAFFLES, {
       requestId,
       sponsorId,
       action,
@@ -141,7 +155,7 @@ export function AddRaffle({
     });
     setBusy(null);
     if (status === 401) return onSignedOut();
-    if (status === 200) return onAdded(body.raffle);
+    if (status === 200) return onAdded(body.raffle, body.email);
     const unsure = isUnknown(status, body);
     setError({ field: body.field, message: unsure ? 'We don’t know if this was saved. Try again: the raffle is added once.' : (body.error ?? 'Could not add the raffle.') });
     if (status === 409) preview.refresh();
@@ -193,6 +207,7 @@ export function AddRaffle({
         <p class="m-0 text-compact text-ink-2">The sponsor sends the prize, so the offer has no payment.</p>
       )}
       {!enabled && <p class="m-0 text-compact text-ink-2">Saving or offering turns on “Offer raffles to this sponsor”. A draft stays hidden from them.</p>}
+      <OfferEmailNote />
       {error && !['eventId', 'prize', 'quantity', 'amountChf'].includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
       <div class="flex flex-col gap-2">
         <div class="flex flex-wrap gap-3">

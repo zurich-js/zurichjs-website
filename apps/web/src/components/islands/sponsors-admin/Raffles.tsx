@@ -13,10 +13,11 @@ import { cardClass } from '@zurichjs/design/recipes';
 import { FEE_CHOICE_LABEL, type FeeChoice } from '@zurichjs/sponsorship';
 import { longDate, shortDateTime } from '../../../server/dates.ts';
 import type { AdminRaffleView } from '../../../server/raffle.ts';
+import type { OfferEmail } from '../../../server/raffle-offer.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
-import { AddRaffle, RAFFLES, RaffleAmount, useRafflePreview, type AddBlocks } from './RaffleForm.tsx';
+import { AddRaffle, OfferEmailNote, RAFFLES, RaffleAmount, emailedLabel, useRafflePreview, type AddBlocks } from './RaffleForm.tsx';
 import { RaffleSharing } from './RaffleSharing.tsx';
 import { BASE, Block, CopyLink, Notice, inputChecked, inputValue } from './shared.tsx';
 
@@ -175,9 +176,9 @@ export function Raffles({ id, enabled, onSignedOut, onChanged }: RafflesProps) {
           enabled={enabled}
           gate={data.fees}
           blocks={data.add}
-          onAdded={(r) => {
+          onAdded={(r, email) => {
             setAdding(false);
-            setDone(r.stage === 'draft' ? 'Draft saved. Only the board sees it.' : 'Raffle added and offered. The sponsor sees it on their sponsorship page.');
+            setDone(r.stage === 'draft' ? 'Draft saved. Only the board sees it.' : `Raffle added and offered. ${emailedLabel(email)}`);
             reload();
           }}
           onUnsure={reload}
@@ -216,11 +217,11 @@ function RaffleCard({
   const preview = useRafflePreview(form === 'offer' && r.fulfilment === 'zurichjs' ? (f.amountChf ?? '') : '', feeChoice, onSignedOut);
   const unchecked = form === 'offer' && r.fulfilment === 'zurichjs' && !preview.preview;
 
-  const act = async (action: string, extra: object, message: string) => {
+  const act = async (action: string, extra: object, message: string | ((email: OfferEmail | null | undefined) => string)) => {
     setBusy(true);
     setError('');
     setDone('');
-    const { status, body } = await post<{ raffle: AdminRaffleView }>(`${RAFFLES}/${encodeURIComponent(r.id)}`, { action, ...extra });
+    const { status, body } = await post<{ raffle: AdminRaffleView; email?: OfferEmail | null }>(`${RAFFLES}/${encodeURIComponent(r.id)}`, { action, ...extra });
     setBusy(false);
     if (status === 401) return onSignedOut();
     if (status !== 200) {
@@ -229,7 +230,7 @@ function RaffleCard({
     }
     setForm(null);
     setF({});
-    setDone(message);
+    setDone(typeof message === 'string' ? message : message(body.email));
     await onChanged();
   };
   const field = (key: string, label: string, hint?: string) => (
@@ -408,7 +409,7 @@ function RaffleCard({
             if (busy || unchecked) return;
             if (form === 'discard') void act('discard', {}, 'Draft discarded.');
             if (form === 'offer')
-              void act('offer', { amountChf: f.amountChf, feeChoice, expectTotalMinor: preview.preview?.totalMinor }, 'Offer sent. The sponsor sees it on their sponsorship page.');
+              void act('offer', { amountChf: f.amountChf, feeChoice, expectTotalMinor: preview.preview?.totalMinor }, (email) => `Raffle offered. ${emailedLabel(email)}`);
             if (form === 'decline') void act('decline', { reason: f.reason }, 'Declined.');
             if (form === 'in_kind') void act('in_kind', { note: f.note, reference: f.reference }, 'Recorded: the prize arrived.');
             if (form === 'ledger') void act('ledger', { kind: f.kind ?? 'prize_purchase', amountChf: f.amountChf, note: f.note, reference: f.reference }, 'Cost recorded.');
@@ -443,6 +444,7 @@ function RaffleCard({
                 hint={r.added ? undefined : `They proposed ${r.budget}.`}
               />
             ))}
+          {form === 'offer' && <OfferEmailNote />}
           {form === 'discard' && <p class="m-0 text-compact">The sponsor never sees this draft. It stays in this list as discarded.</p>}
           {(form === 'decline' || form === 'hold' || form === 'cancel') && field('reason', 'Reason', 'The sponsor sees it.')}
           {form === 'hold' && (

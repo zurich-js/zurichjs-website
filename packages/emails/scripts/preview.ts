@@ -49,6 +49,17 @@ const once = {
   meetups: ['ZurichJS Meetup December, 9th December 2026', 'ZurichJS Meetup January, 13th January 2027', 'ZurichJS Meetup February, 10th February 2027'],
 };
 
+const raffleOffer = {
+  prize: 'Mechanical keyboard',
+  quantity: 2,
+  meetupTitle: 'ZurichJS Meetup December',
+  meetupDate: '9th December 2026',
+  payment: { amount: 'CHF 400.00', processingFee: 'CHF 13.75', total: 'CHF 413.75' },
+  termsVersion: '2026-12-01',
+  termsUrl: 'https://zurichjs.com/partners/raffle-terms',
+  offerUrl: 'https://zurichjs.com/partners/account?raffle=r1',
+};
+
 const SAMPLES: { [N in TemplateName]: TemplateProps<N>[] } = {
   'membership-welcome': [term, { ...term, name: 'Grace Hopper', organisationName: 'Acme AG' }],
   'membership-renewed': [{ ...term, term: '10th November 2027 to 9th November 2028', certificateNumber: 'ZJS-2027-0042', nextPayment: '10th November 2028' }],
@@ -171,6 +182,11 @@ const SAMPLES: { [N in TemplateName]: TemplateProps<N>[] } = {
     { ...sponsor, reason: 'terminated' },
   ],
   'sponsor-payment-recorded': [{ ...sponsor, paymentLabel: 'By bank transfer to ZurichJS', amount: 'CHF 1’400', paidThrough: '17th May 2027', reference: 'RF18 5390 0754 7034' }],
+  'sponsor-raffle-offer': [
+    { ...sponsor, ...raffleOffer },
+    { ...sponsor, ...raffleOffer, quantity: 1, payment: { amount: 'CHF 400.00', processingFee: null, total: 'CHF 400.00' } },
+    { ...sponsor, ...raffleOffer, payment: null },
+  ],
   'login-link': [{ url: 'https://zurichjs.com/api/auth/magic-link/verify?token=sample-token&callbackURL=%2Fmembership%2Faccount', validMinutes: 15, firstTime: false }],
 };
 

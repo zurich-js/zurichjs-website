@@ -52,6 +52,18 @@ const raffle = {
   rulesUrl: 'https://zurichjs.com/raffle-rules',
 };
 
+/** What a sponsor gets when we offer a raffle (sponsors.ts). */
+const raffleOffer = {
+  prize: 'Mechanical keyboard',
+  quantity: 2,
+  meetupTitle: 'ZurichJS Meetup December',
+  meetupDate: '9th December 2026',
+  payment: { amount: 'CHF 400.00', processingFee: 'CHF 13.75', total: 'CHF 413.75' },
+  termsVersion: '2026-12-01',
+  termsUrl: 'https://zurichjs.com/partners/raffle-terms',
+  offerUrl: 'https://zurichjs.com/partners/account?raffle=r1',
+};
+
 describe('raffle emails', () => {
   it('give the claim code and the entry link, and never make entry depend on anything else', () => {
     const entry = renderEmail('raffle-entry', raffle);
@@ -232,6 +244,7 @@ describe('layout', () => {
         ...talk,
         ...raffle,
         ...sponsor,
+        ...raffleOffer,
         newPlan: null,
         message: null,
         signerName: 'Grace Hopper',
@@ -328,5 +341,46 @@ describe('sponsor emails', () => {
     expect(ended.text).not.toMatch(/welcome back|Sponsor again/);
     expect(renderEmail('sponsor-payment-recorded', { ...sponsor, amount: 'CHF 840', paidThrough: '17th May 2027', reference: null }).text).toContain('Amount: CHF 840');
     expect(renderEmail('sponsor-welcome', { ...sponsor, term: null, nextPayment: null, needsLogo: false }).text).not.toMatch(/speakers|change your tier/);
+  });
+
+  it('offers a raffle with the frozen amounts, the terms of the offer and nothing charged before they pay', () => {
+    const passedOn = renderEmail('sponsor-raffle-offer', { ...sponsor, ...raffleOffer });
+    expect(passedOn.subject).toBe('Raffle offer for Acme AG: 2 × Mechanical keyboard at ZurichJS Meetup December');
+    expect(passedOn.text).toMatchInlineSnapshot(`
+      "Hi Grace
+
+      This is our offer for a raffle at ZurichJS Meetup December on 9th December 2026, supported by Acme AG. ZurichJS runs the raffle.
+
+      Prize: Mechanical keyboard
+      How many: 2
+      Who provides the prize: ZurichJS buys it with your payment
+      Amount: CHF 400.00
+      Payment processing fee: CHF 13.75
+      Total: CHF 413.75
+
+      The payment processing fee is passed on to you, as its own line on your receipt. Nothing is charged until you accept the offer and pay on your sponsorship page.
+
+      See the offer: https://zurichjs.com/partners/account?raffle=r1
+
+      The raffle terms of this offer (version 2026-12-01):
+      https://zurichjs.com/partners/raffle-terms
+
+      --
+
+      Swiss JavaScript Group, Alderstrasse 30, 8008 Zurich. Questions? Reply to this email or write to hello@zurichjs.com.
+      "
+    `);
+    expect(passedOn.html).toContain('Payment processing fee:</span> <strong>CHF 13.75</strong>');
+    expect(passedOn.html.split('href="https://zurichjs.com/partners/account?raffle=r1"').length - 1).toBe(1);
+
+    const absorbed = renderEmail('sponsor-raffle-offer', { ...sponsor, ...raffleOffer, quantity: 1, payment: { amount: 'CHF 400.00', processingFee: null, total: 'CHF 400.00' } });
+    expect(absorbed.subject).toBe('Raffle offer for Acme AG: Mechanical keyboard at ZurichJS Meetup December');
+    expect(absorbed.text).toContain('Who provides the prize: ZurichJS buys it with your payment\nTotal: CHF 400.00\n\nZurichJS covers the payment fee. Nothing is charged until');
+    expect(absorbed.text).not.toMatch(/Amount:|processing fee/);
+
+    const inKind = renderEmail('sponsor-raffle-offer', { ...sponsor, ...raffleOffer, payment: null });
+    expect(inKind.text).toContain('Who provides the prize: You send it to us\n\nYou send the prize, so there is no payment.');
+    expect(inKind.text).not.toMatch(/CHF|charged|Total/);
+    for (const e of [passedOn, absorbed, inKind]) expect(`${e.subject}${e.html}${e.text}`).not.toMatch(/surcharge/i);
   });
 });

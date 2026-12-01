@@ -1,5 +1,10 @@
 # Knowledge updates
 
+## 2026-12-01
+
+- **Update**: every raffle offer the board makes emails the sponsor's confirmed contacts, and posts a Slack note, queued in the same commit as the offer ([Raffle add-ons](/domains/sponsorship/raffles.md)). The raffle terms, version 2026-12-01, say the sponsor or ZurichJS proposes a prize (owner, 30th November 2026).
+- **Correction**: not every sponsor email names the tier's benefits; the ones about the plan do ([Sponsorship](/domains/sponsorship/overview.md)).
+
 ## 2026-11-30
 
 - **Update**: the board adds a raffle for a sponsor in `/admin/sponsors`, offered at once or kept as a draft the sponsor never sees; a sponsor that has not paid yet can have a draft (owner, 30th November 2026; [Raffle add-ons](/domains/sponsorship/raffles.md)).

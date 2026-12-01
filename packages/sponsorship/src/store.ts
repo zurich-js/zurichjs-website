@@ -156,6 +156,8 @@ export interface SponsorStore {
    * recorded) and what it owes are saved together. Replaying the same notice keys skips the event.
    */
   queueNotices(sponsorId: string, notices: NewNotice[], event?: { type: string; actor: Actor; payload?: Record<string, unknown> }): Promise<number>;
+  /** The notice with this key, sent or not. */
+  notice(key: string): Promise<SponsorNotice | null>;
   /**
    * Unsent notices, oldest first (of one sponsor, or all), claimed for the caller: another sender
    * does not get them until they are done or the claim is five minutes old.
@@ -598,6 +600,12 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       const added = queue(sid, list);
       if (event && (added || !list.length)) record(sid, event.type, event.actor, { payload: event.payload ?? {} });
       return added;
+    },
+    notice: async (key) => {
+      const x = notices.find((y) => y.key === key);
+      if (!x) return null;
+      const { claimedAt: _, ...n } = x;
+      return { ...n };
     },
     claimNotices: async ({ sponsorId, limit }) => {
       const at = Date.parse(now());

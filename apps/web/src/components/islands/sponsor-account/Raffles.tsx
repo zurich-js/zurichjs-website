@@ -64,6 +64,12 @@ export function Raffles({ contactEmail, onSignedOut }: { contactEmail: string; o
     if (!r.ok) return setError(r.error);
     setData(r.data);
   }, []);
+  const loaded = !!data;
+  /** The link in our offer email (`?raffle=<id>`) opens at that raffle. */
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get('raffle');
+    if (loaded && id) document.getElementById(`raffle-${id}`)?.scrollIntoView();
+  }, [loaded]);
   useEffect(() => {
     const request = revision.current;
     void load();
@@ -376,7 +382,7 @@ function Propose({ onSignedOut, onCancel, onDone }: { onSignedOut: () => void; o
         value={f.fulfilment}
         onChange={(v) => setF({ ...f, fulfilment: v })}
         options={[
-          { value: 'zurichjs', label: 'ZurichJS buys it with your money' },
+          { value: 'zurichjs', label: 'ZurichJS buys it with your payment' },
           { value: 'in_kind', label: 'You send it to us' },
         ]}
       />

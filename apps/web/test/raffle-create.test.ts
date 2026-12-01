@@ -1,6 +1,7 @@
 /**
  * The board adds a raffle for a sponsor (POST /api/membership/admin/raffles), on the in-memory stores
  * and on a real Postgres: drafts the sponsor never sees, offering at once, double clicks and retries,
+ * the email an offer owes (queued in its commit, sent once, retried, and only while the offer is open)
  * and the rules an offer keeps (the raffle terms, a paid sponsorship, the host meetup, the total seen).
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -21,12 +22,13 @@ import { membershipDb } from '../src/server/membership-db.ts';
 import { raffleStore } from '../src/server/raffle.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
 import { feeStore } from '../src/server/sponsor-fees.ts';
+import { sendNotices } from '../src/server/sponsor-notices.ts';
 import type { SponsorPolicy } from '../src/server/sponsor-policy.ts';
 import { OFF } from './policy.ts';
 
 const ADMIN = 'admin-password-for-tests';
 const NOW = new Date('2026-11-30T10:00:00Z');
-const POLICY: SponsorPolicy = { ...OFF, raffleTerms: { version: '2026-11-30', url: 'https://zurichjs.com/partners/raffle-terms' }, feePassThrough: { version: '2026-11-30' } };
+const POLICY: SponsorPolicy = { ...OFF, raffleTerms: { version: '2026-12-01', url: 'https://zurichjs.com/partners/raffle-terms' }, feePassThrough: { version: '2026-11-30' } };
 const MEETUPS = [{ id: 'event-dec', title: 'ZurichJS Meetup December', date: '2026-12-09' }];
 const PRIZE = 'Keyboard nobody saw';
 const board = { kind: 'board', id: 'admin' } as const;
@@ -90,27 +92,39 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
   let store: SponsorStore;
   let deps: Record<string, unknown>;
   let stripe: { path: string; params: URLSearchParams }[];
+  let emails: { to: string; subject: string; text: string; key: string }[];
+  let notes: string[];
+  let resendDown: boolean;
   let n = 0;
 
   beforeEach(() => {
     const s = open();
     ({ raffles, fees, store } = s);
     stripe = [];
+    emails = [];
+    notes = [];
+    resendDown = false;
     resetRateLimits();
     const fetchFake = (async (url: string, init: RequestInit = {}) => {
       const path = new URL(url).pathname.replace('/v1/', '');
+      if (url.startsWith('https://api.resend.com')) {
+        if (resendDown) return new Response('', { status: 500 });
+        const m = JSON.parse(String(init.body)) as { to: string[]; subject: string; text: string };
+        emails.push({ to: m.to[0]!, subject: m.subject, text: m.text, key: new Headers(init.headers).get('idempotency-key') ?? '' });
+        return Response.json({ id: 'email' });
+      }
       stripe.push({ path, params: new URLSearchParams(String(init.body ?? '')) });
       if (path === 'prices') return Response.json({ id: `price_${stripe.length}` });
       if (path === 'payment_links') return Response.json({ id: `plink_${name.replace(/\W/g, '')}${++n}`, url: `https://buy.stripe.com/raffle_${n}` });
       throw new Error(`unexpected ${url}`);
     }) as unknown as typeof fetch;
     deps = {
-      env: { ...s.env, ADMIN_PASSWORD: ADMIN, STRIPE_SECRET_KEY: 'sk_test_x', BETTER_AUTH_URL: 'https://zurichjs.com' },
+      env: { ...s.env, ADMIN_PASSWORD: ADMIN, STRIPE_SECRET_KEY: 'sk_test_x', RESEND_API_KEY: 're_test', BETTER_AUTH_URL: 'https://zurichjs.com' },
       policy: POLICY,
       store,
       ...(s.inject ? { raffles, fees } : {}),
       fetch: fetchFake,
-      slack: { post: async () => '1', update: async () => undefined, reply: async () => undefined, ephemeral: async () => undefined },
+      slack: { post: async (t: string) => (notes.push(t), '1'), update: async () => undefined, reply: async () => undefined, ephemeral: async () => undefined },
       meetups: async () => MEETUPS,
       log: () => undefined,
     };
@@ -155,7 +169,7 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
       await read(handleSponsorMe(get(), d)),
       await read(handleRaffles(get(), d)),
       await read(handleCoverage(get(), d)),
-      await read(handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-11-30', quoteId: null }), raffleId, d)),
+      await read(handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-12-01', quoteId: null }), raffleId, d)),
       await read(handleRaffleAnswer(post({ action: 'withdraw' }), raffleId, d)),
       await read(handleRaffleAnswer(post({ action: 'acknowledge_deletion', shareId: 'x', consentId: 'x' }), raffleId, d)),
       await read(handleShareRead(get('?s=x'), raffleId, d)),
@@ -201,13 +215,13 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
     const offered = await act(id, { action: 'offer', amountChf: '400', feeChoice: 'absorb', expectTotalMinor: 40_000 });
     expect(offered).toMatchObject({
       status: 200,
-      body: { raffle: { id, stage: 'offered', termsVersion: '2026-11-30', quote: { base: 'CHF 400.00', surcharge: null, total: 'CHF 400.00' } } },
+      body: { raffle: { id, stage: 'offered', termsVersion: '2026-12-01', quote: { base: 'CHF 400.00', surcharge: null, total: 'CHF 400.00' } } },
     });
     const d = { ...deps, session: async () => user, now: () => NOW } as never;
     const mine = await read(handleRaffles(get(), d));
     expect(mine.body.raffles).toMatchObject([{ id, stage: 'offered', prize: PRIZE, payUrl: null }]);
     // The sponsor accepts and pays as for a proposal of their own.
-    const accepted = await read(handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-11-30', quoteId: offered.body.raffle.quote.id }), id, d));
+    const accepted = await read(handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-12-01', quoteId: offered.body.raffle.quote.id }), id, d));
     expect(accepted).toMatchObject({ status: 200, body: { raffle: { accepted: true, payUrl: expect.stringContaining('https://buy.stripe.com/') } } });
     expect(stripe.filter((c) => c.path === 'prices').map((c) => c.params.get('unit_amount'))).toEqual(['40000']);
     expect((await raffles.events(id)).map((e) => [e.type, e.actor.kind])).toEqual([
@@ -341,7 +355,7 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
     const made = await add(form(s.id, { feeChoice: 'pass_through', expectTotalMinor: next.totalMinor }));
     expect(made.body.raffle.quote).toMatchObject({ base: 'CHF 400.00', surcharge: next.surcharge, total: next.total, feeChoice: 'pass_through', policyVersion: '2026-11-30' });
     const d = { ...deps, session: async () => user, now: () => NOW } as never;
-    await handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-11-30', quoteId: made.body.raffle.quote.id }), made.body.raffle.id, d);
+    await handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-12-01', quoteId: made.body.raffle.quote.id }), made.body.raffle.id, d);
     expect(stripe.filter((c) => c.path === 'prices').map((c) => [c.params.get('unit_amount'), c.params.get('product_data[name]')])).toEqual([
       ['40000', expect.stringContaining(`2 × ${PRIZE}`)],
       [String(next.totalMinor - 40_000), 'Payment processing fee'],
@@ -356,6 +370,165 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
     expect(made.body.raffle).toMatchObject({ stage: 'offered', fulfilment: 'in_kind', quote: null, amount: null, added: { feeChoice: null } });
     const draft = await add(form(s.id, { action: 'draft', fulfilment: 'in_kind' }));
     expect(await act(draft.body.raffle.id, { action: 'offer' })).toMatchObject({ status: 200, body: { raffle: { stage: 'offered', quote: null } } });
+  });
+
+  const daily = (now = NOW) =>
+    sendNotices(
+      {
+        env: deps.env as never,
+        store,
+        origin: 'https://zurichjs.com',
+        fetch: deps.fetch as typeof fetch,
+        slack: deps.slack as never,
+        log: () => undefined,
+        raffles,
+        now: () => now,
+      },
+      { limit: 200 },
+    );
+  const colleague = (sponsorId: string, email: string) => store.addContact(sponsorId, { name: 'Ben Added', email, role: 'other', addedBy: 'sponsor' } as never, board);
+
+  it('emails the confirmed contacts once per offer, with the figures of the frozen quote', async () => {
+    const { s, user } = await sponsor();
+    const invited = await colleague(s.id, `ben-${++n}-${name.length}@acme.ch`);
+    await tariff();
+    const preview = (await read(handleRafflePreview(get('?amountChf=400&feeChoice=pass_through'), { ...deps, now: NOW.getTime() }))).body.preview;
+    const body = form(s.id, { feeChoice: 'pass_through', expectTotalMinor: preview.totalMinor });
+    const [a, b] = await Promise.all([add(body), add(body)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const again = await add(body);
+    expect(again.body.email).toEqual({ sent: true, contacts: 1 });
+    await daily();
+
+    const id = a.body.raffle.id as string;
+    expect(emails).toHaveLength(1);
+    expect(emails[0]).toMatchObject({ to: user.email, subject: `Raffle offer for Acme: 2 × ${PRIZE} at ZurichJS Meetup December` });
+    expect(emails[0]!.to).not.toBe(invited.email);
+    expect(emails[0]!.key).toContain(`raffle-offer:${id}:${a.body.raffle.quote.id}:`);
+    expect(emails[0]!.text).toContain(
+      `Prize: ${PRIZE}\nHow many: 2\nWho provides the prize: ZurichJS buys it with your payment\nAmount: CHF 400.00\nPayment processing fee: ${preview.surcharge}\nTotal: ${preview.total}\n`,
+    );
+    expect(emails[0]!.text).toContain('(version 2026-12-01):\nhttps://zurichjs.com/partners/raffle-terms');
+    expect(emails[0]!.text).toContain(`See the offer: https://zurichjs.com/partners/account?raffle=${id}`);
+    expect(notes.filter((t) => t.includes('Raffle offered'))).toEqual([
+      `:gift: Raffle offered to *Acme* (Community Builder, yearly) for ZurichJS Meetup December (${preview.total}). https://zurichjs.com/admin/sponsors?id=${s.id}`,
+    ]);
+
+    // Another raffle is another offer, at the price ZurichJS absorbs the fee for.
+    expect((await add(form(s.id))).body.email).toEqual({ sent: true, contacts: 1 });
+    expect(emails).toHaveLength(2);
+    expect(emails[1]!.text).toContain('Total: CHF 400.00\n\nZurichJS covers the payment fee.');
+    expect(emails[1]!.text).not.toContain('Amount:');
+  });
+
+  it('emails nothing for a draft, a discard, a hold or a cancellation, and again for a new offer', async () => {
+    const { s } = await sponsor();
+    const draft = await add(form(s.id, { action: 'draft' }));
+    expect(draft.body.email).toBeNull();
+    expect(emails).toEqual([]);
+    const id = draft.body.raffle.id as string;
+    const offer = { action: 'offer', amountChf: '400', feeChoice: 'absorb', expectTotalMinor: 40_000 };
+    const clicks = await Promise.all([act(id, offer), act(id, offer)]);
+    expect(clicks.find((c) => c.status === 200)!.body.email).toEqual({ sent: true, contacts: 1 });
+    expect(emails).toHaveLength(1);
+    const held = await act(id, { action: 'hold', reason: 'Checking the prize' });
+    expect(held.body).not.toHaveProperty('email');
+    expect(emails).toHaveLength(1);
+    expect((await act(id, { ...offer, amountChf: '450', expectTotalMinor: 45_000 })).body.email).toEqual({ sent: true, contacts: 1 });
+    expect(emails.map((e) => e.text.match(/Total: (.*)/)![1])).toEqual(['CHF 400.00', 'CHF 450.00']);
+    await act(id, { action: 'cancel', reason: 'No prize' });
+
+    const kind = (await add(form(s.id, { fulfilment: 'in_kind', amountChf: undefined, feeChoice: undefined, expectTotalMinor: undefined }))).body;
+    expect(kind.email).toEqual({ sent: true, contacts: 1 });
+    await act(kind.raffle.id, { action: 'hold', reason: 'Checking' });
+    const twice = await Promise.all([act(kind.raffle.id, { action: 'offer' }), act(kind.raffle.id, { action: 'offer' })]);
+    expect(twice.map((c) => c.status).sort()).toEqual([200, 409]);
+    expect(emails.slice(2).map((e) => e.text.includes('You send the prize, so there is no payment.') && !e.text.includes('CHF'))).toEqual([true, true]);
+    expect(new Set(emails.map((e) => e.key)).size).toBe(4);
+
+    const proposed = await raffles.create(
+      {
+        sponsorId: s.id,
+        eventId: 'event-dec',
+        eventTitle: 'ZurichJS Meetup December',
+        eventDate: '2026-12-09',
+        prize: PRIZE,
+        quantity: 1,
+        budgetMinor: 30_000,
+        fulfilment: 'zurichjs',
+      },
+      { kind: 'sponsor', id: 'u' },
+    );
+    expect((await act(proposed.id, { action: 'offer', amountChf: '300' })).body.email).toEqual({ sent: true, contacts: 1 });
+    const discarded = (await add(form(s.id, { action: 'draft' }))).body.raffle.id as string;
+    await act(discarded, { action: 'discard' });
+    await daily();
+    expect(emails).toHaveLength(5);
+  });
+
+  it('keeps an email that failed, says so, and sends it once later', async () => {
+    const { s } = await sponsor();
+    resendDown = true;
+    const body = form(s.id);
+    const made = await add(body);
+    expect(made).toMatchObject({ status: 200, body: { raffle: { stage: 'offered' }, email: { sent: false, contacts: 1 } } });
+    expect((await add(body)).body.email).toEqual({ sent: false, contacts: 1 });
+    resendDown = false;
+    expect(emails).toEqual([]);
+    await daily();
+    await daily();
+    expect(emails).toHaveLength(1);
+    expect((await add(body)).body.email).toEqual({ sent: true, contacts: 1 });
+    expect(emails).toHaveLength(1);
+  });
+
+  it('does not send the email of an offer that is no longer open', async () => {
+    const queued = async () => {
+      const { s, user } = await sponsor();
+      resendDown = true;
+      const r = (await add(form(s.id))).body.raffle;
+      resendDown = false;
+      return { s, user, r };
+    };
+    const cancelled = await queued();
+    await act(cancelled.r.id, { action: 'cancel', reason: 'No prize' });
+    const held = await queued();
+    await act(held.r.id, { action: 'hold', reason: 'Checking' });
+    const accepted = await queued();
+    const d = { ...deps, session: async () => accepted.user, now: () => NOW } as never;
+    expect((await read(handleRaffleAnswer(post({ action: 'accept', confirm: true, termsVersion: '2026-12-01', quoteId: accepted.r.quote.id }), accepted.r.id, d))).status).toBe(
+      200,
+    );
+    const ended = await queued();
+    await store.transition(ended.s.id, { to: 'ended', actor: board, reason: 'terminated' });
+    const overdue = await queued();
+    await store.transition(overdue.s.id, { to: 'past_due', actor: { kind: 'stripe', id: 'evt' } });
+    await daily();
+    expect(emails.map((e) => e.to)).toEqual([overdue.user.email]);
+
+    // Held and offered again before the first email went out: only the new offer's email does.
+    emails.length = 0;
+    const again = await queued();
+    await act(again.r.id, { action: 'hold', reason: 'Checking' });
+    resendDown = true;
+    expect((await act(again.r.id, { action: 'offer', amountChf: '450', feeChoice: 'absorb', expectTotalMinor: 45_000 })).status).toBe(200);
+    resendDown = false;
+    await daily();
+    expect(emails.map((e) => e.text.match(/Total: (.*)/)![1])).toEqual(['CHF 450.00']);
+
+    const late = await queued();
+    emails.length = 0;
+    await daily(new Date('2026-12-10T10:00:00Z'));
+    expect(emails).toEqual([]);
+    expect(await store.claimNotices({ sponsorId: late.s.id, limit: 20 })).toEqual([]);
+  });
+
+  it('says when nobody can be emailed', async () => {
+    const { s } = await sponsor();
+    const contacts = store.contacts.bind(store);
+    const unconfirmed = { ...store, contacts: async (id: string) => (await contacts(id)).map((c) => ({ ...c, addedBy: 'sponsor' as const, userId: null })) };
+    expect((await add(form(s.id), { store: unconfirmed })).body.email).toEqual({ sent: true, contacts: 0 });
+    expect(emails).toEqual([]);
   });
 
   it('refuses wrong input, strangers and other sites', async () => {
@@ -395,6 +568,51 @@ describe.each(kinds)('adding a raffle $name', ({ name, skip, open }) => {
       expect(await all(s.id)).toEqual([]);
       expect((await store.get(s.id))!.rafflesEnabled).toBe(false);
       expect((await add(body)).body.raffle.stage).toBe('offered');
+    });
+
+    it('never commits an offer without its email, or an email without its offer', async () => {
+      const { s } = await sponsor();
+      const owed = () => db!.sql(`select count(*) from sponsor_notices where sponsor_id = '${s.id}'`);
+      const failing = async (table: string, body: unknown) => {
+        db!.sql(`create function no_row() returns trigger language plpgsql as $$ begin raise exception 'down'; end $$;
+          create trigger no_row before insert on ${table} for each row execute function no_row();`);
+        const answer = await add(body);
+        db!.sql(`drop trigger no_row on ${table}; drop function no_row();`);
+        return answer;
+      };
+      for (const over of [{}, { fulfilment: 'in_kind', amountChf: undefined, feeChoice: undefined, expectTotalMinor: undefined }]) {
+        expect(await failing('sponsor_notices', form(s.id, over))).toMatchObject({ status: 502, body: { outcome: 'unknown' } });
+        expect(await all(s.id)).toEqual([]);
+      }
+      expect(await fees.quotes(s.id)).toEqual([]);
+      db!.sql(`create function late_fail() returns trigger language plpgsql as $$ begin raise exception 'down'; end $$;
+        create constraint trigger late_fail after insert on sponsor_notices deferrable initially deferred for each row execute function late_fail();`);
+      expect((await add(form(s.id))).status).toBe(502);
+      db!.sql('drop trigger late_fail on sponsor_notices; drop function late_fail();');
+      expect(await all(s.id)).toEqual([]);
+      expect(owed()).toBe('0');
+      expect(emails).toEqual([]);
+      const kind = (await add(form(s.id, { action: 'draft', fulfilment: 'in_kind' }))).body.raffle.id as string;
+      db!.sql(`create function no_row() returns trigger language plpgsql as $$ begin raise exception 'down'; end $$;
+        create trigger no_row before insert on sponsor_notices for each row execute function no_row();`);
+      expect((await act(kind, { action: 'offer' })).status).toBe(502);
+      db!.sql('drop trigger no_row on sponsor_notices; drop function no_row();');
+      expect((await raffles.get(kind))!.stage).toBe('draft');
+      expect((await act(kind, { action: 'offer' })).body.email).toEqual({ sent: true, contacts: 1 });
+      expect(owed()).toBe('2');
+    });
+
+    it('delivers the email from the daily job when the request stopped right after the commit', async () => {
+      const { s, user } = await sponsor();
+      const stopped = { ...store, claimNotices: async () => Promise.reject(new Error('stopped')) };
+      const made = await add(form(s.id), { store: stopped });
+      expect(made.body.email).toEqual({ sent: false, contacts: 1 });
+      // As the daily job runs it: no raffle store given, the database's own.
+      await sendNotices(
+        { env: deps.env as never, store, origin: 'https://zurichjs.com', fetch: deps.fetch as typeof fetch, slack: deps.slack as never, now: () => NOW },
+        { limit: 200 },
+      );
+      expect(emails.map((e) => e.to)).toEqual([user.email]);
     });
   }
 });

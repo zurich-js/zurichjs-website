@@ -69,7 +69,7 @@ describe('the sponsor policy', () => {
       fees: memoryFeeStore(),
     });
     expect(await r.json()).toMatchObject({
-      terms: { open: true, version: '2026-11-30' },
+      terms: { open: true, version: '2026-12-01' },
       rules: { open: true, version: '2026-11-30' },
       fees: { open: false, reason: 'No card tariff is entered yet. ZurichJS covers the fees.' },
     });

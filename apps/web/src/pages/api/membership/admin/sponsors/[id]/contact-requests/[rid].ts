@@ -35,7 +35,7 @@ export const handleContactRequestAnswer = (request: Request, id: string, rid: st
         const { contact, added } = await store.fulfilContactRequest(s.id, rid, role.value, BOARD);
         let emailed = 0;
         try {
-          if (body.sendEmail !== false) emailed = await sendInvitation(s, [contact], null, lifecycle, { requestId: rid });
+          if (body.sendEmail !== false) emailed = await sendInvitation(s, [contact], null, lifecycle, { requestId: rid, requested: true });
         } catch (cause) {
           console.error(`[sponsorship-admin] invitation for contact ${contact.id} not sent`, cause);
         }

@@ -3,7 +3,7 @@ title: Privacy policy
 tab: Privacy
 order: 2
 description: 'How ZurichJS and the Swiss JavaScript Group collect, use and protect your personal data at our events, on this website and as a member of the association.'
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 ## Introduction
@@ -77,6 +77,24 @@ We use these service providers, who process the data on our behalf:
 - **Neon** to host the database of entries.
 
 We delete your name, your email address and the note on the prize 90 days after the prize is delivered or the raffle is cancelled. We keep a record of the raffle and its draws without your name or email address. It includes the claim codes, the number of entries, and the times of entries and draws.
+
+## Sponsor Contacts
+
+If you are a contact of a company that sponsors ZurichJS, we process this data to run the sponsorship:
+
+- **Contact Data:** your name, your work email address, and your role in the sponsorship (primary contact, billing contact or colleague).
+- **Sign-in Data:** the sign-in links we email you, when you signed in, and for security, the IP address and browser of your sessions.
+- **Agreement Data:** if you sign a sponsorship agreement, your name, job title and email address, and when you signed.
+
+We use these service providers, who process the data on our behalf:
+
+- **Stripe** for payments and receipts. It receives the email address receipts go to.
+- **Resend** to send emails.
+- **Netlify** to host this website and the files of a sponsorship, such as logos and contracts.
+- **Neon** to host the database.
+- **Slack** for notes to the board, which can include your name.
+
+A sponsor can ask us to give a colleague access to its sponsorship page. The sponsor then gives us the colleague's name and work email address, and can add a short note. We use this only to answer the request and to invite the colleague. A colleague we add becomes a contact of the sponsor. We delete the request 90 days after we answer it. If the sponsorship ends before we answer, we delete the request 90 days after the sponsorship ended.
 
 ## Data Security
 

@@ -11,7 +11,7 @@
  *     contract was signed outside the site).
  *   - Only one payment page is open per sponsor: opening a new Checkout closes the last one.
  *   - The billing portal (STRIPE_SPONSOR_PORTAL_CONFIG, else the members' one) only changes the
- *     card and shows receipts: plan changes and endings go through the site.
+ *     card: plan changes and endings go through the site.
  *   - A higher tier on the same cycle applies now and charges the prorated difference; everything
  *     else is a subscription schedule that switches at the renewal.
  *
@@ -483,16 +483,25 @@ export async function closePaymentLink(s: Sponsor, store: SponsorStore, deps: St
   await store.linkStripeIf(s.id, { paymentLinkId: s.paymentLinkId }, { paymentLinkId: null, paymentLinkUrl: null }, { kind: 'stripe', id: s.paymentLinkId });
 }
 
-/** The billing portal: STRIPE_SPONSOR_PORTAL_CONFIG, else the members' configuration (same rules). */
-export async function createPortalSession(s: Sponsor, origin: string, deps: StripeDeps): Promise<string> {
+/**
+ * The billing portal: STRIPE_SPONSOR_PORTAL_CONFIG, else the members' configuration (same rules).
+ * `cardOnly` opens its page for a new card and comes back here after it.
+ */
+export async function createPortalSession(s: Sponsor, origin: string, deps: StripeDeps, cardOnly = false): Promise<string> {
   if (!s.stripeCustomerId) throw new StripeUnavailable('This sponsor has no Stripe customer yet.');
   const configuration = deps.env.STRIPE_SPONSOR_PORTAL_CONFIG || deps.env.STRIPE_MEMBER_PORTAL_CONFIG;
   if (!configuration) throw new StripeUnavailable('STRIPE_SPONSOR_PORTAL_CONFIG (or STRIPE_MEMBER_PORTAL_CONFIG) is not set');
+  const account = new URL('/partners/account', origin).toString();
   const r = await api<{ url: string }>(
     deps,
     'POST',
     'billing_portal/sessions',
-    stripeForm({ customer: s.stripeCustomerId, configuration, return_url: new URL('/partners/account', origin).toString() }),
+    stripeForm({
+      customer: s.stripeCustomerId,
+      configuration,
+      return_url: account,
+      ...(cardOnly ? { flow_data: { type: 'payment_method_update', after_completion: { type: 'redirect', redirect: { return_url: account } } } } : {}),
+    }),
   );
   return r.url;
 }

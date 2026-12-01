@@ -27,7 +27,7 @@ export type StatusAction =
   | { kind: 'pay'; label: string; href: string }
   /** Moves to a heading on this page. */
   | { kind: 'jump'; label: string; to: string }
-  /** Opens the card and receipts page, the "keep it" request, the form to sponsor again, or the card form. */
+  /** Opens Stripe's page for the card, the "keep it" request, the form to sponsor again, or the card form. */
   | { kind: 'portal' | 'keep' | 'restart' | 'card' | 'email'; label: string };
 
 export interface AccountStatus {

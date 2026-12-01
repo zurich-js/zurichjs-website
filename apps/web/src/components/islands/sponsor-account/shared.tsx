@@ -1,7 +1,6 @@
 /** Small pieces every part of /partners/account uses: calls to the API, results of an action, rows and links. */
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { Button } from '@zurichjs/design/islands/Button';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { api } from '../admin-api.ts';
 import { useFocusWhen } from '../forms/shared.tsx';
@@ -69,14 +68,14 @@ export function Mail({ email }: { email: string }) {
   );
 }
 
-/** Stripe's billing portal: the card, the billing email and receipts. */
-export function usePortal(ctx: Ctx) {
+/** Stripe's billing portal; `cardOnly` asks for its page for a new card. */
+export function usePortal(ctx: Ctx, cardOnly = false) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const open = async () => {
     setBusy(true);
     setError('');
-    const r = await call<{ url: string }>('/api/sponsorship/portal', {}, ctx);
+    const r = await call<{ url: string }>('/api/sponsorship/portal', { json: { cardOnly } }, ctx);
     if (!r) return;
     if (!r.ok) {
       setBusy(false);
@@ -85,20 +84,4 @@ export function usePortal(ctx: Ctx) {
     location.assign(r.url);
   };
   return { busy, error, open };
-}
-
-export function PortalButton({ ctx }: { ctx: Ctx }) {
-  const portal = usePortal(ctx);
-  return (
-    <>
-      <Button variant="secondary" disabled={portal.busy} onClick={() => void portal.open()}>
-        {portal.busy ? 'Opening Stripe…' : 'Open card and receipts'}
-      </Button>
-      {portal.error && (
-        <div class="md:basis-full">
-          <Notice tone="danger" live title={portal.error} />
-        </div>
-      )}
-    </>
-  );
 }

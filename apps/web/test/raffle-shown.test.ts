@@ -12,13 +12,25 @@ import { rafflesShown } from '../src/server/raffle.ts';
 
 const board = { kind: 'board', id: 'admin' } as const;
 const ana = { kind: 'sponsor', id: 'u-ana' } as const;
-const at = (min: number) => new Date(Date.parse('2026-12-01T10:00:00Z') + min * 60_000);
+/** The database checks expiry against its own clock, so the dates follow the real one. */
+const T0 = Math.floor(Date.now() / 60_000) * 60_000;
+const MEETUP = new Date(T0 + 8 * 86_400_000);
+const at = (min: number) => new Date(T0 + min * 60_000);
 
 async function rules(store: RaffleStore, sponsorId: string, contactId: string) {
   const shown = (rafflesEnabled = false) => rafflesShown({ id: sponsorId, rafflesEnabled }, store);
   const propose = () =>
     store.create(
-      { sponsorId, eventId: 'event-dec', eventTitle: 'December', eventDate: '2026-12-09', prize: 'Keyboard', quantity: 1, budgetMinor: 50_000, fulfilment: 'in_kind' },
+      {
+        sponsorId,
+        eventId: 'event-dec',
+        eventTitle: 'December',
+        eventDate: MEETUP.toISOString().slice(0, 10),
+        prize: 'Keyboard',
+        quantity: 1,
+        budgetMinor: 50_000,
+        fulfilment: 'in_kind',
+      },
       ana,
     );
   expect(await shown()).toBe(false);
@@ -38,7 +50,7 @@ async function rules(store: RaffleStore, sponsorId: string, contactId: string) {
   await store.openEntries(r.id, {
     rulesVersion: 'rules-1',
     rulesUrl: 'https://zurichjs.com/raffle-rules',
-    closesAt: '2026-12-09T19:30:00.000Z',
+    closesAt: MEETUP.toISOString(),
     actor: board,
     sharing: { purpose: 'invite you to a workshop', privacyUrl: 'https://acme.example/privacy', version: 'share-1', noticeUrl: 'https://example.test/policy' },
   });

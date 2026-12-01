@@ -8,7 +8,7 @@
  * a `pg.Pool` (apps/web/src/server/membership-db.ts) or a `pg.Client`.
  */
 import { checkTransition, TransitionError } from './state.ts';
-import { CLAIM_TTL_MS, DuplicateEmail, MemberNotFound, normaliseEmail, type MemberStore, type MemberDelivery, type CheckoutAttempt } from './store.ts';
+import { AnonymiseRefused, CLAIM_TTL_MS, DuplicateEmail, MemberNotFound, normaliseEmail, type MemberStore, type MemberDelivery, type CheckoutAttempt } from './store.ts';
 import type { Actor, Certificate, Member, MemberEvent, MemberPatch, Status } from './types.ts';
 
 export interface Queryable {
@@ -138,6 +138,8 @@ export const toPatchRow = (patch: MemberPatch): Record<string, unknown> =>
 function mapError(err: unknown): Error {
   const e = err as { code?: string; message?: string; constraint?: string };
   const msg = e.message ?? '';
+  const refused = /member_(?:already_anonymised|retention_not_reached|payment_work_open|rejoined)/.exec(msg);
+  if (refused) return new AnonymiseRefused(refused[0]);
   if (msg.includes('member_transition_conflict')) return new TransitionError('The membership changed in the meantime. Look again.', 'conflict');
   if (e.code === '23505' && (e.constraint === 'members_email_key' || /email/.test(msg))) return new DuplicateEmail('that email');
   if (e.code === 'P0002') return new MemberNotFound('');
@@ -363,6 +365,18 @@ export function postgresStore(db: Queryable, locked = false): MemberStore {
         actor.id,
         JSON.stringify(payload),
       ]);
+    },
+    async dueForAnonymisation(limit) {
+      const rows = await q<MemberRow>(
+        `select * from members
+         where status = 'ended' and anonymised_at is null and ended_at <= now() - interval '1 year' and (paid_until is null or paid_until <= current_date)
+         order by md5(id::text || current_date::text) limit $1`,
+        [limit],
+      );
+      return rows.map(fromRow);
+    },
+    async anonymise(id, by) {
+      await q('select member_anonymise($1, $2)', [id, by]);
     },
     async events(id) {
       const rows = await q<EventRow>('select * from member_events where member_id = $1 order by at asc, id asc', [id]);

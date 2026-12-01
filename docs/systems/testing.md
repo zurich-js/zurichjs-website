@@ -20,7 +20,7 @@ timestamp: "2026-11-19T00:00:00Z"
 
 - **Packages:** event state, schedules and readiness (`packages/events/test`); content mappers, the ImageKit and Sane reads, partners, and `types-in-sync.test.ts` (`packages/content/test`); form schemas; form forwarding and email; the design tokens and recipes; the emails; membership state and the Postgres store; the agent's tools, publish flow, prompt and the CFP bot (`packages/agent/test`).
 - **The app:** API handlers tested with injected `fetch` (donations, forms, membership, admin, speaker feedback, rebuild, Slack interactivity, the CFP bot's functions end to end with fake Slack, Sanity and model), the certificate, and `apps/web/test/stack.test.ts` (Astro 7, Tailwind 4, Node version, design-system ownership).
-- **Database tests** (`packages/membership/test/db.test.ts`, `apps/web/test/admin-db.test.ts`, `apps/web/test/cfp-db.test.ts`) run the SQL on a real Postgres and skip when no Postgres binaries are installed.
+- **Database tests** (`packages/membership/test/db.test.ts`, `apps/web/test/admin-db.test.ts`, `apps/web/test/cfp-db.test.ts`, `apps/web/test/member-retention-db.test.ts`) run the SQL on a real Postgres and skip when no Postgres binaries are installed.
 - **`tools/agents.test.ts`** keeps the agent docs true: every repository path named in backticks in `AGENTS.md`, the [Slack content agent](/systems/slack-agent.md) concept, the playbooks and the roles exists; playbooks and roles have valid frontmatter; `CLAUDE.md` only imports `AGENTS.md`; `.mcp.json` pins its packages and takes credentials from the environment; the Slack manifests point at functions that exist.
 
 ## End to end (Playwright)

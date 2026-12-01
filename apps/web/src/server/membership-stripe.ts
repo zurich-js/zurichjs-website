@@ -126,7 +126,8 @@ function openSession(memberId: string, saved: CheckoutAttempt, deps: StripeDeps)
   );
 }
 
-async function assertNoSubscription(customer: string, deps: StripeDeps) {
+/** Throws `AlreadySubscribed` while the customer has a membership subscription that is not over. */
+export async function assertNoSubscription(customer: string, deps: StripeDeps) {
   let after: string | undefined;
   do {
     const page = await stripeApi<{ data: { id: string; status: string; metadata?: Record<string, string> }[]; has_more?: boolean }>(

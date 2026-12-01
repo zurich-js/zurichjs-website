@@ -2,6 +2,8 @@
 
 ## 2026-12-01
 
+- **Update**: the daily membership job anonymises members a year after their membership ended, and deletes expired sign-ins. Anonymising reaches the history, every sign-in account the member used and the Stripe ids kept next to the member; a member who joined again, owes or still pays is kept ([Membership](/domains/membership/overview.md), Data retention; the retention Spec is shipped).
+- **Correction**: the history did hold free text, the note given with a resignation, and Stripe ids; they go when the member is anonymised ([Membership](/domains/membership/overview.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: a sponsor's page no longer lists, adds or removes people, and its API no longer answers with colleagues. A sponsor asks for a person, and the board adds or declines them in `/admin/sponsors` (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: every raffle offer the board makes emails the sponsor's confirmed contacts, and posts a Slack note, queued in the same commit as the offer ([Raffle add-ons](/domains/sponsorship/raffles.md)). The raffle terms, version 2026-12-01, say the sponsor or ZurichJS proposes a prize (owner, 30th November 2026).

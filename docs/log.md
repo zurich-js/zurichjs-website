@@ -91,6 +91,9 @@
 
 ## 2026-11-19
 
+- **Update**: membership has four levels: Enthusiast (CHF 100 a quarter, CHF 400 a year) and Advocate (CHF 150, CHF 600) join Basic Member and Supporter, with perks that scale (yearly workshop vouchers, priority on partner conference offers). Supporter loses "Free or discounted workshops" and has priority event access. Terms version `2026-11-19` ([Membership](/domains/membership/overview.md), [Membership payments](/domains/membership/api.md), [decision](/reference/decisions/studio-membership-design.md)).
+- **Update**: the member register: date of birth, street and number, postcode, city and phone are asked when joining online, backfilled by the board in the admin area, and part of the CSV import and export ([Membership](/domains/membership/overview.md), [Membership frontend](/domains/membership/frontend.md)).
+- **Update**: `TextField` shows a disabled input as disabled (`opacity-50`, as `ChipGroup`) ([Components](/systems/design-system/components.md)).
 - **Update**: the local Docker stack migrates its Postgres with `apps/web/scripts/db-migrate.mjs`, the script every Netlify build runs, when the site starts; `tools/docker/migrate.sh` and the `migrate` service are gone ([Local development](/systems/local-development.md)).
 - **Update**: Slack notifications can say where they come from: `[local]` from the Docker stack, and `[preview]` once `SLACK_ENV_LABEL` is set in Netlify for deploy previews and branch deploys ([Environment variables](/systems/operations/environment.md)).
 - **Correction**: the local development page said nothing from the Docker stack reaches Slack; with the Slack variables set, notifications go to the real channels.

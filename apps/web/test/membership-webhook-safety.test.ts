@@ -121,7 +121,8 @@ async function setup() {
   return { w, store, hook, checkout };
 }
 
-const join = { kind: 'person', name: 'Ada Lovelace', level: 'supporter', cycle: 'yearly', termsVersion: TERMS.version };
+const details = { birthDate: '1990-05-23', street: 'Alderstrasse 30', postalCode: '8008', city: 'Zurich', phone: '+41 79 123 45 67' };
+const join = { kind: 'person', name: 'Ada Lovelace', level: 'supporter', cycle: 'yearly', termsVersion: TERMS.version, ...details };
 
 async function paidMember() {
   const t = await setup();

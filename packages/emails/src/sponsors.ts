@@ -78,7 +78,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         { kind: 'p', text: `You have access to ${p.companyName}’s ZurichJS sponsorship page.` },
         ...say(p.message),
         plan(p, []),
-        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and add colleagues.' },
+        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and ask us to add a colleague.' },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
     };
@@ -94,7 +94,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         ...benefits(p.tierName, p.benefits),
         {
           kind: 'p',
-          text: 'Sign in with this email address to check your billing details, upload your logo and add colleagues. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
+          text: 'Sign in with this email address to check your billing details, upload your logo and ask us to add a colleague. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
         },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
@@ -115,7 +115,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
           : 'Sign in with this email address to check it, sign the sponsorship agreement, add your billing details and logo, and pay by card.',
       },
       { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
-      { kind: 'small', text: 'Nothing is charged until you pay on that page. Colleagues can be added there too.' },
+      { kind: 'small', text: 'Nothing is charged until you pay on that page. You can ask us to add a colleague there too.' },
     ],
   };
 }
@@ -175,8 +175,8 @@ function sponsorWelcome(p: SponsorWelcomeProps): EmailContent {
       {
         kind: 'small',
         text: recurring
-          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and add colleagues.'
-          : 'On your sponsorship page you can see your receipt, update your logo and add colleagues.',
+          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and ask us to add a colleague.'
+          : 'On your sponsorship page you can see your receipt, update your logo and ask us to add a colleague.',
       },
     ],
   };

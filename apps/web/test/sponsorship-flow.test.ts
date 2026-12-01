@@ -28,7 +28,6 @@ import { handleRecordPayment } from '../src/pages/api/membership/admin/sponsors/
 import { handleSuggest } from '../src/pages/api/membership/admin/sponsors/[id]/suggest.ts';
 import { handleUndoEnd } from '../src/pages/api/sponsorship/end/undo.ts';
 import { handleEnd } from '../src/pages/api/sponsorship/end.ts';
-import { handleAddContact } from '../src/pages/api/sponsorship/contacts/index.ts';
 import { handleInvitation } from '../src/pages/api/sponsorship/invitation.ts';
 import { handleLogoUpload } from '../src/pages/api/sponsorship/logo/index.ts';
 import { handleSponsorMe } from '../src/pages/api/sponsorship/me.ts';
@@ -1209,8 +1208,9 @@ describe('sponsorship flow', () => {
       { kind: 'board', id: 'admin' },
     );
     const sent = w.emails.length;
-    const added = await handleAddContact(post('/api/sponsorship/contacts', { name: 'Felix Finance', email: 'felix@acme.ch', role: 'billing' }), user());
-    expect(await added.json()).toMatchObject({ contact: { pending: true } });
+    // Added by a colleague, from before sponsors asked the board for people.
+    const colleague = { kind: 'sponsor', id: 'user-grace' } as const;
+    await store.addContact(sponsor.id, { name: 'Felix Finance', email: 'felix@acme.ch', role: 'billing', addedBy: 'sponsor' }, colleague);
     expect(w.emails.length).toBe(sent);
 
     const felix = { id: 'user-felix', email: 'felix@acme.ch' };
@@ -1220,7 +1220,7 @@ describe('sponsorship flow', () => {
     expect(await me(felix)).toMatchObject({ sponsor: { companyName: 'Acme' }, contact: { pending: false } });
 
     // The board can invite an email a colleague added but nobody accepted.
-    await handleAddContact(post('/api/sponsorship/contacts', { name: 'Someone', email: 'cto@initech.com' }), user());
+    await store.addContact(sponsor.id, { name: 'Someone', email: 'cto@initech.com', role: 'other', addedBy: 'sponsor' }, colleague);
     const r = await handleAddSponsor(
       asAdmin('/x', { mode: 'invite', companyName: 'Initech', contactName: 'Peter', contactEmail: 'cto@initech.com', tier: 'friend', cycle: 'yearly' }),
       adminDeps(),

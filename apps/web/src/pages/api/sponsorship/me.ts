@@ -4,7 +4,7 @@
  * GET /api/sponsorship/me   (session cookie)
  *   200 {
  *     ok, email,
- *     contact, sponsor | null, contacts, agreements, logos, contracts, pendingChange,
+ *     contact (this person, never a colleague), sponsor | null, agreements (signer's name and role), logos, contracts, pendingChange,
  *     pendingChangeUnknown (Stripe could not be asked, or its schedule could not be read: pendingChange says nothing),
  *     agreementVersion, signedCurrent (an agreement on the current version exists: one tick is enough),
  *     signer: { name, title } | null (this person's last signature, to prefill),
@@ -16,13 +16,13 @@
  *   }
  *   401 · 503 · 502
  *
- * No Stripe ids, notes or audit log: those are for the board.
+ * No Stripe ids, notes or audit log, and no other contact's name, email or role: those are for the board.
  */
 import { AGREEMENT, type Sponsor } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { json, methodNotAllowed } from '../../../server/http.ts';
 import { raffleStore, rafflesShown } from '../../../server/raffle.ts';
-import { agreementView, contactView, documentView, logoView, sponsorView } from '../../../server/sponsor.ts';
+import { contactView, documentView, sponsorAgreementView, sponsorLogoView, sponsorView } from '../../../server/sponsor.ts';
 import { offerCover } from '../../../server/sponsor-lifecycle.ts';
 import { signedInSponsor, type SponsorRouteDeps } from '../../../server/sponsor-route.ts';
 import { pendingChange } from '../../../server/sponsor-stripe.ts';
@@ -54,8 +54,7 @@ export const handleSponsorMe = (request: Request, deps: SponsorRouteDeps = {}) =
           sponsor: null,
           invitation: invitation ? { company: invitation.sponsor.companyName, tierName: tierInfo(invitation.sponsor.tier).name } : null,
         });
-      const [contacts, agreements, logos, documents, meetups, pending, cover] = await Promise.all([
-        store.contacts(s.id),
+      const [agreements, logos, documents, meetups, pending, cover] = await Promise.all([
         store.agreements(s.id),
         store.logos(s.id),
         store.documents(s.id),
@@ -77,9 +76,8 @@ export const handleSponsorMe = (request: Request, deps: SponsorRouteDeps = {}) =
         contact: contactView(contact),
         // What covers the current offer decides how they sign: an ended or restarted one signs again in full.
         sponsor: sponsorView(s, meetups, cover.contracts.length > 0),
-        contacts: contacts.map(contactView),
-        agreements: agreements.map(agreementView),
-        logos: logos.slice(0, 5).map(logoView),
+        agreements: agreements.map(sponsorAgreementView),
+        logos: logos.slice(0, 5).map(sponsorLogoView),
         contracts: documents.map(documentView),
         pendingChange: pending.change,
         pendingChangeUnknown: pending.unknown,

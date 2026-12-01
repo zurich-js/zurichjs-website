@@ -2,6 +2,7 @@
 
 ## 2026-12-01
 
+- **Update**: a sponsor's page no longer lists, adds or removes people, and its API no longer answers with colleagues. A sponsor asks for a person, and the board adds or declines them in `/admin/sponsors` (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: every raffle offer the board makes emails the sponsor's confirmed contacts, and posts a Slack note, queued in the same commit as the offer ([Raffle add-ons](/domains/sponsorship/raffles.md)). The raffle terms, version 2026-12-01, say the sponsor or ZurichJS proposes a prize (owner, 30th November 2026).
 - **Correction**: not every sponsor email names the tier's benefits; the ones about the plan do ([Sponsorship](/domains/sponsorship/overview.md)).
 

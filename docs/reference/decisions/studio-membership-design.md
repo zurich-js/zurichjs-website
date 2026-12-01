@@ -179,7 +179,7 @@ Items marked "owner" are stated as his in the code or the commits; the rest are 
 
 ## Self-serve sponsorships (owner, 18th November 2026)
 
-- **What:** sponsors get the same self-serve system as members: the board invites a company or brings an existing sponsorship onto the site, a contact signs the sponsorship agreement and pays, and the sponsor manages tier, billing, payment details, logo and colleagues at `/partners/account`. The board works in `/admin/sponsors`; the Slack bot can answer questions about sponsors (read only). Design and open points: [Sponsorship](/domains/sponsorship/overview.md).
+- **What:** sponsors get the same self-serve system as members: the board invites a company or brings an existing sponsorship onto the site, a contact signs the sponsorship agreement and pays, and the sponsor manages tier, billing, payment details, logo and colleagues at `/partners/account`. (Replaced on 1st December 2026 for colleagues: the sponsor asks the board.) The board works in `/admin/sponsors`; the Slack bot can answer questions about sponsors (read only). Design and open points: [Sponsorship](/domains/sponsorship/overview.md).
 - **Billing:** monthly, quarterly, yearly or one meetup. Quarterly prices: Supporter CHF 420, Friend 840, Builder 1’400, Champion 2’100 (round numbers, about 7% under three months). A one-time sponsorship covers one meetup (or a bundle the board sets up, see round 2).
 - **Payment:** card (Stripe Checkout); sponsorships paid by bank transfer can be recorded by the board.
 - **Changes:** a higher tier on the same billing applies now with a prorated charge; anything else from the next renewal. Changes the board agrees with a sponsor apply only when the sponsor confirms.
@@ -253,3 +253,8 @@ None.
 
 - A raffle offer emails the sponsor. Before, an offer the board added only showed on the sponsor's page.
 - The raffle terms say the sponsor or ZurichJS proposes a prize (version 2026-12-01).
+
+## Sponsors ask the board for people (owner, 1st December 2026)
+
+- The sponsor's page does not list people. A sponsor asks for a person, and the board adds them in the admin area. This replaces the colleagues a sponsor managed itself ("Self-serve sponsorships", 18th November 2026).
+- **Agent's choices:** someone who has access already can be asked for, so the board can email them again; a request while one is open posts another Slack note; declining emails nobody.

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startPg, type Pg } from '../../membership/test/pg.ts';
+import { contactRequestRules } from './contact-requests.ts';
 import {
   ContactRequired,
   DuplicateContact,
@@ -320,6 +321,42 @@ d('sponsorship database', () => {
     await expect(store.removeContact('not-a-uuid', board)).rejects.toBeInstanceOf(NotFound);
   });
 
+  contactRequestRules(() => store, acme);
+
+  it('answers one request from three places at once without a deadlock, and once', async () => {
+    const { sponsor, contact } = await store.create({ ...acme, companyName: 'Race' }, { email: 'ada@race.ch', name: 'Ada', role: 'primary' }, board);
+    const wide = new pg.Pool({ ...pgdb.connection, max: 6 });
+    const racing = postgresStore(wide);
+    try {
+      for (let i = 0; i < 15; i++) {
+        const email = `p${i}@race.ch`;
+        await store.requestContact(sponsor.id, { name: 'P', email, note: null, requestedBy: contact.id }, sponsorActor);
+        const [r] = await store.openContactRequests(sponsor.id);
+        const results = await Promise.allSettled([
+          racing.fulfilContactRequest(sponsor.id, r!.id, 'other', board),
+          racing.addContact(sponsor.id, { email, name: 'P', role: 'other' }, board),
+          racing.declineContactRequest(sponsor.id, r!.id, board),
+          racing.fulfilContactRequest(sponsor.id, r!.id, 'billing', board),
+        ]);
+        for (const x of results) if (x.status === 'rejected') expect([DuplicateContact, TransitionError].some((e) => x.reason instanceof e)).toBe(true);
+        expect(await store.openContactRequests(sponsor.id)).toEqual([]);
+        // Declined or not, the board added them by hand.
+        expect((await store.contactByEmail(email))?.sponsorId).toBe(sponsor.id);
+      }
+    } finally {
+      await wide.end();
+    }
+  });
+
+  it('the request table refuses a half-resolved row and a second open one', async () => {
+    const { sponsor } = await store.create({ ...acme, companyName: 'Strict' }, { email: 'ada@strict.ch', name: 'Ada', role: 'primary' }, board);
+    const insert = (cols: string, values: string) => `insert into sponsor_contact_requests (sponsor_id, name, email${cols}) values ('${sponsor.id}', 'P', 'p@strict.ch'${values})`;
+    expect(pgdb.fails(insert(', status', ", 'added'"))).toMatch(/resolved_when_not_open/);
+    expect(pgdb.fails(insert(', resolved_at', ', now()'))).toMatch(/resolved_when_not_open/);
+    pgdb.sql(insert('', ''));
+    expect(pgdb.fails(insert('', ''))).toMatch(/sponsor_contact_requests_one_open/);
+  });
+
   it('keeps the audit log append-only', () => {
     expect(pgdb.fails('delete from sponsor_events')).toMatch(/append-only/);
   });
@@ -348,18 +385,23 @@ d('sponsorship database', () => {
     );
   });
 
-  it('summarises many sponsors in three queries, as their own reads do', async () => {
+  it('summarises many sponsors in four queries, as their own reads do', async () => {
     const acmeId = (await store.contactByEmail('ada@acme.ch'))!.sponsorId;
     const { sponsor: bare } = await store.create({ ...acme, companyName: 'Bare' }, { email: 'b@bare.ch', name: 'B', role: 'primary' }, board);
     let queries = 0;
     const counted = postgresStore({ query: (text, params) => (queries++, pool.query(text, params)) });
     const summaries = await counted.summaries([acmeId, bare.id, 'not-a-uuid']);
-    expect(queries).toBe(3);
+    expect(queries).toBe(4);
     for (const id of [acmeId, bare.id])
-      expect(summaries.get(id)).toEqual({ meetups: await store.meetups(id), hasContract: (await store.documents(id)).length > 0, latestLogo: (await store.logos(id))[0] ?? null });
+      expect(summaries.get(id)).toEqual({
+        meetups: await store.meetups(id),
+        hasContract: (await store.documents(id)).length > 0,
+        latestLogo: (await store.logos(id))[0] ?? null,
+        openRequests: 0,
+      });
     expect(summaries.get(acmeId)).toMatchObject({ hasContract: true, latestLogo: { filename: 'acme.svg' } });
     expect(summaries.get(acmeId)?.meetups.map((m) => m.eventId)).toEqual(['e1', 'e3', 'e4']);
-    expect(summaries.get('not-a-uuid')).toEqual({ meetups: [], hasContract: false, latestLogo: null });
+    expect(summaries.get('not-a-uuid')).toEqual({ meetups: [], hasContract: false, latestLogo: null, openRequests: 0 });
     const mixedCase = await counted.summaries([acmeId, acmeId.toUpperCase(), bare.id]);
     expect(mixedCase.get(acmeId.toUpperCase())).toEqual(summaries.get(acmeId));
     expect(mixedCase.get(acmeId)).toEqual(summaries.get(acmeId));

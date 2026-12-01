@@ -87,15 +87,35 @@ export function parseDetails(body: Record<string, unknown>, required: boolean): 
 
 const ROLES: ContactRole[] = ['primary', 'billing', 'other'];
 
-export function parseContact(body: Record<string, unknown>): Parsed<{ name: string; email: string; role: ContactRole }> {
+/** A contact's role; `other` (a colleague) when nothing is sent. */
+export function parseRole(value: unknown): Parsed<ContactRole> {
+  const role = value === undefined ? 'other' : value;
+  return ROLES.includes(role as ContactRole) ? { ok: true, value: role as ContactRole } : no('Choose a role.', 'role');
+}
+
+function parsePerson(body: Record<string, unknown>): Parsed<{ name: string; email: string }> {
   const who = name(body.name, 200);
   if (who === false) return no('Write their name without links or line breaks.', 'name');
   if (!who) return no('Add their name.', 'name');
   const email = text(body.email, 254);
   if (!email || !isEmail(email)) return no('Add a valid email address.', 'email');
-  const role = body.role === undefined ? 'other' : body.role;
-  if (!ROLES.includes(role as ContactRole)) return no('Choose a role.', 'role');
-  return { ok: true, value: { name: who, email: email.toLowerCase(), role: role as ContactRole } };
+  return { ok: true, value: { name: who, email: email.toLowerCase() } };
+}
+
+export function parseContact(body: Record<string, unknown>): Parsed<{ name: string; email: string; role: ContactRole }> {
+  const person = parsePerson(body);
+  if (!person.ok) return person;
+  const role = parseRole(body.role);
+  return role.ok ? { ok: true, value: { ...person.value, role: role.value } } : role;
+}
+
+/** A person the sponsor asks us to add, and what for. */
+export function parseContactRequest(body: Record<string, unknown>): Parsed<{ name: string; email: string; note: string | null }> {
+  const person = parsePerson(body);
+  if (!person.ok) return person;
+  const note = text(body.note, 300);
+  if (note === false) return no('Keep this under 300 characters, without < or >.', 'note');
+  return { ok: true, value: { ...person.value, note: note ?? null } };
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

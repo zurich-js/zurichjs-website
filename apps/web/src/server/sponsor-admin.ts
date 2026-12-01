@@ -343,7 +343,16 @@ export async function changeInvitedPlan(s: Sponsor, plan: { tier: Sponsor['tier'
 
 /* ------------------------------------------------------------------ what needs someone */
 
-export type Attention = 'payment_overdue' | 'manual_overdue' | 'manual_due_soon' | 'invite_waiting' | 'checkout_abandoned' | 'no_partner' | 'new_logo' | 'meetup_passed_unpaid';
+export type Attention =
+  | 'payment_overdue'
+  | 'manual_overdue'
+  | 'manual_due_soon'
+  | 'invite_waiting'
+  | 'checkout_abandoned'
+  | 'person_requested'
+  | 'no_partner'
+  | 'new_logo'
+  | 'meetup_passed_unpaid';
 
 export const ATTENTION_LABEL: Record<Attention, string> = {
   payment_overdue: 'Payment overdue',
@@ -351,6 +360,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
   manual_due_soon: 'Bank transfer due soon',
   invite_waiting: 'Invitation not answered',
   checkout_abandoned: 'Started online, not paid',
+  person_requested: 'A person was requested',
   no_partner: 'No logo on the site',
   new_logo: 'New logo to check',
   meetup_passed_unpaid: 'Meetup passed, unpaid',
@@ -359,7 +369,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
 
 /** What a sponsorship needs from the board today, most urgent first. */
-export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'latestLogo'>, today: string): Attention[] {
+export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'latestLogo' | 'openRequests'>, today: string): Attention[] {
   const out: Attention[] = [];
   if (s.status === 'past_due') out.push('payment_overdue');
   const manual = s.paymentMode === 'manual' && !s.stripeSubscriptionId && s.cycle !== 'once';
@@ -373,6 +383,8 @@ export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'l
     // A company that started on its own was never invited: there is no invitation to send again.
     if (days(s.createdAt.slice(0, 10), today) >= 7) out.push(s.source === 'self_serve' ? 'checkout_abandoned' : 'invite_waiting');
   }
+  // Nobody can be added to an ended sponsorship.
+  if (s.status !== 'ended' && facts.openRequests) out.push('person_requested');
   // Running without a partner record: the site lists them by name only, without a logo.
   if (isRunning(s.status) && !s.partnerId) out.push('no_partner');
   // A logo goes on the site only while the sponsorship runs.

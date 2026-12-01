@@ -153,6 +153,24 @@ export interface Contact {
 
 export type NewContact = Pick<Contact, 'email' | 'name' | 'role'> & { addedBy?: ContactSource };
 
+/** A person a sponsor asked the board to add. At most one open request per sponsor and email. */
+export interface ContactRequest {
+  id: string;
+  sponsorId: string;
+  name: string;
+  email: string;
+  /** What the sponsor said they need it for. */
+  note: string | null;
+  /** The contact who asked; null once that contact is removed. */
+  requestedBy: string | null;
+  createdAt: string;
+  status: 'open' | 'added' | 'declined';
+  resolvedAt: string | null;
+  resolvedBy: ActorKind | null;
+}
+
+export type NewContactRequest = Pick<ContactRequest, 'name' | 'email' | 'note'> & { requestedBy: string };
+
 /** A meetup a sponsorship covers: the meetups of a one-time sponsorship, or those the board confirmed for a recurring one. */
 export interface SponsorMeetup {
   /** The Sanity event id. */

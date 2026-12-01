@@ -34,7 +34,7 @@ const get = (path: string) => new Request(`https://zurichjs.com${path}`, { heade
     local?.stop();
   });
 
-  it('shows the limit, says it stopped, and reads five times unfiltered and four times filtered', async () => {
+  it('shows the limit, says it stopped, and reads six times unfiltered and five times filtered, whatever the number of sponsors', async () => {
     const seen: { text: string; params?: unknown[] }[] = [];
     const store = postgresStore({
       query: <R>(text: string, params?: unknown[]) => (seen.push({ text, params }), pool.query(text, params) as unknown as Promise<{ rows: R[] }>),
@@ -46,11 +46,11 @@ const get = (path: string) => new Request(`https://zurichjs.com${path}`, { heade
     };
     expect(all).toMatchObject({ truncated: true, counts: { pending: LIST_LIMIT + 1 } });
     expect(all.sponsors).toHaveLength(LIST_LIMIT);
-    expect(seen).toHaveLength(5);
-    expect(seen.filter((q) => (q.params?.[0] as unknown[] | undefined)?.length === LIST_LIMIT)).toHaveLength(3);
+    expect(seen).toHaveLength(6);
+    expect(seen.filter((q) => (q.params?.[0] as unknown[] | undefined)?.length === LIST_LIMIT)).toHaveLength(4);
     seen.length = 0;
     const some = (await (await handleAdminSponsors(get('/api/membership/admin/sponsors?status=pending'), { env, store })).json()) as { truncated: boolean; counts: unknown };
     expect(some).toMatchObject({ truncated: true, counts: null });
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(5);
   });
 });

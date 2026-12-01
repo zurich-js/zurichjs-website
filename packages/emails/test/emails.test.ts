@@ -295,6 +295,20 @@ describe('sponsor emails', () => {
     expect(bundle.text).toContain('Your signed contract is on file.');
   });
 
+  it('say that we add colleagues, never that the sponsor does', () => {
+    const texts = [
+      renderEmail('sponsor-invite', { ...sponsor, message: null }),
+      renderEmail('sponsor-invite', { ...sponsor, message: null, access: true }),
+      renderEmail('sponsor-invite', { ...sponsor, message: null, existingPaidThrough: '31st March 2027' }),
+      renderEmail('sponsor-welcome', { ...sponsor, term: 'x', nextPayment: 'x', needsLogo: false }),
+      renderEmail('sponsor-welcome', { ...sponsor, term: null, nextPayment: null, needsLogo: false }),
+    ].map((e) => e.text.replace(/\s+/g, ' '));
+    for (const text of texts) {
+      expect(text).toContain('ask us to add a colleague');
+      expect(text).not.toMatch(/add colleagues|added there/);
+    }
+  });
+
   it('keeps the line breaks in our own words', () => {
     const e = renderEmail('sponsor-invite', { ...sponsor, message: 'As discussed on our call.\nThe logo goes up next week.\n\nThanks!' });
     expect(e.html).toContain('>As discussed on our call.<br>The logo goes up next week.</p>');

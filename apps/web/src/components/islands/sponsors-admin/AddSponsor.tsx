@@ -20,7 +20,7 @@ import type { PartnerView } from '../../../server/partner-admin.ts';
 import { ADD_AGAIN, isUnknown, post } from '../admin-api.ts';
 import { clearDraft, forget, same, useDraft } from '../admin-drafts.ts';
 import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
-import { FeePayerField, isAmount, quotedPrice, useFeeGate, type FeePayer } from './fees.tsx';
+import { FeePayerField, priceBody, priceOf, useFeeGate, type FeePayer } from './fees.tsx';
 import {
   BASE,
   MeetupPicker,
@@ -182,11 +182,11 @@ export function AddSponsor({
   /* ---------------------------------------------------------------- what cannot be right */
 
   const price = francs(f.pricePerMeetup);
-  const priceOk = price === null || isAmount(price);
   const covered = once ? (meetups ?? []).filter((m) => f.eventIds.includes(m.id)) : [];
-  // A bank transfer has no card fee. Without the gate the fee cannot be passed on: the form says so and ZurichJS absorbs it.
-  const sponsorPays = once && !imported && f.feePayer === 'sponsor' && gate?.open !== false;
-  const quoted = sponsorPays && f.tier ? quotedPrice(gate, f.tier, price, covered.length) : null;
+  // A bank transfer has no card fee. Without a tier the amount alone is checked.
+  const priced = priceOf({ gate, payer: imported || !f.tier ? 'absorb' : f.feePayer, tier: f.tier || 'supporter', amount: price, meetups: covered.length });
+  const priceError = once && 'error' in priced ? priced : null;
+  const agreed = once && 'price' in priced ? priced.price : null;
   const lastMeetup = covered
     .map((m) => m.date)
     .sort()
@@ -196,8 +196,7 @@ export function AddSponsor({
   const over = imported && !!lastPaid && lastPaid < today() && !same(f, unsure) && PAID_OVER;
   // As they are typed; a half-typed date says nothing until the form is sent.
   const live: Record<string, string | false | undefined> = {
-    pricePerMeetup:
-      once && (!priceOk ? 'Use a whole number, from 1 to 100’000.' : sponsorPays && gate?.open && !!f.tier && !quoted && 'With Stripe’s fee, the price is above CHF 100’000.'),
+    pricePerMeetup: !priceError?.wait && priceError?.error,
     eventIds: once && over,
     paidUntil: !once && ((imported && isRealDay(f.startedAt) && isRealDay(f.paidThrough) && f.paidThrough < f.startedAt && PAID_BEFORE_START) || over),
     startedAt: imported && isRealDay(f.startedAt) && f.startedAt > today() && STARTS_LATER,
@@ -217,7 +216,7 @@ export function AddSponsor({
     ...(f.tier ? {} : { tier: 'Choose a tier.' }),
     ...(f.cycle ? {} : { cycle: 'Choose how often they pay.' }),
     ...(once && !covered.length ? { eventIds: 'Choose at least one meetup.' } : {}),
-    ...(sponsorPays && !gate ? { pricePerMeetup: 'The fee settings are still loading. Try again in a moment.' } : {}),
+    ...(priceError?.wait ? { pricePerMeetup: priceError.error } : {}),
     ...(imported && !isRealDay(f.startedAt) ? { startedAt: f.startedAt ? CHECK_DAY : 'Add the day it started.' } : {}),
     ...(imported && !once && !isRealDay(f.paidThrough) ? { paidUntil: f.paidThrough ? CHECK_DAY : 'Add the last day they paid for.' } : {}),
   });
@@ -242,7 +241,7 @@ export function AddSponsor({
     const open = FIELDS.filter((k) => k in needs).map((k) => LABEL[k]);
     if (open.length || !f.tier || !f.cycle) return `Still needed: ${open.join(', ')}.`;
     const tier = tierInfo(f.tier).name;
-    const pays = once ? bundleLabel(f.tier, covered.length, quoted?.pricePerMeetup ?? price, quoted?.netPerMeetup) : feeLabel(f.tier, f.cycle);
+    const pays = once ? bundleLabel(f.tier, covered.length, agreed?.pricePerMeetup ?? price, agreed?.netPerMeetup) : feeLabel(f.tier, f.cycle);
     const site =
       partner.kind === 'use'
         ? partner.partner.delisted
@@ -293,7 +292,7 @@ export function AddSponsor({
         tier: f.tier,
         cycle: f.cycle,
         eventIds: once ? covered.map((m) => m.id) : undefined,
-        ...(quoted ? { feePayer: 'sponsor', netPerMeetup: price, expectPricePerMeetup: quoted.pricePerMeetup } : { pricePerMeetup: once ? price : undefined }),
+        ...(agreed?.netPerMeetup ? priceBody(agreed, price) : { pricePerMeetup: once ? price : undefined }),
         startedAt: imported ? f.startedAt : undefined,
         paidUntil: imported && !once ? dayAfter(f.paidThrough) : undefined,
         message: f.sendEmail && f.message ? f.message : undefined,
@@ -311,7 +310,9 @@ export function AddSponsor({
       if (status === 200 && body.sponsor) {
         const sent = f.sendEmail ? (body.emailed ? ` ${contact} was emailed.` : ' The email was not sent. Send it again from Contacts.') : ' Nobody was emailed.';
         clearDraft(draft);
-        return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${sent}`);
+        // What was saved, not what was typed: an older server saves the price without the fee.
+        const at = agreed?.netPerMeetup ? ` ${body.sponsor.feeLabel}.` : '';
+        return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${at}${sent}`);
       }
       if (body.field === 'contactEmail') setTaken(body.sponsorId);
       if (body.field && FIELDS.includes(body.field)) {
@@ -471,7 +472,20 @@ export function AddSponsor({
                   onInput={(e) => set('pricePerMeetup', inputValue(e))}
                   class="max-w-xs"
                 />
-                {!imported && <FeePayerField gate={gate} value={f.feePayer} onChange={(v) => set('feePayer', v)} tier={f.tier} amount={price} meetups={covered.length} />}
+                {!imported && (
+                  <FeePayerField
+                    gate={gate}
+                    payer={f.feePayer}
+                    tier={f.tier}
+                    amount={price}
+                    meetups={covered.length}
+                    onChange={(v) => set('feePayer', v)}
+                    onRetry={() => {
+                      setAsked((n) => n + 1);
+                      setErrors(({ pricePerMeetup: _gone, ...rest }) => rest);
+                    }}
+                  />
+                )}
               </>
             )}
             {imported && (

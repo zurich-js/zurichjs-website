@@ -1148,11 +1148,10 @@ function DetailFields({ value, onChange, errorOf }: { value: Details; onChange: 
 function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: SponsorView | null; focus?: boolean; onCancel?: () => void; children?: ComponentChildren }) {
   const pendingNow = s?.status === 'pending';
   const bundle = pendingNow && s.source !== 'self_serve' && s.cycle === 'once';
+  const split = bundle ? splitTotal(s, s.meetups.length) : null;
   const [details, setDetails] = useState<Details>(detailsOf(s));
   const [tier, setTier] = useState<Tier>(s?.tier ?? 'friend');
   const [cycle, setCycle] = useState<Cycle>(s?.cycle ?? 'yearly');
-  // Someone who started on their own picks one meetup here; the price per meetup we set stays.
-  const split = pendingNow && cycle === 'once' ? splitTotal(s, bundle ? s.meetups.length : 1) : null;
   const [eventId, setEventId] = useState(pendingNow ? (s.meetups.at(0)?.eventId ?? '') : '');
   const [meetups, setMeetups] = useState<Meetup[] | 'error' | null>(null);
   const [busy, setBusy] = useState(false);

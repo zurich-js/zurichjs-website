@@ -12,12 +12,12 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, FileField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
-import { RECURRING, TIERS, bundleLabel, type FeeChoice, changeTiming, chf, cycleInfo, fee, feeLabel, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
+import { RECURRING, TIERS, bundleLabel, type FeeChoice, cannotCoverFee, changeTiming, chf, cycleInfo, fee, feeLabel, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate } from '../../../server/dates.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import { api, post } from '../admin-api.ts';
 import { SubmitButton, optional } from '../forms/shared.tsx';
-import { FeeChoiceField, FeePayerField, OfferPreview, isAmount, quotedPrice, useFeeGate, usePreview, type FeePayer, type QuoteView } from './fees.tsx';
+import { FeeChoiceField, FeePayerField, OfferPreview, priceBody, priceOf, useFeeGate, usePreview, type FeePayer, type QuoteView } from './fees.tsx';
 import { BASE, DATE, MeetupPicker, Notice, addMonths, dayAfter, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
 
 export type ActionKey = 'suggest' | 'plan' | 'bundle' | 'contract' | 'link' | 'payment' | 'end';
@@ -255,18 +255,15 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
   const [ids, setIds] = useState<string[]>(s.meetups.map((m) => m.eventId));
   const agreed = s.netPerMeetup ?? s.pricePerMeetup;
   const [amountText, setAmountText] = useState(agreed === null ? '' : String(agreed));
-  const [payer, setPayer] = useState<FeePayer>(s.netPerMeetup === null ? 'absorb' : 'sponsor');
+  const [payer, setPayer] = useState<FeePayer>((s.netPerMeetup ?? null) === null ? 'absorb' : 'sponsor');
   const [asked, setAsked] = useState(0);
   const gate = useFeeGate(onSignedOut, asked);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
   const amount = francs(amountText);
-  const amountOk = amount === null || isAmount(amount);
-  // Without the gate the fee cannot be passed on: the form says so and ZurichJS absorbs it.
-  const sponsorPays = payer === 'sponsor' && gate?.open !== false;
-  const quoted = sponsorPays ? quotedPrice(gate, s.tier, amount, ids.length) : null;
-  const price = { pricePerMeetup: amount, netPerMeetup: null, ...quoted };
+  const cannot = cannotCoverFee(s);
+  const priced = priceOf({ gate, payer: cannot ? 'absorb' : payer, tier: s.tier, amount, meetups: ids.length });
   const current = s.meetups.map((m) => ({ id: m.eventId, title: m.title, date: m.date }));
 
   return (
@@ -286,17 +283,12 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
           if (busy) return;
           if (!ids.length) return setError({ field: 'eventIds', message: 'Choose at least one meetup.' });
           if (paid && ids.length !== s.meetups.length) return setError({ field: 'eventIds', message: `Keep ${s.meetups.length} meetups: only which ones can change.` });
-          if (!paid && !amountOk) return setError({ field: 'pricePerMeetup', message: 'Use a whole number, from 1 to 100’000, or leave it empty for the list price.' });
-          if (!paid && sponsorPays && !quoted)
-            return setError({
-              field: 'pricePerMeetup',
-              message: gate ? 'With Stripe’s fee, the price is above CHF 100’000.' : 'The fee settings are still loading. Try again in a moment.',
-            });
+          if (!paid && 'error' in priced) return setError({ field: 'pricePerMeetup', message: priced.error });
           setBusy(true);
           setError(null);
-          const { status, body } = await post(`${BASE}/${id}/bundle`, {
+          const { status, body } = await post<{ sponsor?: AdminSponsorView }>(`${BASE}/${id}/bundle`, {
             eventIds: ids,
-            ...(paid ? {} : quoted ? { feePayer: 'sponsor', netPerMeetup: amount, expectPricePerMeetup: quoted.pricePerMeetup } : { feePayer: 'absorb', pricePerMeetup: amount }),
+            ...(paid || 'error' in priced ? {} : priceBody(priced.price, amount)),
           });
           setBusy(false);
           if (status === 401) return onSignedOut();
@@ -305,7 +297,8 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
             setAsked((n) => n + 1);
             return setError({ field: body.field, message: body.error ?? 'Could not save the meetups.' });
           }
-          onDone({ text: paid ? 'Meetups moved.' : `Saved: ${bundleLabel(s.tier, ids.length, price.pricePerMeetup, price.netPerMeetup)}.` });
+          // What was saved, not what was typed: an older server saves the price without the fee.
+          onDone({ text: paid ? 'Meetups moved.' : body.sponsor ? `Saved: ${body.sponsor.feeLabel}.` : 'Saved.' });
         }}
       >
         <MeetupPicker meetups={meetups} loadError={loadError} extra={current} value={ids} onChange={setIds} error={err('eventIds')} />
@@ -313,7 +306,7 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
           <>
             <TextField
               label={optional('Amount per meetup (CHF)')}
-              hint={`${amountOk && !sponsorPays ? `${bundleLabel(s.tier, ids.length, amount)}. ` : ''}Empty is the list price, ${chf(fee(s.tier, 'once'))}.`}
+              hint={`${'price' in priced && priced.price.netPerMeetup === null ? `${bundleLabel(s.tier, ids.length, amount)}. ` : ''}Empty is the list price, ${chf(fee(s.tier, 'once'))}.`}
               name="pricePerMeetup"
               inputMode="numeric"
               placeholder={listPrice(s.tier)}
@@ -328,14 +321,19 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
             />
             <FeePayerField
               gate={gate}
-              value={payer}
+              payer={payer}
+              tier={s.tier}
+              amount={amount}
+              meetups={ids.length}
+              cannot={cannot}
               onChange={(v) => {
                 setPayer(v);
                 setError(null);
               }}
-              tier={s.tier}
-              amount={amount}
-              meetups={ids.length}
+              onRetry={() => {
+                setAsked((n) => n + 1);
+                setError(null);
+              }}
             />
           </>
         )}
@@ -413,7 +411,7 @@ function PaymentLink({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
   const [feeChoice, setFeeChoice] = useState<FeeChoice>('absorb');
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const gate = useFeeGate(onSignedOut);
-  const inPrice = s.netPerMeetup !== null;
+  const inPrice = (s.netPerMeetup ?? null) !== null;
   const { preview, error: previewError } = usePreview(id, feeChoice, onSignedOut);
   return (
     <Panel

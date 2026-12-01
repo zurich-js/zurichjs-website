@@ -7,13 +7,25 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AGREEMENT, fee, memoryFeeStore, memoryStore, postgresFeeStore, postgresStore, type FeeStore, type NewSponsor, type SponsorStore } from '@zurichjs/sponsorship';
+import {
+  AGREEMENT,
+  fee,
+  memoryFeeStore,
+  memoryStore,
+  postgresFeeStore,
+  postgresStore,
+  quoteFigures,
+  type FeeStore,
+  type NewSponsor,
+  type SponsorStore,
+} from '@zurichjs/sponsorship';
 import { memoryRaffleStore } from '@zurichjs/raffle';
 import { startPg, type Pg } from '../../../packages/membership/test/pg.ts';
 import { handleAddSponsor } from '../src/pages/api/membership/admin/sponsors/index.ts';
 import { handleAdminSponsor } from '../src/pages/api/membership/admin/sponsors/[id]/index.ts';
 import { handleBundle } from '../src/pages/api/membership/admin/sponsors/[id]/bundle.ts';
 import { handlePaymentLink } from '../src/pages/api/membership/admin/sponsors/[id]/payment-link.ts';
+import { handleRecordPayment } from '../src/pages/api/membership/admin/sponsors/[id]/payment.ts';
 import { handleResendInvite } from '../src/pages/api/membership/admin/sponsors/[id]/invite.ts';
 import { handleSponsorMe } from '../src/pages/api/sponsorship/me.ts';
 import { handleStart } from '../src/pages/api/sponsorship/start.ts';
@@ -97,7 +109,7 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
 
   it('is set on an existing pending sponsorship, and is told by email, on their page, in Slack and with the signature', async () => {
     const { id, site } = await pending({ pricePerMeetup: 600 });
-    const r = await bundle(id, { eventIds: ['event-dec'], feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 });
+    const r = await bundle(id, { eventIds: ['event-dec'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 });
     const label = 'CHF 724 for one meetup (CHF 700 + CHF 24 payment processing fee)';
     expect(r).toMatchObject({ status: 200, body: { sponsor: { pricePerMeetup: 724, netPerMeetup: 700, feeLabel: label } } });
     expect(await store.get(id)).toMatchObject({ pricePerMeetup: 724, netPerMeetup: 700 });
@@ -120,7 +132,7 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
 
   it('charges exactly the price times the meetups, with and without the fee in it, on one line', async () => {
     for (const [body, price] of [
-      [{ feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 }, 724],
+      [{ feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 }, 724],
       [{ feePayer: 'absorb', pricePerMeetup: 724 }, 724],
       [{ pricePerMeetup: 700 }, 700],
     ] as const)
@@ -156,36 +168,39 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
   it('takes the list price for an empty amount, and refuses a price the board did not see', async () => {
     const { id } = await pending();
     expect(fee('builder', 'once')).toBe(700);
-    expect((await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: null, expectPricePerMeetup: 724 })).body.sponsor).toMatchObject({
+    expect((await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: null, pricePerMeetup: 724 })).body.sponsor).toMatchObject({
       pricePerMeetup: 724,
       netPerMeetup: 700,
       feeLabel: 'CHF 1’448 for 2 meetups (CHF 724 each: CHF 700 + CHF 24 payment processing fee)',
     });
     for (const [body, status] of [
-      [{ netPerMeetup: 700, expectPricePerMeetup: 723 }, 409],
+      [{ netPerMeetup: 700, pricePerMeetup: 723 }, 409],
       [{ netPerMeetup: 700 }, 400],
-      [{ netPerMeetup: 0, expectPricePerMeetup: 1 }, 400],
-      [{ netPerMeetup: 99_000, expectPricePerMeetup: 102_326 }, 400],
+      [{ netPerMeetup: 0, pricePerMeetup: 1 }, 400],
+      [{ netPerMeetup: 99_000, pricePerMeetup: 102_326 }, 400],
     ] as const)
       expect(await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', ...body }), JSON.stringify(body)).toMatchObject({ status, body: { field: 'pricePerMeetup' } });
     expect((await bundle(id, { eventIds: BOTH, feePayer: 'maybe' })).status).toBe(400);
     // Passing the fee on is the owner's policy.
-    expect((await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 }, OFF)).status).toBe(409);
+    expect((await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 }, OFF)).status).toBe(409);
     expect(await store.get(id)).toMatchObject({ pricePerMeetup: 724, netPerMeetup: 700 });
     expect(await store.meetups(id)).toHaveLength(2);
   });
 
-  it('is worked out again from the amount when the meetups change, and goes when ZurichJS absorbs the fee', async () => {
-    // The fixed CHF 0.30 counts once per payment, so two meetups cost CHF 22 each where one costs CHF 23.
+  it('does not depend on how many meetups there are, and goes when ZurichJS absorbs the fee', async () => {
     const { id } = await pending();
-    const set = (eventIds: string[], expectPricePerMeetup: number) => bundle(id, { eventIds, feePayer: 'sponsor', netPerMeetup: 21, expectPricePerMeetup });
+    const set = (eventIds: string[], pricePerMeetup: number) => bundle(id, { eventIds, feePayer: 'sponsor', netPerMeetup: 21, pricePerMeetup });
     expect((await set(['event-dec'], 23)).body.sponsor).toMatchObject({ pricePerMeetup: 23, netPerMeetup: 21 });
-    // Two meetups at the price of one is not what it works out to, with or without saying so.
-    expect((await set(BOTH, 23)).status).toBe(409);
-    expect((await bundle(id, { eventIds: BOTH })).status).toBe(409);
+    expect((await set(BOTH, 22)).status).toBe(409);
     expect(await store.meetups(id)).toHaveLength(1);
-    expect((await set(BOTH, 22)).body.sponsor).toMatchObject({ pricePerMeetup: 22, netPerMeetup: 21 });
-    expect((await bundle(id, { eventIds: BOTH })).body.sponsor).toMatchObject({ pricePerMeetup: 22, netPerMeetup: 21 });
+    // Whichever of the price and the meetups is written alone, ZurichJS receives its amount.
+    expect((await set(BOTH, 23)).body.sponsor).toMatchObject({ pricePerMeetup: 23, netPerMeetup: 21 });
+    expect((await bundle(id, { eventIds: ['event-dec'] })).body.sponsor).toMatchObject({ pricePerMeetup: 23, netPerMeetup: 21 });
+    expect((await bundle(id, { eventIds: BOTH })).body.sponsor).toMatchObject({ pricePerMeetup: 23, netPerMeetup: 21 });
+    // A page from before the fee in the price sends the price alone: refused, so the split is not dropped.
+    const old = await bundle(id, { eventIds: BOTH, pricePerMeetup: 23 });
+    expect(old).toMatchObject({ status: 409, body: { field: 'pricePerMeetup' } });
+    expect(await store.get(id)).toMatchObject({ pricePerMeetup: 23, netPerMeetup: 21 });
     expect((await bundle(id, { eventIds: BOTH, feePayer: 'absorb', pricePerMeetup: 700 })).body.sponsor).toMatchObject({ pricePerMeetup: 700, netPerMeetup: null });
   });
 
@@ -195,7 +210,7 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
     const open = await link(id, { feeChoice: 'pass_through', expectTotalMinor: 62_047 });
     expect(open.status).toBe(200);
     expect(w.activeLinks.size).toBe(1);
-    expect((await bundle(id, { eventIds: ['event-dec'], feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 })).status).toBe(200);
+    expect((await bundle(id, { eventIds: ['event-dec'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 })).status).toBe(200);
     expect(w.activeLinks.size).toBe(0);
     expect(await fees.openQuote(id, 'sponsorship', null)).toBeNull();
 
@@ -214,10 +229,88 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
     await store.transition(id, { from: 'pending', to: 'active', actor: BOARD });
     expect((await bundle(id, { eventIds: ['event-jan'] })).status).toBe(200);
     expect(await store.get(id)).toMatchObject({ pricePerMeetup: 724, netPerMeetup: 700 });
-    for (const body of [{ feePayer: 'absorb', pricePerMeetup: 724 }, { pricePerMeetup: 700 }, { feePayer: 'sponsor', netPerMeetup: 600, expectPricePerMeetup: 621 }])
+    for (const body of [{ feePayer: 'absorb', pricePerMeetup: 724 }, { pricePerMeetup: 700 }, { feePayer: 'sponsor', netPerMeetup: 600, pricePerMeetup: 621 }])
       expect((await bundle(id, { eventIds: ['event-jan'], ...body })).status, JSON.stringify(body)).toBe(409);
     expect((await bundle(id, { eventIds: BOTH })).status).toBe(409);
     expect(await store.get(id)).toMatchObject({ pricePerMeetup: 724, netPerMeetup: 700 });
+  });
+
+  it('is refused while an offer that adds the fee is made at the same moment, and then saves nothing', async () => {
+    const { id } = await pending({ pricePerMeetup: 600 });
+    const tariff = (await fees.latestTariff())!;
+    const figures = quoteFigures(60_000, 'pass_through', { open: true, tariff, policyVersion: 'p-1' });
+    const inner = store;
+    // The other organiser's offer lands after this request withdrew the open one, before the price is written.
+    store = new Proxy(inner, {
+      get: (t, k, r) =>
+        k === 'update'
+          ? async (...args: Parameters<SponsorStore['update']>) => {
+              await fees.createQuote({ ...figures, sponsorId: id, subject: 'sponsorship', subjectId: null, purpose: 'x', createdBy: 'board' });
+              return inner.update(...args);
+            }
+          : Reflect.get(t, k, r),
+    });
+    const r = await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 });
+    expect(r).toMatchObject({ status: 409, body: { field: 'pricePerMeetup', error: expect.stringContaining('Switch off the payment link first') } });
+    expect(await inner.get(id)).toMatchObject({ pricePerMeetup: 600, netPerMeetup: null });
+    expect(await inner.meetups(id)).toHaveLength(1);
+    // Saving again withdraws that offer first.
+    store = inner;
+    expect((await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 })).status).toBe(200);
+  });
+
+  it('is refused on a link by a server that read the sponsorship before the price was saved', async () => {
+    const { id } = await pending({ pricePerMeetup: 600 });
+    await store.addDocument(id, { blobKey: crypto.randomUUID(), filename: 'c.pdf', bytes: 10, signedOn: null, uploadedBy: 'board' }, BOARD);
+    const before = (await store.get(id))!;
+    expect((await bundle(id, { eventIds: ['event-dec'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 })).status).toBe(200);
+    const inner = store;
+    store = new Proxy(inner, { get: (t, k, r) => (k === 'get' ? async () => before : Reflect.get(t, k, r)) });
+    expect(await link(id, { feeChoice: 'pass_through', expectTotalMinor: 62_047 })).toMatchObject({
+      status: 409,
+      body: { field: 'feeChoice', error: expect.stringContaining('already covers') },
+    });
+    expect(w.calls.some((c) => c.path === 'payment_links')).toBe(false);
+  });
+
+  it('is not for a sponsorship the sponsor started, whose meetup and tier they choose when they pay', async () => {
+    const { id } = await pending({ source: 'self_serve' });
+    const r = await bundle(id, { eventIds: BOTH, feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 });
+    expect(r).toMatchObject({ status: 409, body: { field: 'pricePerMeetup', error: expect.stringContaining('started this sponsorship themselves') } });
+    expect(await store.meetups(id)).toHaveLength(1);
+    expect((await bundle(id, { eventIds: BOTH, pricePerMeetup: 600 })).body.sponsor).toMatchObject({ pricePerMeetup: 600, netPerMeetup: null });
+  });
+
+  it('is gone once a bank transfer pays it: no confirmation, note, page or later invitation says a card fee', async () => {
+    const { id, site } = await pending({ pricePerMeetup: 724, netPerMeetup: 700 });
+    const r = await answer(await handleRecordPayment(asAdmin('/x', { paidUntil: '2026-12-10', amount: 724 }), id, admin()));
+    expect(r.status).toBe(200);
+    expect(await store.get(id)).toMatchObject({ status: 'active', paymentMode: 'manual', pricePerMeetup: 724, netPerMeetup: null });
+    expect(w.emails.map((e) => e.subject)).toContainEqual(expect.stringContaining('Payment received'));
+    await handleResendInvite(asAdmin('/x', { requestId: crypto.randomUUID() }), id, admin());
+    const me = (await (await handleSponsorMe(new Request('https://zurichjs.com/api/sponsorship/me'), site)).json()) as Record<string, any>;
+    expect(me.sponsor).toMatchObject({ feeLabel: 'CHF 724 for one meetup', netPerMeetup: null });
+    const board = (await answer(await handleAdminSponsor(asAdmin('/x'), id, admin()))).body.sponsor;
+    expect(board).toMatchObject({ feeLabel: 'CHF 724 for one meetup', netPerMeetup: null });
+    expect(w.emails).toHaveLength(2);
+    expect(w.emails.map((e) => e.text).join() + w.slackPosts.join()).not.toMatch(/processing fee|payment provider/);
+    // The meetups can still move.
+    expect((await bundle(id, { eventIds: ['event-jan'] })).status).toBe(200);
+  });
+
+  it('is refused above the most one payment can be, with and without the fee in it', async () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ id: `event-${i}`, title: `Meetup ${i}`, date: '2027-02-10' }));
+    const { id } = await pending();
+    const save = async (body: Record<string, unknown>) =>
+      answer(await handleBundle(asAdmin('/x', { eventIds: many.map((m) => m.id), ...body }), id, { ...admin(), meetups: async () => many }));
+    for (const body of [{ feePayer: 'sponsor', netPerMeetup: 95_000, pricePerMeetup: 98_192 }, { pricePerMeetup: 95_000 }])
+      expect(await save(body), JSON.stringify(body)).toMatchObject({ status: 400, body: { field: 'pricePerMeetup', error: expect.stringContaining('1’000’000') } });
+    expect(await store.meetups(id)).toHaveLength(1);
+    // 11 × 90'909 is CHF 999'999.
+    expect((await save({ pricePerMeetup: 90_909 })).status).toBe(200);
+    const total = 90_909 * 11 * 100;
+    await store.addDocument(id, { blobKey: crypto.randomUUID(), filename: 'c.pdf', bytes: 10, signedOn: null, uploadedBy: 'board' }, BOARD);
+    expect(await link(id, { feeChoice: 'absorb', expectTotalMinor: total })).toMatchObject({ status: 200 });
   });
 
   it('is gone when they sponsor again, at the list price', async () => {
@@ -240,11 +333,11 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
       eventIds: BOTH,
       feePayer: 'sponsor',
       netPerMeetup: 700,
-      expectPricePerMeetup: 724,
+      pricePerMeetup: 724,
       ...over,
     });
     const add = async (over?: Record<string, unknown>) => answer(await handleAddSponsor(asAdmin('/x', invite(over)), admin()));
-    expect(await add({ expectPricePerMeetup: 700 })).toMatchObject({ status: 409, body: { field: 'pricePerMeetup' } });
+    expect(await add({ pricePerMeetup: 700 })).toMatchObject({ status: 409, body: { field: 'pricePerMeetup' } });
     expect((await add({ mode: 'import', startedAt: '2026-11-01' })).status).toBe(400);
     expect((await add({ cycle: 'yearly', eventIds: undefined })).status).toBe(400);
     expect(w.emails).toHaveLength(0);
@@ -253,7 +346,7 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
     expect(w.emails.at(-1)!.text).toContain('Price: CHF 1’400\nPayment processing fee: CHF 48\nTotal: CHF 1’448');
     expect(w.slackPosts.at(-1)).toContain('CHF 1’448 for 2 meetups (CHF 724 each: CHF 700 + CHF 24 payment processing fee)');
     // The default is today's: ZurichJS absorbs the fee.
-    const plain = await add({ feePayer: undefined, netPerMeetup: undefined, expectPricePerMeetup: undefined, pricePerMeetup: 500 });
+    const plain = await add({ feePayer: undefined, netPerMeetup: undefined, pricePerMeetup: 500 });
     expect(plain.body.sponsor).toMatchObject({ pricePerMeetup: 500, netPerMeetup: null, feeLabel: 'CHF 1’000 for 2 meetups (CHF 500 each)' });
     expect(w.emails.at(-1)!.text).not.toContain('processing fee');
   });
@@ -261,9 +354,10 @@ function suite(stores: () => Promise<{ store: SponsorStore; fees: FeeStore; user
 
 describe('the fee in the price, in memory', () => {
   suite(async () => {
-    const fees = memoryFeeStore({ now: () => NOW });
+    const store = memoryStore({ now: () => NOW, fees: () => fees });
+    const fees = memoryFeeStore({ now: () => NOW, sponsors: () => store });
     await fees.addTariff(STRIPE);
-    return { store: memoryStore({ now: () => NOW }), fees, user: () => undefined };
+    return { store, fees, user: () => undefined };
   });
 });
 

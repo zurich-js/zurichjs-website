@@ -8,33 +8,29 @@ const AMOUNTS = Array.from({ length: 100_000 }, (_, i) => i + 1);
 
 describe('the price that covers the fee', () => {
   it('is the owner’s example', () => {
-    expect(priceCoveringFee(700, 1, STRIPE)).toBe(724);
-    expect(priceCoveringFee(700, 2, STRIPE)).toBe(724);
-    expect(priceCoveringFee(1, 1, STRIPE)).toBe(2);
+    expect(priceCoveringFee(700, STRIPE)).toBe(724);
+    expect(priceCoveringFee(1, STRIPE)).toBe(2);
   });
 
-  it('never leaves less than the amount after the fee, and is never a franc per meetup too much', () => {
+  it('never leaves less than the amount after the fee, and is never two francs per meetup too much', () => {
     for (let n = 1; n <= 12; n++)
       for (const net of AMOUNTS) {
-        const total = priceCoveringFee(net, n, STRIPE) * n * 100;
+        const total = priceCoveringFee(net, STRIPE) * n * 100;
         const wanted = net * n * 100;
         if (total - estimatedFee(total, STRIPE) < wanted) expect.fail(`CHF ${net} × ${n} leaves less`);
-        // The exact total, in rappen: (wanted + 30) / 0.9675. Rounding adds less than a franc per meetup.
+        // The exact total, in rappen: (wanted + 30) / 0.9675. Rounding and the fixed fee per meetup add less than two francs per meetup.
         const exact = (wanted + STRIPE.fixedMinor) / (1 - STRIPE.ratePpm / 1_000_000);
-        if (total - exact >= n * 100) expect.fail(`CHF ${net} × ${n} is ${total - exact} rappen too much`);
+        if (total - exact >= n * 200) expect.fail(`CHF ${net} × ${n} is ${total - exact} rappen too much`);
       }
   });
 
   it('is the gross-up of the offers, rounded up to whole francs per meetup', () => {
-    for (let n = 1; n <= 12; n++)
-      for (const net of AMOUNTS.filter((a) => a * n <= 1_000_000))
-        if (priceCoveringFee(net, n, STRIPE) !== Math.ceil(grossUp(net * n * 100, STRIPE.ratePpm, STRIPE.fixedMinor) / n / 100)) expect.fail(`CHF ${net} × ${n}`);
+    for (const net of AMOUNTS) if (priceCoveringFee(net, STRIPE) !== Math.ceil(grossUp(net * 100, STRIPE.ratePpm, STRIPE.fixedMinor) / 100)) expect.fail(`CHF ${net}`);
   });
 
-  it('refuses what is not a whole amount, number of meetups or tariff', () => {
-    for (const net of [0, -1, 1.5, 100_001, Number.NaN]) expect(() => priceCoveringFee(net, 1, STRIPE)).toThrow(RangeError);
-    for (const n of [0, 1.5, Number.NaN]) expect(() => priceCoveringFee(700, n, STRIPE)).toThrow(RangeError);
-    expect(() => priceCoveringFee(700, 1, { ratePpm: 1_000_000, fixedMinor: 30 })).toThrow(RangeError);
+  it('refuses what is not a whole amount or tariff', () => {
+    for (const net of [0, -1, 1.5, 100_001, Number.NaN]) expect(() => priceCoveringFee(net, STRIPE)).toThrow(RangeError);
+    expect(() => priceCoveringFee(700, { ratePpm: 1_000_000, fixedMinor: 30 })).toThrow(RangeError);
   });
 });
 

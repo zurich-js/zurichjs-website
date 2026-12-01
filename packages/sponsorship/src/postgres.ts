@@ -6,6 +6,7 @@
  * read before they write (a payment link kept against one being switched off) run in a transaction
  * on one connection of the pool (`tx`).
  */
+import { FeeTwice } from './fee-in-price.ts';
 import { checkTransition, TransitionError } from './state.ts';
 import {
   settleInvoice,
@@ -73,9 +74,10 @@ function camel<T>(r: Row): T {
 }
 
 const sponsorOf = (r: Row): Sponsor => {
-  const s = camel<Sponsor & { endedAt?: unknown; sponsorRef?: unknown }>(r);
+  const s = camel<Sponsor & { endedAt?: unknown; sponsorRef?: unknown; netForPrice?: unknown }>(r);
   delete s.endedAt;
   delete s.sponsorRef;
+  delete s.netForPrice;
   return s;
 };
 const eventOf = (r: Row): SponsorEvent => ({
@@ -137,6 +139,7 @@ const upsertMeetups = (kind: string) => `insert into sponsor_meetups (sponsor_id
 function mapError(err: unknown): Error {
   const e = err as { code?: string; constraint?: string; message?: string };
   if (e.code === '23505' && e.constraint === 'sponsor_contacts_email_key') return new DuplicateContact('that email');
+  if (e.constraint === 'net_beside_fee_offer') return new FeeTwice('price');
   return err instanceof Error ? err : new Error(String(e.message));
 }
 
@@ -336,8 +339,8 @@ export function postgresStore(db: Queryable): SponsorStore {
       const rows = await q(
         `with s as (
            insert into sponsors (company_name, legal_name, billing_address, vat_id, website, tier, cycle, payment_mode, status, source,
-                                 started_at, paid_until, price_per_meetup, notes, partner_id, net_per_meetup)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $24, $25) returning *),
+                                 started_at, paid_until, price_per_meetup, notes, partner_id, net_per_meetup, net_for_price)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $24, $25, case when $25::int is null then null else $13::int end) returning *),
          moved as (update sponsor_contacts c set sponsor_id = (select id from s), name = $16, role = $17, added_by = $18
                    from sponsor_contacts old
                    where $21::boolean and old.id = c.id and c.email = $15 and c.added_by = 'sponsor' and c.user_id is null
@@ -399,7 +402,14 @@ export function postgresStore(db: Queryable): SponsorStore {
     async update(id, patch, actor) {
       const entries = setters(PATCH_COLUMNS, patch);
       if (!entries.length) return must(id);
-      const sets = entries.map(([k], i) => `${PATCH_COLUMNS[k]} = $${i + 2}`).join(', ');
+      const param = (k: keyof SponsorPatch) => entries.findIndex(([x]) => x === k) + 2;
+      const list = entries.map(([k], i) => `${PATCH_COLUMNS[k]} = $${i + 2}`);
+      // The net is saved with the price it belongs to; the database drops one whose price changes without it.
+      if (patch.netPerMeetup !== undefined)
+        list.push(
+          `net_for_price = case when $${param('netPerMeetup')}::int is null then null else ${patch.pricePerMeetup === undefined ? 'price_per_meetup' : `$${param('pricePerMeetup')}::int`} end`,
+        );
+      const sets = list.join(', ');
       const rows = await audited(
         `update sponsors set ${sets} where id = $1 returning *, id as sponsor_ref`,
         [id, ...entries.map(([, v]) => v)],

@@ -152,7 +152,7 @@ test('an existing pending sponsorship: the board sets what it receives, sees wha
   await expect.poll(() => asked.gate).toBeGreaterThan(1);
   await form.getByRole('button', { name: 'Save meetups' }).click();
   await expect(page.getByText('Saved: CHF 1’448 for 2 meetups (CHF 724 each: CHF 700 + CHF 24 payment processing fee).')).toBeVisible();
-  expect(sent.at(-1)).toEqual({ eventIds: ['dec', 'jan'], feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 });
+  expect(sent.at(-1)).toEqual({ eventIds: ['dec', 'jan'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 });
   const summary = page.getByRole('region', { name: 'Summary' });
   await expect(summary).toContainText('CHF 724 per meetup: CHF 700 + CHF 24 payment processing fee');
   await expect(summary).toContainText('CHF 1’448 for 2 meetups');
@@ -183,6 +183,97 @@ test('without the fee policy the form says so and ZurichJS absorbs the fee', asy
   await expect(form.getByRole('radio')).toHaveCount(0);
   await form.getByRole('button', { name: 'Save meetups' }).click();
   await expect.poll(() => sent).toEqual([{ eventIds: ['dec'], feePayer: 'absorb', pricePerMeetup: null }]);
+});
+
+const SAVE = { name: 'Save meetups' };
+async function openForm(page: Page, gate: (n: number) => Promise<unknown> | unknown, saved = pending({ pricePerMeetup: 724, netPerMeetup: 700 }), meetups = MEETUPS) {
+  const sent: unknown[] = [];
+  await admin(page, () => saved);
+  await page.route(`**${API}/meetups`, (r) => r.fulfill({ json: { ok: true, meetups } }));
+  let asked = 0;
+  await page.route('**/api/membership/admin/fees', async (r) => {
+    const answer = await gate(++asked);
+    return answer ? r.fulfill({ json: answer }) : r.fulfill({ status: 500, json: { ok: false, error: 'Could not load the fee settings.' } });
+  });
+  await page.route(`**${API}/${ID}/bundle`, (r) => {
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({ json: { ok: true, sponsor: saved } });
+  });
+  await page.goto(`/admin/sponsors?id=${ID}`);
+  await page.getByRole('button', { name: 'Meetups and price' }).click();
+  return { form: page.getByRole('region', { name: 'Meetups and price' }), sent };
+}
+const sponsorPays = { name: 'The sponsor pays it' };
+
+test('fee settings that did not load keep the saved payer and block saving until they are read again', async ({ page }) => {
+  // The page reads them once, the form once: both fail, then "Try again" works.
+  let works = false;
+  const { form, sent } = await openForm(page, () => (works ? OPEN : null));
+  await expect(form.getByRole('radio', sponsorPays)).toBeChecked();
+  await expect(form.getByRole('alert')).toContainText('The fee settings did not load');
+  await form.getByRole('button', SAVE).click();
+  await expect(form).toContainText('The fee settings did not load. Try again.');
+  expect(sent).toEqual([]);
+  expect(await axe(page)).toEqual([]);
+  works = true;
+  await form.getByRole('button', { name: 'Try again' }).click();
+  await expect(form).toContainText('The sponsor pays CHF 724');
+  await form.getByRole('button', SAVE).click();
+  await expect.poll(() => sent).toEqual([{ eventIds: ['dec'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 }]);
+});
+
+test('fee settings that are still loading keep the saved payer and block saving', async ({ page }) => {
+  let answer = (_: unknown) => {};
+  const pendingRead = new Promise((done) => (answer = done));
+  const { form, sent } = await openForm(page, () => pendingRead);
+  await expect(form.getByRole('radio', sponsorPays)).toBeChecked();
+  await form.getByRole('button', SAVE).click();
+  await expect(form).toContainText('The fee settings are still loading.');
+  expect(sent).toEqual([]);
+  answer(OPEN);
+  await expect(form).toContainText('The sponsor pays CHF 724');
+});
+
+test('a fee policy that was withdrawn does not make ZurichJS absorb a saved fee by itself', async ({ page }) => {
+  const { form, sent } = await openForm(page, () => ({ ok: true, gate: { open: false, reason: 'Passing the fee on is not approved.' } }));
+  await expect(form.getByRole('radio', sponsorPays)).toBeChecked();
+  await expect(form).toContainText('Passing the fee on is not approved.');
+  await form.getByRole('button', SAVE).click();
+  await expect(form).toContainText('To save, choose “ZurichJS absorbs it”.');
+  expect(sent).toEqual([]);
+  await form.getByRole('radio', { name: 'ZurichJS absorbs it' }).check();
+  await form.getByRole('button', SAVE).click();
+  await expect.poll(() => sent).toEqual([{ eventIds: ['dec'], feePayer: 'absorb', pricePerMeetup: 700 }]);
+});
+
+test('an older server gets the price the sponsor pays, and the form says what it saved', async ({ page }) => {
+  // It knows pricePerMeetup only, and answers without the fee.
+  const old = pending({ pricePerMeetup: 724, netPerMeetup: null });
+  const { form, sent } = await openForm(page, () => OPEN, old);
+  await form.getByLabel('Amount per meetup (CHF)').fill('700');
+  await form.getByRole('radio', sponsorPays).check();
+  await expect(form).toContainText('The sponsor pays CHF 724');
+  await form.getByRole('button', SAVE).click();
+  await expect(page.getByText('Saved: CHF 724 for one meetup.', { exact: true })).toBeVisible();
+  expect(sent).toMatchObject([{ pricePerMeetup: 724 }]);
+});
+
+test('a sponsorship the sponsor started has no choice, and says why', async ({ page }) => {
+  const { form, sent } = await openForm(page, () => OPEN, pending({ pricePerMeetup: 600, netPerMeetup: null }, { source: 'self_serve' }));
+  await expect(form).toContainText('They started this sponsorship themselves');
+  await expect(form.getByRole('radio')).toHaveCount(0);
+  await form.getByRole('button', SAVE).click();
+  await expect.poll(() => sent).toEqual([{ eventIds: ['dec'], feePayer: 'absorb', pricePerMeetup: 600 }]);
+});
+
+test('a total above one payment is refused at the amount', async ({ page }) => {
+  const many = Array.from({ length: 11 }, (_, i) => ({ id: `m${i}`, title: `Meetup ${i}`, date: '2027-02-10' }));
+  const { form, sent } = await openForm(page, () => OPEN, undefined, many);
+  for (const m of many) await form.getByRole('checkbox', { name: new RegExp(`^${m.title},`) }).check();
+  await form.getByLabel('Amount per meetup (CHF)').fill('95000');
+  await form.getByRole('button', SAVE).click();
+  await expect(form.getByLabel('Amount per meetup (CHF)')).toHaveAccessibleDescription(/above CHF 1’000’000/);
+  expect(sent).toEqual([]);
 });
 
 test('a payment link does not offer to add the fee again', async ({ page }) => {
@@ -249,8 +340,7 @@ test('the invitation: one-time and paid online only, with the price the board sa
   await page.getByRole('radio', { name: 'They will pay online' }).check();
   await page.getByRole('button', { name: 'Send invitation to Ana' }).click();
   await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0]).toMatchObject({ mode: 'invite', cycle: 'once', eventIds: ['dec', 'jan'], feePayer: 'sponsor', netPerMeetup: 700, expectPricePerMeetup: 724 });
-  expect(sent[0]).not.toHaveProperty('pricePerMeetup');
+  expect(sent[0]).toMatchObject({ mode: 'invite', cycle: 'once', eventIds: ['dec', 'jan'], feePayer: 'sponsor', netPerMeetup: 700, pricePerMeetup: 724 });
 });
 
 const contact = { id: 'c-1', name: 'Ana Muster', email: 'ana@example.com', role: 'primary', hasAccount: true, pending: false, addedBy: 'board' };

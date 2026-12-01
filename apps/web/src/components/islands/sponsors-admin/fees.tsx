@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Loading } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
 import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
-import { FEE_CHOICE_LABEL, chf, fee, priceCoveringFee, splitPerMeetup, type FeeChoice, type Tier } from '@zurichjs/sponsorship';
+import { FEE_CHOICE_LABEL, TOTAL_TOO_HIGH, chf, fee, fitsOneOffer, meetupPrice, priceCoveringFee, splitPerMeetup, type FeeChoice, type Tier } from '@zurichjs/sponsorship';
 import type { paymentView } from '../../../pages/api/membership/admin/sponsors/[id]/payments.ts';
 import type { PaymentLinkPreview } from '../../../pages/api/membership/admin/sponsors/[id]/payment-link.ts';
 import type { gateView, quoteView } from '../../../server/sponsor-fees.ts';
@@ -27,16 +27,24 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
+/** The fee gate as the form has it. `failed`: it was not read, so nothing is known about it. */
+export type FeeSettings = Gate | { open: false; failed: true; reason: string };
+const notRead = (g: FeeSettings | null) => !!g && 'failed' in g;
+
+/** A server from before the fixed tariff (during a deploy) answers without the numbers the price is worked out from. */
+const readable = (g: Gate) => !g.open || (Number.isSafeInteger(g.tariff.ratePpm) && Number.isSafeInteger(g.tariff.fixedMinor));
+
 /** The fee gate, loaded once and again when `version` changes: null while loading. */
 export function useFeeGate(onSignedOut: () => void, version = 0) {
-  const [gate, setGate] = useState<Gate | null>(null);
+  const [gate, setGate] = useState<FeeSettings | null>(null);
   const signedOut = useLatest(onSignedOut);
   useEffect(() => {
     let current = true;
-    void api<{ gate: Gate }>(FEES).then(({ status, body }) => {
+    setGate(null);
+    void api<{ gate?: Gate }>(FEES).then(({ status, body }) => {
       if (!current) return;
       if (status === 401) return signedOut.current();
-      setGate(status === 200 ? body.gate : { open: false, reason: body.error ?? 'Could not load the fee settings. ZurichJS covers the fees.' });
+      setGate(status === 200 && body.gate && readable(body.gate) ? body.gate : { open: false, failed: true, reason: body.error ?? 'Could not load the fee settings.' });
     });
     return () => {
       current = false;
@@ -48,59 +56,95 @@ export function useFeeGate(onSignedOut: () => void, version = 0) {
 /** Who pays Stripe's fee on a one-time price: the amount is the price, or the price is worked out from it. */
 export type FeePayer = 'absorb' | 'sponsor';
 
-/**
- * The price per meetup the sponsor pays so that `amount` (null: the list price) is left after the
- * fee, with the fee settings that are loaded. The server works it out again and refuses another one.
- */
-export function quotedPrice(gate: Gate | null, tier: Tier, amount: number | null, meetups: number): AgreedPrice | null {
-  const net = amount ?? fee(tier, 'once');
-  if (!gate?.open || !isAmount(net)) return null;
-  const price = priceCoveringFee(net, Math.max(meetups, 1), gate.tariff);
-  return isAmount(price) ? { pricePerMeetup: price, netPerMeetup: net } : null;
+/** What the price fields hold. `amount` null is the list price. */
+export interface PriceInput {
+  gate: FeeSettings | null;
+  payer: FeePayer;
+  tier: Tier;
+  amount: number | null;
+  meetups: number;
 }
 
 /** A whole number of francs a meetup can cost. */
-export const isAmount = (n: number) => Number.isInteger(n) && n >= 1 && n <= 100_000;
+const isAmount = (n: number) => Number.isInteger(n) && n >= 1 && n <= 100_000;
+const CHECK_AMOUNT = 'Use a whole number, from 1 to 100’000.';
+
+/**
+ * The price these fields would save, or why they cannot be saved. Never another payer than the one
+ * chosen: without the fee settings there is no price. The server works the price out again and refuses
+ * another one. `wait`: the settings are missing, nothing typed is wrong.
+ */
+export function priceOf({ gate, payer, tier, amount, meetups }: PriceInput): { price: AgreedPrice } | { error: string; wait?: boolean } {
+  const n = Math.max(meetups, 1);
+  const net = amount ?? fee(tier, 'once');
+  if (!isAmount(net)) return { error: CHECK_AMOUNT };
+  let price: AgreedPrice = { pricePerMeetup: amount, netPerMeetup: null };
+  if (payer === 'sponsor') {
+    if (!gate) return { error: 'The fee settings are still loading. Try again in a moment.', wait: true };
+    if (!gate.open) return { error: notRead(gate) ? 'The fee settings did not load. Try again.' : 'To save, choose “ZurichJS absorbs it”.', wait: true };
+    price = { pricePerMeetup: priceCoveringFee(net, gate.tariff), netPerMeetup: net };
+    if (!isAmount(price.pricePerMeetup!)) return { error: 'With Stripe’s fee, the price is above CHF 100’000.' };
+  }
+  return fitsOneOffer(meetupPrice(tier, price.pricePerMeetup), n) ? { price } : { error: TOTAL_TOO_HIGH };
+}
+
+/** What a form sends for its price. `pricePerMeetup` is always what the sponsor pays, also for a server that does not know `feePayer`. */
+export const priceBody = (p: AgreedPrice, amount: number | null) =>
+  p.netPerMeetup === null ? { feePayer: 'absorb', pricePerMeetup: p.pricePerMeetup } : { feePayer: 'sponsor', netPerMeetup: amount, pricePerMeetup: p.pricePerMeetup };
 
 /** Who pays Stripe's fee, below the amount per meetup, and what each side gets. */
 export function FeePayerField({
   gate,
-  value,
-  onChange,
+  payer,
   tier,
   amount,
   meetups,
-}: {
-  gate: Gate | null;
-  value: FeePayer;
-  onChange: (v: FeePayer) => void;
+  cannot = null,
+  onChange,
+  onRetry,
+}: Omit<PriceInput, 'tier'> & {
   tier: Tier | '';
-  amount: number | null;
-  meetups: number;
+  /** Why the price of this sponsorship cannot cover the fee. */
+  cannot?: string | null;
+  onChange: (v: FeePayer) => void;
+  onRetry: () => void;
 }) {
-  if (!gate) return <p class="m-0 text-compact text-ink-2">Loading the fee settings…</p>;
-  if (!gate.open)
+  const closed = gate && !gate.open && !notRead(gate) ? gate.reason : null;
+  // A choice that was made stays a choice, so the form does not jump while it is undone.
+  const chosen = useRef(false);
+  chosen.current ||= payer === 'sponsor';
+  if (cannot || (closed && !chosen.current))
     return (
       <div class="flex flex-col gap-1">
         <p class="m-0 text-compact font-bold">Stripe’s fee</p>
-        <p class="m-0 text-compact text-ink-2">{gate.reason}</p>
+        <p class="m-0 text-compact text-ink-2">{cannot ?? closed}</p>
       </div>
     );
-  const quoted = tier && quotedPrice(gate, tier, amount, meetups);
-  const each = quoted ? splitPerMeetup(quoted) : null;
+  const quoted = tier && payer === 'sponsor' ? priceOf({ gate, payer, tier, amount, meetups }) : null;
+  const each = quoted && 'price' in quoted ? splitPerMeetup(quoted.price) : null;
   const n = Math.max(meetups, 1);
   return (
     <div class="flex flex-col gap-2">
       <ChipGroup<FeePayer>
         label="Stripe’s fee"
-        value={value}
+        value={payer}
         onChange={onChange}
         options={[
           { value: 'absorb', label: 'ZurichJS absorbs it' },
           { value: 'sponsor', label: 'The sponsor pays it' },
         ]}
       />
-      {value === 'sponsor' && (
+      {payer === 'sponsor' && !gate && <Loading size="compact">Loading the fee settings…</Loading>}
+      {payer === 'sponsor' && gate && notRead(gate) && (
+        <>
+          <Notice kind="error">The fee settings did not load, so the price is not known.</Notice>
+          <Button variant="secondary" onClick={onRetry}>
+            Try again
+          </Button>
+        </>
+      )}
+      {closed && <p class="m-0 text-compact text-ink-2">{closed}</p>}
+      {payer === 'sponsor' && gate?.open && (
         <>
           <p class="m-0 text-compact" aria-live="polite" aria-atomic="true">
             {each ? (
@@ -110,8 +154,8 @@ export function FeePayerField({
                   Total for {n === 1 ? 'one meetup' : `${n} meetups`}: {chf(each.total * n)}.
                 </b>
               </>
-            ) : tier ? (
-              'With Stripe’s fee, the price must be a whole number from 1 to 100’000.'
+            ) : quoted && 'error' in quoted ? (
+              quoted.error
             ) : (
               'Choose a tier to see the price.'
             )}
@@ -179,7 +223,7 @@ export function OfferPreview({ preview: p, error }: { preview: PaymentLinkPrevie
 }
 
 /** Who covers processing fees on this offer. "Sponsor covers the fees" shows only with the gate open. */
-export function FeeChoiceField({ gate, value, onChange }: { gate: Gate | null; value: FeeChoice; onChange: (v: FeeChoice) => void }) {
+export function FeeChoiceField({ gate, value, onChange }: { gate: FeeSettings | null; value: FeeChoice; onChange: (v: FeeChoice) => void }) {
   if (!gate) return <p class="m-0 text-compact text-ink-2">Loading the fee settings…</p>;
   if (!gate.open)
     return (

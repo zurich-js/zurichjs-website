@@ -1,3 +1,4 @@
+import { FeeTwice } from './fee-in-price.ts';
 import { isRunning, checkTransition, TransitionError } from './state.ts';
 import type {
   Actor,
@@ -346,17 +347,23 @@ const byDate = (a: SponsorMeetup, b: SponsorMeetup) => a.date.localeCompare(b.da
 /** In-memory store with the same rules as the database. */
 /**
  * As the database keeps `netPerMeetup` (the trigger and the check of the migration net_per_meetup): it
- * goes when the sponsorship stops being one-time or loses its own price, and never exceeds the price.
+ * goes when its price changes without it, or the sponsorship is no longer one-time and paid by card.
+ * `set`: this write says what the net is, for the price it has then.
  */
-function withNetChecked(before: Sponsor | null, s: Sponsor): Sponsor {
+function withNetChecked(before: Sponsor | null, s: Sponsor, set: boolean): Sponsor {
   if (s.netPerMeetup === null) return s;
-  const fits = s.cycle === 'once' && s.pricePerMeetup !== null;
-  if (!fits && before?.netPerMeetup === s.netPerMeetup) return { ...s, netPerMeetup: null };
-  if (!fits || s.netPerMeetup < 1 || s.netPerMeetup > s.pricePerMeetup!) throw new Error('netPerMeetup does not fit the price.');
+  const newPrice = before?.pricePerMeetup !== s.pricePerMeetup;
+  const fits = s.cycle === 'once' && s.paymentMode === 'card';
+  const untouched = before?.netPerMeetup === s.netPerMeetup && !(set && newPrice);
+  if (untouched && (newPrice || !fits)) return { ...s, netPerMeetup: null };
+  if (!fits || s.source === 'self_serve' || s.pricePerMeetup === null || s.netPerMeetup < 1 || s.netPerMeetup > s.pricePerMeetup)
+    throw new Error('netPerMeetup does not fit the price.');
   return s;
 }
 
-export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { all(): Sponsor[] } {
+export function memoryStore(
+  opts: { now?: () => Date; /** The fee store of the same memory, for the rule both keep (FeeTwice). */ fees?: () => { passesFeeOn(sponsorId: string): boolean } } = {},
+): SponsorStore & { all(): Sponsor[] } {
   const now = () => (opts.now ?? (() => new Date()))().toISOString();
   let n = 0;
   const id = (p: string) => `${p}_${++n}`;
@@ -489,7 +496,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
         createdAt: at,
         updatedAt: at,
       };
-      withNetChecked(null, s);
+      withNetChecked(null, s, true);
       sponsors.set(s.id, s);
       const contact: Contact = movable
         ? { ...held!, sponsorId: s.id, name: c.name, role: c.role, addedBy: c.addedBy ?? 'board' }
@@ -508,8 +515,11 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
     async update(sid, patch, actor) {
       const s = must(sid);
       if (!Object.keys(patch).length) return { ...s };
+      const next = withNetChecked(s, { ...s, ...patch }, patch.netPerMeetup !== undefined);
+      const netSet = next.netPerMeetup !== null && (next.netPerMeetup !== s.netPerMeetup || next.pricePerMeetup !== s.pricePerMeetup);
+      if (netSet && opts.fees?.().passesFeeOn(sid)) throw new FeeTwice('price');
       record(sid, 'updated', actor, { payload: updatePayload(patch) });
-      return save(withNetChecked(s, { ...s, ...patch }));
+      return save(next);
     },
     linkStripe: async (sid, links, actor) => linkStripe(must(sid), links, actor),
     async linkStripeIf(sid, { attempt: key, ...expect }, links, actor) {

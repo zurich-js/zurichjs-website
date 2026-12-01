@@ -22,13 +22,20 @@ For a one-time sponsorship the board sets the amount per meetup and who pays Str
 
 - **ZurichJS absorbs it** (the default): the amount is the price.
 - **The sponsor pays it:** the amount is what ZurichJS receives per meetup, `net_per_meetup`. `price_per_meetup` is worked out from it and stays the only number anything charges. An empty amount is the list price.
-- **The price** is the gross-up of all the meetups in one payment, divided by the meetups and rounded up to a whole franc (`priceCoveringFee`). ZurichJS never receives less than the amount at the tariff, and the sponsor pays less than CHF 1 per meetup more than the exact figure. CHF 700 becomes CHF 724.
-- **Checked by the server:** the form shows the price, and the server works it out again from the latest tariff. A different price is refused (409) and the form reads the tariff again. It needs the fee gate below, and a price above CHF 100’000 per meetup is refused. Changing the meetups while it waits for payment works the price out again.
-- **The database** accepts a net only on a one-time sponsorship and at most the price. It drops the net when the sponsorship becomes recurring or loses its own price (a sponsor who sponsors again).
+- **The price** is the gross-up of one meetup paid on its own, rounded up to a whole franc (`priceCoveringFee`). It does not depend on how many meetups there are, so a change of the meetups never leaves ZurichJS less than the amount at the tariff. The sponsor pays less than CHF 2 per meetup more than the exact figure: the rounding, and the fixed CHF 0.30 counted once per meetup. CHF 700 becomes CHF 724.
+- **Checked by the server:** the form shows the price, and the server works it out again from the latest tariff. A different price is refused (409) and the form reads the tariff again. It needs the fee gate below. A price above CHF 100’000 per meetup is refused, and so is a total above CHF 1’000’000, the most an offer can be, with or without the fee. Changing the meetups while it waits for payment works the price out again from the latest tariff.
+- **The form never changes the payer by itself:** fee settings that are loading, did not load or are closed keep the saved choice and block saving. What it reports is what the server answered.
+- **Only for a sponsorship the board set up and paid by card.** A sponsor who started on their own chooses the meetup and tier when they pay, so ZurichJS absorbs the fee (the form says so, the server refuses).
+- **The net belongs to one price** (`net_for_price`). The database accepts it only with that price, on a one-time sponsorship paid by card that the board set up, and at most the price. It drops the net when the price changes without it (older code, a sponsor who sponsors again), when the sponsorship becomes recurring, and when a bank transfer pays it: the split disappears, and no text names another price's fee.
+- **Never twice:** a payment link charges the price, and "Sponsor covers the fees" is hidden and refused. The database refuses an offer that adds the fee to a price that covers it, and a price that covers the fee next to an open offer that adds it. Both take the sponsor's row lock, so two organisers at once, or older code, cannot end with both.
 - **Told everywhere from the stored numbers:** the admin summary and list, the emails with the plan (price, payment processing fee, total), the sponsor page (the price, the offer and the Pay step), the summary stored with the signature, Slack and the Slack agent. Stripe's payment page and receipt show the total as one line. The admin form says so.
-- **A payment link** charges the price. "Sponsor covers the fees" is hidden and refused, because the sponsor would pay the fee twice.
-- **Once paid** the price and the net stay. Moving the meetups changes neither.
-- **A one-time sponsorship a sponsor started on their own** keeps the board's price per meetup when they choose another meetup or tier while it waits for payment, as any custom price does. The price is not worked out again there.
+- **Mixed versions:** the form sends `pricePerMeetup`, what the sponsor pays, in both cases. A server that does not know the fee in the price saves that price, without the split.
+- **An old admin page** that sends the price without saying who pays the fee is refused (409) when the price covers it, and asks for a reload. After a rollback an older server saves the price and drops the split, so an offer that adds the fee is possible again: check the price before sending one.
+- **Once paid** by card the price and the net stay. Moving the meetups changes neither.
+
+Known limits:
+
+- A sponsor who opened Checkout in the moment the board saves another price can pay the earlier price: the open page is closed before the price is written, and a page opened in between is not. This was so before the fee in the price and is the same for any change of the price or the meetups.
 
 ## The fee gate
 

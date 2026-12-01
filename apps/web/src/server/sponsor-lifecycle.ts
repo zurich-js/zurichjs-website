@@ -735,12 +735,10 @@ export async function setBundle(
     // The offer was for the old bundle: withdrawn, so the sponsor is never sent to a link that is off.
     await endOffer(s, deps);
   }
+  // The price first: a price that is refused (FeeTwice) leaves the meetups as they were.
+  if (newPrice) await deps.store.update(s.id, { pricePerMeetup: price.pricePerMeetup, netPerMeetup: price.netPerMeetup }, actor);
   await deps.store.setMeetups(s.id, meetups, actor);
-  const updated = await deps.store.update(
-    s.id,
-    s.status === 'pending' ? (newPrice ? { pricePerMeetup: price.pricePerMeetup, netPerMeetup: price.netPerMeetup } : {}) : { paidUntil: afterLastMeetup(meetups) },
-    actor,
-  );
+  const updated = await deps.store.update(s.id, s.status === 'pending' ? {} : { paidUntil: afterLastMeetup(meetups) }, actor);
   await note(
     `:calendar: ${who(s)} now covers ${meetups.map((m) => slackText(meetupLabel(m))).join('; ')}${s.status === 'pending' ? ` at ${sponsorFee(updated, meetups)}` : ''}.`,
     deps,

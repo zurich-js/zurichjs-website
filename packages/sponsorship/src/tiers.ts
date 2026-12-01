@@ -66,7 +66,8 @@ type Priced = Pick<Sponsor, 'pricePerMeetup' | 'netPerMeetup'>;
 
 /** One meetup's price, split; null when ZurichJS absorbs the fee. */
 export const splitPerMeetup = ({ pricePerMeetup, netPerMeetup }: Priced): PriceSplit | null =>
-  pricePerMeetup === null || netPerMeetup === null ? null : { net: netPerMeetup, fee: pricePerMeetup - netPerMeetup, total: pricePerMeetup };
+  // A server from before the fee in the price answers without the net.
+  typeof pricePerMeetup !== 'number' || typeof netPerMeetup !== 'number' ? null : { net: netPerMeetup, fee: pricePerMeetup - netPerMeetup, total: pricePerMeetup };
 
 /** The price of all the meetups, split; null when ZurichJS absorbs the fee. */
 export function splitTotal(s: Priced, meetups: number): PriceSplit | null {

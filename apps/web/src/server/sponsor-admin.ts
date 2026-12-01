@@ -291,7 +291,8 @@ export async function createSponsor(
   if (imported && input.startedAt && input.startedAt > today) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
   // One that is over never ran here: it is a past sponsor (addPastSponsor). One saved while it ran was found above, by its contact.
   if (paidUntil && paidUntil <= today) throw new SponsorshipError(PAID_OVER, 400, input.cycle === 'once' ? 'eventIds' : 'paidUntil');
-  const price = await agreedPrice(input.tier, meetups.length, input.amount, deps);
+  const start = { source: imported ? 'imported' : 'invited', paymentMode: imported ? 'manual' : 'card' } as const;
+  const price = await agreedPrice({ ...start, tier: input.tier }, meetups.length, input.amount, deps);
   const partnerId = await linkedPartner(input, partners);
   const open = partnerId && !input.another ? (await store.search({ limit: 5000 })).find((s) => s.partnerId === partnerId && s.status !== 'ended') : undefined;
   if (open) return { result: 'open', sponsor: open };
@@ -302,9 +303,8 @@ export async function createSponsor(
         ...input.details,
         tier: input.tier,
         cycle: input.cycle,
-        paymentMode: imported ? 'manual' : 'card',
+        ...start,
         status: imported ? 'active' : 'pending',
-        source: imported ? 'imported' : 'invited',
         startedAt: imported ? input.startedAt : null,
         paidUntil,
         ...price,

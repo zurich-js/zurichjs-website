@@ -10,14 +10,23 @@
  */
 import type { TemplateName, TemplateProps, SponsorProps } from '@zurichjs/emails';
 import type { NewNotice, SponsorNotice } from '@zurichjs/sponsorship';
+import { postgresRaffleStore, type RaffleStore } from '@zurichjs/raffle';
+import { membershipDb } from './membership-db.ts';
+import { offerIsOpen } from './raffle.ts';
 import { emailEach, sponsorSlack, type NotifyDeps } from './sponsor.ts';
 import { leftInStripe } from './sponsor-stripe.ts';
 
 /** The template's own props; the shared sponsor props come from the sponsorship when it is sent, unless given here (a plan not saved yet). */
 type Props<N extends TemplateName> = Omit<TemplateProps<N>, keyof SponsorProps> & Partial<SponsorProps>;
 
-/** `after: 'stripe-closed'`: only once nothing is left open in Stripe (its text says Stripe stopped). */
-type When = { after?: 'stripe-closed' };
+/**
+ * `after: 'stripe-closed'`: only once nothing is left open in Stripe (its text says Stripe stopped).
+ * `offer`: only while this raffle offer is open; afterwards the notice is done without an email.
+ */
+type When = { after?: 'stripe-closed'; offer?: { raffleId: string; id: string } };
+
+/** `raffles`: the database by default. */
+type NoticeDeps = NotifyDeps & { raffles?: RaffleStore; now?: () => Date };
 
 type NoticeBody = ({ kind: 'email'; template: TemplateName; props: Record<string, unknown>; to?: 'all' | 'billing' } | { kind: 'slack'; text: string }) & When;
 
@@ -35,7 +44,7 @@ class NotYet extends Error {}
 export const PER_NOTICE_MS = 16_000;
 
 /** Throws when the notice was not delivered, so it stays queued. */
-async function send(n: SponsorNotice, deps: NotifyDeps): Promise<void> {
+async function send(n: SponsorNotice, deps: NoticeDeps): Promise<void> {
   const body = n.body as NoticeBody;
   const s = body.kind === 'email' || body.after ? await deps.store.get(n.sponsorId) : null;
   if (body.after === 'stripe-closed' && (!s || leftInStripe(s) || (await deps.store.unsettledLinkAttempts({ sponsorId: n.sponsorId, limit: 1 })).length))
@@ -45,6 +54,10 @@ async function send(n: SponsorNotice, deps: NotifyDeps): Promise<void> {
     return;
   }
   if (!s) return;
+  if (body.offer && !(await offerIsOpen(s, body.offer, deps.raffles ?? postgresRaffleStore(membershipDb(deps.env)), deps.now?.() ?? new Date()))) {
+    (deps.log ?? console.log)(`[sponsorship] notice ${n.key} not sent: the raffle offer is no longer open`);
+    return;
+  }
   const r = await emailEach(s, body.template, (base) => ({ ...base, ...body.props }) as TemplateProps<typeof body.template>, { ...deps, to: body.to, key: n.key });
   if (r.failed) throw new Error(`${r.failed} of ${r.sent + r.failed} emails failed`);
 }
@@ -55,7 +68,7 @@ async function send(n: SponsorNotice, deps: NotifyDeps): Promise<void> {
  * deadline.ts once it exists) it stops claiming once too little time is left.
  */
 export async function sendNotices(
-  deps: NotifyDeps,
+  deps: NoticeDeps,
   opts: { sponsorId?: string; limit?: number; budget?: { remaining(): number } } = {},
 ): Promise<{ sent: number; failed: number; waiting: number; unrecorded: number }> {
   const out = { sent: 0, failed: 0, waiting: 0, unrecorded: 0 };

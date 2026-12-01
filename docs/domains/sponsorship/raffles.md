@@ -3,12 +3,12 @@ type: Domain
 title: Raffle add-ons
 description: The optional, separately paid raffle an existing sponsor can add to a meetup, from the board's switch, the sponsor's proposal or the board's draft, and the board's offer to payment, gift accounting and readiness, with the raffle terms gate and the eligibility rule.
 tags: [sponsorship, raffle, stripe]
-timestamp: '2026-11-30T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Raffle add-ons
 
-Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-offer.ts` (the board's draft and offer), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
+Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-offer.ts` (the board's draft and offer, and the offer's email), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
 
 ## What it is
 
@@ -28,7 +28,7 @@ Raffles are offered only to sponsors the board set up (owner, 30th November 2026
 
 **Add a raffle** in the sponsor's Raffle add-ons block (owner, 30th November 2026): the meetup, the prize, how many, who gets the prize (ZurichJS buys it, or the sponsor sends it), and for a prize ZurichJS buys the amount and who covers the fees. The server's preview shows the amount, the fee and the total first, and the offer is made only for the total shown (`expectTotalMinor`).
 
-- **Add and offer** creates the raffle and offers it in one database commit. The terms, the host meetup, the eligibility of the sponsorship, the fee gate and the quote are checked as for a proposal. The sponsor accepts and pays as for a proposal. No email is sent: the offer shows on their page.
+- **Add and offer** creates the raffle and offers it in one database commit. The terms, the host meetup, the eligibility of the sponsorship, the fee gate and the quote are checked as for a proposal. The sponsor accepts and pays as for a proposal.
 - **Save as draft** keeps it in the stage `draft`. The board offers it later, with the amount and fee choice filled in, or discards it (`discarded`). The sponsor API never returns either stage: `bySponsor` leaves them out unless the board's list asks for them, and the sponsor's routes answer 404 for their ids. The database refuses a draft with an offer, a quote or money.
 - **Adding one turns the raffle switch on,** a draft too; the form says so. A draft alone never shows raffles to a sponsor whose switch is off.
 - **A sponsor that has not paid yet** (or is past due) can have a draft prepared. The offer waits until the sponsorship is paid. Nothing can be added for an ended sponsorship. A button that is off says why.
@@ -40,7 +40,7 @@ A sponsor the board set up, whose sponsorship is `active`, or `ending` and still
 
 ## The raffle terms gate
 
-The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. They are approved in code: `raffleTerms` in `apps/web/src/server/sponsor-policy.ts`, a version and the URL where sponsors read it (`/partners/raffle-terms`, `apps/web/src/pages/partners/raffle-terms.astro`). If it were null, sponsors could propose and the board could review, but nothing could be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer.
+The approved sponsorship agreement (18th November 2026) says sponsors run their own raffles and ZurichJS gives no attendee data. A raffle ZurichJS runs therefore needs its own terms. They are approved in code: `raffleTerms` in `apps/web/src/server/sponsor-policy.ts`, a version and the URL where sponsors read it (`/partners/raffle-terms`, `apps/web/src/pages/partners/raffle-terms.astro`). If it were null, sponsors could propose and the board could review, but nothing could be offered, accepted or paid. The existing agreement is never read as permission. An offer records the terms version it was made under; the sponsor accepts exactly that version, with the contact recorded. A different version since the offer needs a new offer. Entries open only when the accepted version is the approved one, so a new version also stops a raffle that was accepted or paid under the earlier one.
 
 ## Stages and funding
 
@@ -66,6 +66,15 @@ Funding: `unpaid`, `paid`, `refund_pending`, `refunded`, or `in_kind`.
 - **The offer freezes a quote** for the raffle ([Processing fees](/domains/sponsorship/fees.md)): the prize amount, and a processing fee when the board chose "Sponsor covers the fees" and the fee gate is open.
 - **Accepting** opens a single-use Stripe payment link for that quote, with metadata `source: zurichjs.com/partners/raffle`, the raffle, the sponsor and the quote, a receipt (invoice), and the fee as its own line.
 - **The webhook** has a raffle part next to the sponsorship part ([Stripe](/systems/stripe.md)). The sponsorship part skips the raffle source, and a raffle's payment link is looked up only among raffles, so a raffle payment never starts, renews or changes a sponsorship. The raffle part marks the funding and the quote paid, adds a ledger row, closes the link, and flags a total that differs from the quote (`amount_mismatch`) or a payment for a cancelled or paused raffle (`refund_review`). It has its own idempotency table.
+
+## The offer email
+
+Every offer the board makes (added and offered, a draft, a proposal, a new offer after a hold) emails the sponsor's confirmed contacts once (owner, 30th November 2026). A draft, a discard, a hold and a cancellation email nobody.
+
+- **What it says:** the raffle and its meetup, the prize, how many, who provides it, and the amounts of the frozen quote: the amount, the payment processing fee and the total when the fee is passed on, else the total and that ZurichJS covers the payment fee. For a prize the sponsor sends, there is no payment. It links the raffle terms of the offer, and its button opens the raffle on the sponsor account (`/partners/account?raffle=<raffle id>`), also after signing in. The template is `sponsor-raffle-offer` in `packages/emails/src/sponsors.ts`.
+- **Owed with the offer:** the email and a Slack note for the board are notices ([Sponsorship](/domains/sponsorship/overview.md), "Notices") written in the commit of the offer. Their key is the raffle and its quote, or the offer's audit row for a prize the sponsor sends. A double click, a retry or a lost answer sends once, and a new offer sends again. The request sends them. What it could not send stays queued for the daily check.
+- **Only while the offer is open:** before sending, the raffle must still be offered under that quote, not accepted, with its meetup not over and a sponsorship that has not ended. Otherwise the notice is done without an email. An overdue payment does not stop it. Meetup changes in Sanity are not checked here.
+- **The board reads** to how many contacts it went, that it was not sent yet and the site tries again, or that nobody can be emailed. The forms say before sending that the contacts get an email.
 
 ## Gift accounting
 

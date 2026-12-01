@@ -395,6 +395,58 @@ function sponsorPaymentRecorded(p: SponsorPaymentRecordedProps): EmailContent {
   };
 }
 
+export interface SponsorRaffleOfferProps extends SponsorProps {
+  prize: string;
+  quantity: number;
+  /** "ZurichJS Meetup December" */
+  meetupTitle: string;
+  /** "9th December 2026" */
+  meetupDate: string;
+  /** The frozen quote, as amounts; null when the sponsor sends the prize. */
+  payment: { amount: string; processingFee: string | null; total: string } | null;
+  /** The raffle terms the offer was made under. */
+  termsVersion: string;
+  termsUrl: string;
+  /** The offer on the sponsorship page. */
+  offerUrl: string;
+}
+
+function sponsorRaffleOffer(p: SponsorRaffleOfferProps): EmailContent {
+  const { payment } = p;
+  const prize = p.quantity > 1 ? `${p.quantity} × ${p.prize}` : p.prize;
+  return {
+    subject: `Raffle offer for ${p.companyName}: ${prize} at ${p.meetupTitle}`,
+    preheader: payment ? `The total is ${payment.total}. Nothing is charged until you accept and pay.` : 'You send the prize, so there is no payment.',
+    heading: `Hi ${firstName(p.contactName)}`,
+    blocks: [
+      { kind: 'p', text: `This is our offer for a raffle at ${p.meetupTitle} on ${p.meetupDate}, supported by ${p.companyName}. ZurichJS runs the raffle.` },
+      {
+        kind: 'summary',
+        rows: [
+          ['Prize', p.prize],
+          ['How many', String(p.quantity)],
+          ['Who provides the prize', payment ? 'ZurichJS buys it with your payment' : 'You send it to us'],
+          ...((payment?.processingFee
+            ? [
+                ['Amount', payment.amount],
+                ['Payment processing fee', payment.processingFee],
+              ]
+            : []) as [string, string][]),
+          ...((payment ? [['Total', payment.total]] : []) as [string, string][]),
+        ],
+      },
+      {
+        kind: 'p',
+        text: !payment
+          ? 'You send the prize, so there is no payment. The offer counts once you accept it on your sponsorship page.'
+          : `${payment.processingFee ? 'The payment processing fee is passed on to you, as its own line on your receipt.' : 'ZurichJS covers the payment fee.'} Nothing is charged until you accept the offer and pay on your sponsorship page.`,
+      },
+      { kind: 'button', label: 'See the offer', url: p.offerUrl },
+      { kind: 'url', text: `The raffle terms of this offer (version ${p.termsVersion}):`, url: p.termsUrl },
+    ],
+  };
+}
+
 export const SPONSOR_TEMPLATES = {
   'sponsor-invite': sponsorInvite,
   'sponsor-agreement': sponsorAgreement,
@@ -406,4 +458,5 @@ export const SPONSOR_TEMPLATES = {
   'sponsor-resumed': sponsorResumed,
   'sponsor-ended': sponsorEnded,
   'sponsor-payment-recorded': sponsorPaymentRecorded,
+  'sponsor-raffle-offer': sponsorRaffleOffer,
 } satisfies Record<string, (p: never) => EmailContent>;

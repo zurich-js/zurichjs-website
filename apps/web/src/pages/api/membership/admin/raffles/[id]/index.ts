@@ -3,10 +3,11 @@
  * compare-and-set; money questions (underspend, overspend, refunds) are recorded states the board
  * settles, never automatic. No Stripe refund is made here: refunds are done in Stripe and recorded.
  *
- * POST { action, ... } → 200 { ok, raffle: AdminRaffleView } · 400 · 404 · 409
+ * POST { action, ... } → 200 { ok, raffle: AdminRaffleView, email? (after an offer) } · 400 · 404 · 409
  *   offer        { amountChf?, feeChoice? }  draft, proposed or on hold → offered (needs the raffle terms gate;
  *                the sponsorship must be eligible; a ZurichJS-bought prize freezes a quote). With
- *                expectTotalMinor (required for a draft): 409 when the total is another one now
+ *                expectTotalMinor (required for a draft): 409 when the total is another one now.
+ *                Emails the sponsor's contacts: `email` says whether it went out and to how many
  *   discard      draft → discarded; the sponsor never saw it
  *   decline      { reason }                  proposed → declined
  *   in_kind      { note, reference? }        the sponsor's prize arrived: funding in kind
@@ -28,7 +29,7 @@
  * The winner is emailed privately; the public page shows the claim code only. Slack gets counts.
  */
 import { BOARD_ONLY_STAGES, RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
-import { quoteFigures } from '@zurichjs/sponsorship';
+import { quoteFigures, type QuoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../../server/http.ts';
 import {
@@ -45,7 +46,7 @@ import {
 import { deliverRaffleMail } from '../../../../../../server/raffle-mail.ts';
 import { note, slackText } from '../../../../../../server/sponsor.ts';
 import { reconcileFee } from '../../../../../../server/sponsor-offers.ts';
-import { checkTotal, money, offerRaffle, parseAmount } from '../../../../../../server/raffle-offer.ts';
+import { checkTotal, deliverOffer, money, offerRaffle, parseAmount } from '../../../../../../server/raffle-offer.ts';
 import { raffleTransaction } from '../../../../../../server/raffle-transaction.ts';
 import { BOARD, sponsorAdminRoute, type SponsorAdminDeps } from '../../../../../../server/sponsor-admin.ts';
 import { currentGate, feeStore } from '../../../../../../server/sponsor-fees.ts';
@@ -66,7 +67,7 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
       if (!r) return fail(404, 'No such raffle.');
       const body = (await readJsonObject(request)) ?? {};
       const now = deps.now === undefined ? new Date() : new Date(deps.now);
-      const answer = async (x: Raffle) => json(200, { ok: true, raffle: await loadAdminView(x, raffles, fees, origin, policy) });
+      const answer = async (x: Raffle, extra: object = {}) => json(200, { ok: true, raffle: await loadAdminView(x, raffles, fees, origin, policy), ...extra });
       const stop = async (to: 'on_hold' | 'cancelled', reason: string) => {
         if (!reason) return fail(400, 'Give a reason; the sponsor sees it.', { field: 'reason' });
         let out = await raffles.moveStage(r.id, { from: r.stage, to, actor: BOARD, reason });
@@ -97,14 +98,18 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           if (!['draft', 'proposed', 'on_hold'].includes(r.stage) || r.funding !== 'unpaid')
             throw new RaffleRuleError('Only a draft, an unpaid proposal or a held offer may be offered.');
           await requireHost(r.eventId, env, { ...deps, fetch: lifecycle.fetch }, now);
-          if (r.fulfilment === 'in_kind') return answer(await raffles.offer(r.id, { from: r.stage, amountMinor: null, quoteId: null, termsVersion: gate.version, actor: BOARD }));
+          const offer = async (figures: QuoteFigures | null) => {
+            const offered = await raffleTransaction(env, r.id, deps, (stores) => offerRaffle(r, figures, gate, origin, stores));
+            return answer(offered, { email: await deliverOffer(offered, raffles, lifecycle) });
+          };
+          if (r.fulfilment === 'in_kind') return offer(null);
           const amount = parseAmount(body.amountChf, body.feeChoice);
           if (!amount.ok) return fail(400, amount.error, { field: amount.field });
           const figures = quoteFigures(amount.value.amountMinor, amount.value.feeChoice, await currentGate(fees, policy));
           if (r.stage === 'draft' || body.expectTotalMinor !== undefined) checkTotal(figures, body.expectTotalMinor);
           await closeRafflePaymentLink(r, lifecycle.stripe);
           if (r.paymentLinkId) await raffles.linkPayment(r.id, null, BOARD);
-          return answer(await raffleTransaction(env, r.id, deps, (stores) => offerRaffle(r, figures, gate.version, stores)));
+          return offer(figures);
         }
         case 'discard':
           return answer(await raffles.moveStage(r.id, { from: 'draft', to: 'discarded', actor: BOARD }));

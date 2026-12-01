@@ -152,6 +152,19 @@ export function assertEligible(s: Sponsor, now: Date = new Date()): void {
   if (!e.ok) throw new RaffleRuleError(e.reason, 'not_eligible');
 }
 
+/** What makes this offer of the raffle a different one: its quote, or for a prize the sponsor sends, the offer itself. */
+export const offerId = async (r: Raffle, raffles: Pick<RaffleStore, 'events'>): Promise<string | null> =>
+  r.quoteId ?? (await raffles.events(r.id)).findLast((e) => e.type === 'offered')?.id ?? null;
+
+/** Whether the sponsor can still answer this offer. An overdue payment only pauses it. */
+export async function offerIsOpen(s: Sponsor, offer: { raffleId: string; id: string }, raffles: RaffleStore, now: Date): Promise<boolean> {
+  const r = await raffles.get(offer.raffleId);
+  const today = zurichDay(now);
+  if (!r || r.stage !== 'offered' || r.acceptedVersion || r.eventDate < today) return false;
+  if (s.status !== 'past_due' && !eligibility(s, today).ok) return false;
+  return (await offerId(r, raffles)) === offer.id;
+}
+
 /** The prize as the sponsor proposes it or the board adds it. */
 export function parsePrize(body: Record<string, unknown>): Parsed<Pick<Raffle, 'prize' | 'quantity' | 'fulfilment'>> {
   const prize = typeof body.prize === 'string' ? body.prize.replace(/\s+/g, ' ').trim() : '';

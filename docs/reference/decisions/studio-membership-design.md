@@ -248,3 +248,8 @@ None.
 - Its opening is short: the least height of an opening does not apply to this page, so the status is on the first screen.
 - Raffles do not show to a sponsor unless the board set them up for that sponsor.
 - Layout: one page with a sticky contents list, not tabs. Two prototypes were compared in three states at 390 and 1280 px: the status reads the same in both, but tabs cut off four or five of seven section names on a phone and hide the billing details from scrolling and page search.
+
+## Raffle offers are emailed (owner, 30th November 2026)
+
+- A raffle offer emails the sponsor. Before, an offer the board added only showed on the sponsor's page.
+- The raffle terms say the sponsor or ZurichJS proposes a prize (version 2026-12-01).

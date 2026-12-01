@@ -23,5 +23,6 @@ export type {
   SponsorPaymentProblemProps,
   SponsorPaymentRecordedProps,
   SponsorProps,
+  SponsorRaffleOfferProps,
   SponsorWelcomeProps,
 } from './sponsors.ts';

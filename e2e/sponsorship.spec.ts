@@ -569,9 +569,12 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await page.goto(ACCOUNT);
     const offer = page.locator('#raffle-r-1');
     await expect(offer.getByRole('link', { name: 'raffle terms' })).toHaveAttribute('href', terms.url);
-    await expect(offer.getByText('(version 2026-11-30)')).toBeVisible();
+    await expect(offer.getByText('(version 2026-12-01)')).toBeVisible();
     await expect(offer.getByRole('button', { name: 'Accept the offer' })).toBeDisabled();
     expect(await axe(page)).toEqual([]);
+    // The button in the offer email.
+    await page.goto(`${ACCOUNT}?raffle=r-1`);
+    await expect(offer).toBeInViewport();
   });
 
   test('retrying the raffle meetup list preserves the proposal', async ({ page }) => {
@@ -1122,7 +1125,8 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
   });
 
   /** The raffle API of one sponsor, as the server keeps it: what it was asked, and the raffles it has. */
-  const mockRaffles = async (page: Page, over: { add?: object; status?: string } = {}) => {
+  const mockRaffles = async (page: Page, over: { add?: object; status?: string; email?: { sent: boolean; contacts: number } } = {}) => {
+    const email = over.email ?? { sent: true, contacts: 2 };
     await mockAdmin(page);
     let enabled = false;
     const raffles: Record<string, unknown>[] = [];
@@ -1174,7 +1178,7 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
             funding: 'unpaid',
             fundingLabel: 'Not paid',
             added: { amountChf: b.amountChf, feeChoice: b.feeChoice },
-            termsVersion: draft ? null : '2026-11-30',
+            termsVersion: draft ? null : '2026-12-01',
             accepted: false,
             quote: null,
             flags: [],
@@ -1186,13 +1190,13 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
           });
         }
         if (lose) return r.fulfill({ status: 502, json: { ok: false, error: 'The site could not confirm whether it saved this change.', outcome: 'unknown' } });
-        return r.fulfill({ json: { ok: true, raffle: raffles[0] } });
+        return r.fulfill({ json: { ok: true, raffle: raffles[0], email: b.action === 'draft' ? null : email } });
       }
       return r.fulfill({
         json: {
           ok: true,
           raffles,
-          terms: { open: true, version: '2026-11-30' },
+          terms: { open: true, version: '2026-12-01' },
           rules: { open: true, version: '2026-11-30' },
           fees: { open: true, policyVersion: '2026-11-30', tariff: { version: 'stripe-ch-2026-12', rateLabel: '2.9%', fixedLabel: 'CHF 0.30' } },
           add: over.add ?? { draft: null, offer: null },
@@ -1203,7 +1207,7 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
       const b = r.request().postDataJSON() as Record<string, unknown>;
       sent.push(b);
       Object.assign(raffles[0]!, b.action === 'discard' ? { stage: 'discarded', stageLabel: 'Draft discarded' } : { stage: 'offered', stageLabel: 'Offered, waiting for you' });
-      return r.fulfill({ json: { ok: true, raffle: raffles[0] } });
+      return r.fulfill({ json: { ok: true, raffle: raffles[0], ...(b.action === 'offer' ? { email } : {}) } });
     });
     await page.goto(ADMIN + '?id=' + BOLT.id);
     return { panel: page.getByRole('region', { name: 'Raffle add-ons' }), sent, lose: (v: boolean) => (lose = v) };
@@ -1219,6 +1223,7 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(offer).toBeDisabled();
     await expect(form).toContainText('Enter the amount and check the total first.');
     await expect(form).toContainText('Saving or offering turns on “Offer raffles to this sponsor”. A draft stays hidden from them.');
+    await expect(form).toContainText('The sponsor’s contacts get an email when you offer it.');
     await form.getByLabel('Amount (CHF)').fill('400');
     await expect(form.getByText('Total the sponsor pays').locator('..')).toContainText('CHF 400.00');
     await form.getByText('Sponsor covers the fees', { exact: true }).click();
@@ -1236,7 +1241,7 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(form.getByRole('alert')).toContainText('We don’t know if this was saved. Try again: the raffle is added once.');
     lose(false);
     await offer.click();
-    await expect(panel.getByRole('status').filter({ hasText: 'Raffle added and offered. The sponsor sees it on their sponsorship page.' })).toBeFocused();
+    await expect(panel.getByRole('status').filter({ hasText: 'Raffle added and offered. Emailed to 2 contacts.' })).toBeFocused();
     await expect(panel.getByRole('article')).toHaveCount(1);
     await expect(panel.getByRole('article')).toContainText('2 × Mechanical keyboard');
     await expect(panel.getByRole('switch', { name: 'Offer raffles to this sponsor' })).toBeChecked();
@@ -1298,10 +1303,27 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await expect(card.getByLabel('Amount (CHF)')).toHaveValue('400');
     await expect(card.getByRole('radio', { name: 'Sponsor covers the fees' })).toBeChecked();
     await expect(card.getByText('Total the sponsor pays').locator('..')).toContainText('CHF 412.26');
+    await expect(card).toContainText('The sponsor’s contacts get an email when you offer it.');
     await card.getByRole('button', { name: 'Send offer' }).click();
-    await expect(card).toContainText('Offer sent. The sponsor sees it on their sponsorship page.');
+    await expect(card).toContainText('Raffle offered. Emailed to 2 contacts.');
     expect(sent.at(-1)).toEqual({ action: 'offer', amountChf: '400', feeChoice: 'pass_through', expectTotalMinor: 41_226 });
   });
+
+  for (const [email, says] of [
+    [{ sent: true, contacts: 1 }, 'Raffle added and offered. Emailed to 1 contact.'],
+    [{ sent: false, contacts: 1 }, 'Raffle added and offered. The email was not sent yet. The site tries again every day.'],
+    [{ sent: true, contacts: 0 }, 'Raffle added and offered. Nobody was emailed, because no contact has accepted an invitation yet.'],
+  ] as const)
+    test(`an offer to ${email.contacts} contacts, ${email.sent ? 'sent' : 'not sent'}, says who was emailed`, async ({ page }) => {
+      const { panel } = await mockRaffles(page, { email });
+      await panel.getByRole('button', { name: 'Add a raffle' }).click();
+      const form = panel.getByRole('form', { name: 'Add a raffle' });
+      await form.getByLabel('Meetup', { exact: true }).selectOption('event-dec');
+      await form.getByLabel('Prize', { exact: true }).fill('Mechanical keyboard');
+      await form.getByText('The sponsor sends it', { exact: true }).click();
+      await form.getByRole('button', { name: 'Add and offer' }).click();
+      await expect(panel.getByRole('status').filter({ hasText: says })).toBeFocused();
+    });
 
   test('a raffle cannot be added for an ended sponsorship, and the button says so', async ({ page }) => {
     const { panel } = await mockRaffles(page, { status: 'ended', add: { draft: 'The sponsorship has ended.', offer: 'The sponsorship has ended.' } });
@@ -1868,22 +1890,23 @@ test('the sponsorship agreement: one h1, every tier with the fees of the fees mo
 });
 
 const RAFFLE_PAGES = [
-  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'The total in the offer is what the sponsor pays'],
+  ['Raffle terms', SPONSOR_POLICY.raffleTerms.url, ['Raffle rules', '/raffle/rules'], 'The sponsor or ZurichJS proposes a prize for an upcoming meetup.', '1st December 2026'],
   [
     'Raffle rules',
     SPONSOR_POLICY.raffleRules.url,
     ['privacy policy', '/policies/privacy-policy#raffle-entries'],
     '90 days after the prize is delivered or the raffle is cancelled',
+    '30th November 2026',
   ],
 ] as const;
-for (const [title, url, [linkText, href], text] of RAFFLE_PAGES)
+for (const [title, url, [linkText, href], text, version] of RAFFLE_PAGES)
   test(`${title}: one h1, the approved version, not indexed, no horizontal scroll, no axe violations`, async ({ page }) => {
     const path = new URL(url).pathname;
     expect((await page.goto(path))?.status()).toBe(200);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', url);
-    await expect(page.getByText('Version of 30th November 2026.')).toBeVisible();
+    await expect(page.getByText(`Version of ${version}.`)).toBeVisible();
     const main = page.getByRole('main');
     await expect(main).toContainText(text);
     await expect(main.locator(`a[href="${href}"]`)).toHaveText(new RegExp(`^${linkText}$`, 'i'));

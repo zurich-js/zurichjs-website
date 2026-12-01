@@ -279,7 +279,7 @@ async function deliver(env: Env, m: Outgoing, opts: { fetch?: typeof fetch; time
   if (!res.ok) throw new Error(`Resend ${res.status}`);
 }
 
-const canSend = (env: Env) => Boolean(env.RESEND_API_KEY || mailpitSendUrl(env));
+export const canSendEmail = (env: Env) => Boolean(env.RESEND_API_KEY || mailpitSendUrl(env));
 
 /**
  * An email to the organisers (FORMS_TO, default hello@zurichjs.com) in the ZurichJS email layout
@@ -294,7 +294,7 @@ export async function sendEmail(
   log: Log = console.log,
   opts: { fetch?: typeof fetch; idempotencyKey?: string; notice?: BoardNoticeProps } = {},
 ): Promise<void> {
-  if (!canSend(env)) return log(`[forms] RESEND_API_KEY missing; email not sent: ${subject}`);
+  if (!canSendEmail(env)) return log(`[forms] RESEND_API_KEY missing; email not sent: ${subject}`);
   const email = renderEmail('board-notice', opts.notice ?? boardNoticeFromText(subject, text, replyTo));
   await deliver(
     env,
@@ -334,7 +334,7 @@ export async function sendMemberEmail(
   opts: { idempotencyKey?: string; log?: Log; fetch?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<{ sent: boolean }> {
   const log = opts.log ?? console.log;
-  if (!canSend(env)) {
+  if (!canSendEmail(env)) {
     log(`[email] RESEND_API_KEY missing; not sent to ${email.to.replace(/^[^@]+/, '***')}: ${email.subject}`);
     return { sent: false };
   }

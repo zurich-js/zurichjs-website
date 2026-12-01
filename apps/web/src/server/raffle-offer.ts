@@ -3,13 +3,17 @@
  * the board also makes for a sponsor's proposal (docs/domains/sponsorship/raffles.md).
  */
 import { RaffleRuleError, draftable, eligibility, type Raffle, type RaffleStore } from '@zurichjs/raffle';
-import { estimatedFee, francsToMinor, isFeeChoice, quoteFigures, type FeeChoice, type FeeStore, type QuoteFigures, type Sponsor } from '@zurichjs/sponsorship';
-import { termsGate } from './raffle.ts';
+import { estimatedFee, francsToMinor, isFeeChoice, quoteFigures, type FeeChoice, type FeeStore, type QuoteFigures, type Sponsor, type SponsorStore } from '@zurichjs/sponsorship';
+import { canSendEmail } from '@zurichjs/integrations';
+import { longDate } from './dates.ts';
+import { offerId, termsGate } from './raffle.ts';
 import { BOARD } from './sponsor-admin.ts';
-import { currentGate } from './sponsor-fees.ts';
+import { currentGate, quoteView } from './sponsor-fees.ts';
 import type { Parsed } from './sponsor-input.ts';
+import type { LifecycleDeps } from './sponsor-lifecycle.ts';
+import { emailNotice, sendNotices, slackNotice } from './sponsor-notices.ts';
 import type { SponsorPolicy } from './sponsor-policy.ts';
-import { zurichDay } from './sponsor.ts';
+import { accountUrl, adminUrl, recipients, slackText, who, zurichDay } from './sponsor.ts';
 
 /** Francs as the board typed them, in rappen; null when not an amount. */
 export const money = (v: unknown) => (typeof v === 'string' ? francsToMinor(v) : typeof v === 'number' && Number.isInteger(v * 100) ? Math.round(v * 100) : null);
@@ -49,8 +53,19 @@ export function checkTotal(figures: QuoteFigures, expectTotalMinor: unknown): vo
   if (figures.totalMinor !== expectTotalMinor) throw new RaffleRuleError('The amounts changed since you checked them. Check the new amounts and confirm again.', 'conflict');
 }
 
-/** Offers the raffle inside the caller's transaction. `figures` is null for a prize the sponsor sends. */
-export async function offerRaffle(r: Raffle, figures: QuoteFigures | null, termsVersion: string, { raffles, fees }: { raffles: RaffleStore; fees: FeeStore }): Promise<Raffle> {
+const noticeKey = (raffleId: string, offer: string) => `raffle-offer:${raffleId}:${offer}`;
+
+/**
+ * Offers the raffle inside the caller's transaction, and queues in the same commit the email to the
+ * sponsor and the board's Slack note. `figures` is null for a prize the sponsor sends.
+ */
+export async function offerRaffle(
+  r: Raffle,
+  figures: QuoteFigures | null,
+  terms: { version: string; url: string },
+  origin: string,
+  { raffles, fees, store }: { raffles: RaffleStore; fees: FeeStore; store: SponsorStore },
+): Promise<Raffle> {
   const latest = await raffles.get(r.id);
   if (latest?.stage !== r.stage || latest.funding !== 'unpaid') throw new RaffleRuleError('This offer has changed.', 'conflict');
   const quote =
@@ -65,5 +80,44 @@ export async function offerRaffle(r: Raffle, figures: QuoteFigures | null, terms
         createdBy: 'board',
       })
     ).quote;
-  return raffles.offer(r.id, { from: r.stage, amountMinor: figures?.baseMinor ?? null, quoteId: quote?.id ?? null, termsVersion, actor: BOARD });
+  const offered = await raffles.offer(r.id, { from: r.stage, amountMinor: figures?.baseMinor ?? null, quoteId: quote?.id ?? null, termsVersion: terms.version, actor: BOARD });
+  const id = (await offerId(offered, raffles))!;
+  const s = (await store.get(r.sponsorId))!;
+  const price = quote && quoteView(quote);
+  const key = noticeKey(r.id, id);
+  await store.queueNotices(s.id, [
+    emailNotice(
+      key,
+      'sponsor-raffle-offer',
+      {
+        prize: r.prize,
+        quantity: r.quantity,
+        meetupTitle: r.eventTitle,
+        meetupDate: longDate(r.eventDate),
+        payment: price && { amount: price.base, processingFee: price.surcharge, total: price.total },
+        termsVersion: terms.version,
+        termsUrl: terms.url,
+        offerUrl: `${accountUrl(origin)}?raffle=${encodeURIComponent(r.id)}`,
+      },
+      'all',
+      { offer: { raffleId: r.id, id } },
+    ),
+    slackNotice(`${key}:slack`, `:gift: Raffle offered to ${who(s)} for ${slackText(r.eventTitle)}${price ? ` (${price.total})` : ''}. ${adminUrl(origin, s.id)}`),
+  ]);
+  return offered;
+}
+
+/** Whether the email of the raffle's offer went out, and to how many contacts (0: nobody can be emailed). */
+export interface OfferEmail {
+  sent: boolean;
+  contacts: number;
+}
+
+/** Sends what the offer owes, after its commit; what cannot be sent stays queued. Null without an offer waiting for the sponsor. */
+export async function deliverOffer(r: Raffle, raffles: RaffleStore, deps: LifecycleDeps): Promise<OfferEmail | null> {
+  const id = r.stage === 'offered' ? await offerId(r, raffles) : null;
+  if (!id) return null;
+  await sendNotices({ ...deps, raffles }, { sponsorId: r.sponsorId });
+  const [notice, contacts] = await Promise.all([deps.store.notice(noticeKey(r.id, id)), recipients(deps.store, r.sponsorId, 'all')]);
+  return notice && { sent: !!notice.sentAt && canSendEmail(deps.env), contacts: contacts.length };
 }

@@ -148,6 +148,11 @@ const INSERT_NOTICES = (sponsorId: string, param: string, from = '') =>
    on conflict (key) do nothing`;
 const noticeRows = (list: NewNotice[] = []) => JSON.stringify(list.map((x) => ({ key: x.key, body: x.body })));
 
+const noticeOf = (r: Row): SponsorNotice => {
+  const { claimedAt: _, ...n } = camel<SponsorNotice & { claimedAt?: unknown }>(r);
+  return { ...n, id: String(r.id) };
+};
+
 type Run = <R = Row>(text: string, params?: unknown[]) => Promise<R[]>;
 
 const runner =
@@ -558,6 +563,10 @@ export function postgresStore(db: Queryable): SponsorStore {
       );
       return Number(rows[0]?.added ?? 0);
     },
+    notice: async (key) => {
+      const r = (await q('select * from sponsor_notices where key = $1', [key]))[0];
+      return r ? noticeOf(r) : null;
+    },
     claimNotices: async ({ sponsorId, limit }) =>
       (
         await q(
@@ -570,8 +579,7 @@ export function postgresStore(db: Queryable): SponsorStore {
           [sponsorId && UUID.test(sponsorId) ? sponsorId : null, limit],
         )
       )
-        .map((r) => ({ ...camel<SponsorNotice & { claimedAt?: unknown }>(r), id: String(r.id) }))
-        .map(({ claimedAt: _, ...n }) => n)
+        .map(noticeOf)
         .sort((a, b) => Number(a.id) - Number(b.id)),
     async noticeDone(id, error) {
       await q(

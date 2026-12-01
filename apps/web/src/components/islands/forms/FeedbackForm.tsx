@@ -1,7 +1,6 @@
 import { dateLong, eventHref, monthYear } from '@zurichjs/events';
 import { submitForm } from '@zurichjs/forms/client';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { cardClass, cx, motion } from '@zurichjs/design/recipes';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Notice } from '@zurichjs/design/islands/Notice';
@@ -95,7 +94,6 @@ export default function FeedbackForm({ events, initialId, nextHref }: Props) {
     });
     setBusy(false);
     if (!r.ok) return setServerError(r.error);
-    track('form_submit', { form: 'feedback' });
     setSent(true);
     window.scrollTo(0, 0);
   };

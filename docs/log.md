@@ -2,6 +2,9 @@
 
 ## 2026-12-01
 
+- **Update**: analytics are cookieless and identify nobody, load only on listed public pages, and send no query, fragment or referrer; Do Not Track and Global Privacy Control switch them off (owner; [Web app](/systems/web.md)).
+- **Update**: EmailOctopus is not used (owner), so its integration and variables are gone. `/waitlist/conf` says where conference news is instead of showing a form, and `/api/subscribe` answers 410 ([Forms](/domains/forms/overview.md)).
+- **Update**: the contact page shows hello@zurichjs.com for every organiser instead of their own addresses (owner; [Forms](/domains/forms/overview.md)); `/.well-known/security.txt` exists ([Web app](/systems/web.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: a sponsor's page no longer lists, adds or removes people, and its API no longer answers with colleagues. A sponsor asks for a person, and the board adds or declines them in `/admin/sponsors` (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: every raffle offer the board makes emails the sponsor's confirmed contacts, and posts a Slack note, queued in the same commit as the offer ([Raffle add-ons](/domains/sponsorship/raffles.md)). The raffle terms, version 2026-12-01, say the sponsor or ZurichJS proposes a prize (owner, 30th November 2026).

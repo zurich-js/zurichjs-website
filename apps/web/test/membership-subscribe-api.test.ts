@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleSubscribe } from '../src/pages/api/subscribe.ts';
+import { POST as subscribe } from '../src/pages/api/subscribe.ts';
 import { ALL as vereinAll, handleInquiry, parseInquiry } from '../src/pages/api/verein-inquiry.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
 
@@ -95,43 +95,16 @@ describe('POST /api/verein-inquiry', () => {
 });
 
 describe('POST /api/subscribe', () => {
-  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
-  afterEach(() => vi.restoreAllMocks());
-  const ENV = { EMAIL_OCTOPUS_API_KEY: 'k', EMAIL_OCTOPUS_LIST_ID: 'list-1' };
-
-  it('validates the email and the honeypot', async () => {
-    expect((await handleSubscribe(req('{x'), { env: ENV })).status).toBe(400);
-    expect((await handleSubscribe(req({ email: 'nope' }), { env: ENV })).status).toBe(400);
-    expect((await handleSubscribe(req({ email: 'a@b.ch', website_url: 'x' }), { env: ENV })).status).toBe(400);
-  });
-
-  it('logs and saves nothing when EmailOctopus is not configured', async () => {
-    const lines: string[] = [];
+  it('says there is no list, keeps nothing and calls nobody', async () => {
     const f = vi.fn();
-    const res = await handleSubscribe(req({ email: 'anna@b.ch' }), { env: {}, fetch: f as unknown as typeof fetch, log: (m) => lines.push(m) });
-    expect(await body(res)).toEqual({ ok: true, subscribed: false });
+    vi.stubGlobal('fetch', f);
+    const log = vi.spyOn(console, 'log');
+    const res = await subscribe({ request: req({ email: 'anna@b.ch' }) } as never);
+    expect(res.status).toBe(410);
+    expect(await body(res)).toEqual({ ok: false, error: expect.stringContaining('conf.zurichjs.com') as unknown });
     expect(f).not.toHaveBeenCalled();
-    expect(lines.join()).toMatch(/EMAIL_OCTOPUS_API_KEY or EMAIL_OCTOPUS_LIST_ID missing/);
-    expect(lines.join()).not.toContain('anna@');
-  });
-
-  it('subscribes through the EmailOctopus 1.6 API', async () => {
-    const f = vi.fn(async () => new Response('{}', { status: 200 }));
-    const res = await handleSubscribe(req({ email: 'Anna@B.ch' }), { env: ENV, fetch: f as unknown as typeof fetch });
-    expect(await body(res)).toEqual({ ok: true, subscribed: true });
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://emailoctopus.com/api/1.6/lists/list-1/contacts');
-    expect(JSON.parse(String(init.body))).toEqual({ api_key: 'k', email_address: 'anna@b.ch', status: 'SUBSCRIBED' });
-  });
-
-  it('treats an existing member as subscribed', async () => {
-    const f = vi.fn(async () => new Response(JSON.stringify({ error: { code: 'MEMBER_EXISTS_WITH_EMAIL_ADDRESS' } }), { status: 409 }));
-    const res = await handleSubscribe(req({ email: 'a@b.ch' }), { env: ENV, fetch: f as unknown as typeof fetch });
-    expect(await body(res)).toEqual({ ok: true, subscribed: true, already: true });
-  });
-
-  it('answers 502 when EmailOctopus fails', async () => {
-    const f = vi.fn(async () => new Response('{}', { status: 500 }));
-    expect((await handleSubscribe(req({ email: 'a@b.ch' }), { env: ENV, fetch: f as unknown as typeof fetch })).status).toBe(502);
+    expect(log).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });

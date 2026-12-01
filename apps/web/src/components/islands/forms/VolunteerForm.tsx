@@ -1,7 +1,6 @@
 import { REQUIRED, VOLUNTEER_AVAILABILITY, VOLUNTEER_INTERESTS, submitForm, type VolunteerAvailability } from '@zurichjs/forms/client';
 import type { ComponentChildren } from 'preact';
 import { useId, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { optionClass, optionInput } from '@zurichjs/design/recipes';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Notice } from '@zurichjs/design/islands/Notice';
@@ -83,7 +82,6 @@ export default function VolunteerForm({ nextHref }: { nextHref: string }) {
     const r = await submitForm('volunteer', { ...payload, website_url: honeypotValue(formRef.current) });
     setBusy(false);
     if (!r.ok) return setServerError(r.error);
-    track('form_submit', { form: 'cfv' });
     setSent(true);
   };
 

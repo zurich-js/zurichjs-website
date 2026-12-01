@@ -3,7 +3,7 @@ type: API
 title: Forms
 description: The public forms and their single intake endpoint, what each form kind stores or sends, the shared validation, the browser behaviour every form follows, and the contact, volunteer and waitlist pages.
 tags: [forms, api, validation, resend, slack]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Forms
@@ -40,7 +40,7 @@ Contact and partner enquiries are not stored in Sanity. Workshop-only kinds (`ch
 
 ## Other endpoints
 
-- **`/api/subscribe`** (`/waitlist/conf`): adds an email to the EmailOctopus conference list, the same list and API as the old site. Without `EMAIL_OCTOPUS_*`, nothing is saved and it says so in the log.
+- **`/api/subscribe`:** the old newsletter signup. There is no mailing list (owner, 1st December 2026), so it reads and saves nothing and answers 410 with where conference news is. `/waitlist/conf` keeps its URL and says the same, without a form.
 - **`/api/verein-inquiry`:** the old membership request endpoint, kept for anything that still posts to it ([Membership](/domains/membership/overview.md)).
 - **`/api/speaker-profile`, `/api/speaker-feedback/[token]`:** behind signed links ([Talk proposals](/domains/talk-proposals/overview.md), [Events](/domains/events/overview.md)).
 
@@ -54,7 +54,7 @@ Contact and partner enquiries are not stored in Sanity. Workshop-only kinds (`ch
 
 ## The contact page
 
-`/contact` keeps the form and the old site's channels (email, LinkedIn, Meetup), the organisers with their emails and what to ask each about, and an FAQ (speaking, travel, beginners, hosting, getting involved, replies) with FAQPage JSON-LD. Code of conduct concerns have their own block (`#conduct`): the code of conduct's reporting route (email hello@zurichjs.com or speak to a team member at an event) and a note not to use the form, because the form also posts to the organisers' Slack. Topic presets: `?topic=conduct`, `slack`, `speaking`, `hosting`, `press`, `website`.
+`/contact` keeps the form and the old site's channels (email, LinkedIn, Meetup), the organisers with their roles, each reached at hello@zurichjs.com (nobody's own address is shown; owner, 1st December 2026), and an FAQ (speaking, travel, beginners, hosting, getting involved, replies) with FAQPage JSON-LD. Code of conduct concerns have their own block (`#conduct`): the code of conduct's reporting route (email hello@zurichjs.com or speak to a team member at an event) and a note not to use the form, because the form also posts to the organisers' Slack. Topic presets: `?topic=conduct`, `slack`, `speaking`, `hosting`, `press`, `website`.
 
 ## The volunteer page
 

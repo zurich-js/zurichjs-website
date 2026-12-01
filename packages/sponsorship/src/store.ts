@@ -344,6 +344,18 @@ const STRIPE_FIELD = {
 const byDate = (a: SponsorMeetup, b: SponsorMeetup) => a.date.localeCompare(b.date) || a.eventId.localeCompare(b.eventId);
 
 /** In-memory store with the same rules as the database. */
+/**
+ * As the database keeps `netPerMeetup` (the trigger and the check of the migration net_per_meetup): it
+ * goes when the sponsorship stops being one-time or loses its own price, and never exceeds the price.
+ */
+function withNetChecked(before: Sponsor | null, s: Sponsor): Sponsor {
+  if (s.netPerMeetup === null) return s;
+  const fits = s.cycle === 'once' && s.pricePerMeetup !== null;
+  if (!fits && before?.netPerMeetup === s.netPerMeetup) return { ...s, netPerMeetup: null };
+  if (!fits || s.netPerMeetup < 1 || s.netPerMeetup > s.pricePerMeetup!) throw new Error('netPerMeetup does not fit the price.');
+  return s;
+}
+
 export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { all(): Sponsor[] } {
   const now = () => (opts.now ?? (() => new Date()))().toISOString();
   let n = 0;
@@ -461,6 +473,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       const at = now();
       const s: Sponsor = {
         ...input,
+        netPerMeetup: input.netPerMeetup ?? null,
         id: id('s'),
         endedReason: null,
         partnerId: opts.partnerId ?? null,
@@ -476,6 +489,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
         createdAt: at,
         updatedAt: at,
       };
+      withNetChecked(null, s);
       sponsors.set(s.id, s);
       const contact: Contact = movable
         ? { ...held!, sponsorId: s.id, name: c.name, role: c.role, addedBy: c.addedBy ?? 'board' }
@@ -495,7 +509,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       const s = must(sid);
       if (!Object.keys(patch).length) return { ...s };
       record(sid, 'updated', actor, { payload: updatePayload(patch) });
-      return save({ ...s, ...patch });
+      return save(withNetChecked(s, { ...s, ...patch }));
     },
     linkStripe: async (sid, links, actor) => linkStripe(must(sid), links, actor),
     async linkStripeIf(sid, { attempt: key, ...expect }, links, actor) {

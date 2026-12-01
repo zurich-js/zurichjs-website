@@ -5,6 +5,7 @@
  */
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
+import { FEE_COVERED, chfMinor, type PriceSplit } from '@zurichjs/sponsorship';
 import type { QuoteView } from '../../../server/sponsor-fees.ts';
 
 export interface OfferView {
@@ -14,13 +15,14 @@ export interface OfferView {
   preparing: boolean;
 }
 
-export function Offer({ offer, contactEmail }: { offer: OfferView; contactEmail: string }) {
+export function Offer({ offer, split, contactEmail }: { offer: OfferView; /** The price covers the fee. */ split: PriceSplit | null; contactEmail: string }) {
   const q = offer.quote;
   const per = (v: string) => (q.per ? `${v} ${q.per}` : v);
   const rows: [string, string][] = [
     ['For', q.purpose],
     [q.surcharge ? 'Amount' : 'Total', per(q.surcharge ? q.base : q.total)],
   ];
+  if (split) rows.splice(1, 1, ['Price', chfMinor(split.net * 100)], ['Payment processing fee', chfMinor(split.fee * 100)], ['Total', q.total]);
   if (q.surcharge) rows.push(['Payment processing fee', per(q.surcharge)], ['Total', per(q.total)]);
   return (
     <section aria-labelledby="h-offer" class={cardClass('outline', 'lg')}>
@@ -38,7 +40,9 @@ export function Offer({ offer, contactEmail }: { offer: OfferView; contactEmail:
       <p class="m-0 text-compact text-ink-2 text-pretty">
         {q.surcharge
           ? 'You cover the card processing fee: it is a separate line on the payment page and your receipt. The fee is our estimate; what the card company charges can differ slightly.'
-          : 'ZurichJS covers the card processing fees.'}
+          : split
+            ? FEE_COVERED
+            : 'ZurichJS covers the card processing fees.'}
       </p>
       {q.interval && q.surcharge ? (
         <p class="m-0 text-compact text-ink-2 text-pretty">The fee is charged with every renewal. To start, agree to it under Pay below, then continue to the card page.</p>

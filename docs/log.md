@@ -2,6 +2,7 @@
 
 ## 2026-12-01
 
+- **Update**: the price of a one-time sponsorship can cover Stripe's fee: the board sets what it receives per meetup, and the price, the fee and the total are told to both (owner, 1st December 2026; [Processing fees](/domains/sponsorship/fees.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: a sponsor's page no longer lists, adds or removes people, and its API no longer answers with colleagues. A sponsor asks for a person, and the board adds or declines them in `/admin/sponsors` (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").
 - **Update**: every raffle offer the board makes emails the sponsor's confirmed contacts, and posts a Slack note, queued in the same commit as the offer ([Raffle add-ons](/domains/sponsorship/raffles.md)). The raffle terms, version 2026-12-01, say the sponsor or ZurichJS proposes a prize (owner, 30th November 2026).

@@ -23,7 +23,6 @@ import {
   isRecurring,
   quoteFigures,
   chfMinor,
-  bundleLabel,
   canChange,
   changeTiming,
   chf,
@@ -61,6 +60,7 @@ import {
   planLabel,
   recipients,
   slackText,
+  sponsorFee,
   sponsorProps,
   tierBenefits,
   who,
@@ -229,7 +229,7 @@ export async function startSponsorship(s: Sponsor, signer: Signer, actor: Actor,
   await checkPrices(s, deps.stripe);
   const contacts = await deps.store.contacts(s.id);
   const sponsor = s.paymentMode === 'card' || switching ? s : await deps.store.update(s.id, { paymentMode: 'card' }, actor);
-  const what = s.cycle === 'once' ? `${tierInfo(s.tier).name}, ${bundleLabel(s.tier, meetups.length, s.pricePerMeetup)}, by card` : summary({ ...sponsor, paymentMode: 'card' });
+  const what = s.cycle === 'once' ? `${tierInfo(s.tier).name}, ${sponsorFee(s, meetups)}, by card` : summary({ ...sponsor, paymentMode: 'card' });
   // The signed copy is written with the agreement, so it is owed whatever happens with Stripe after it.
   if (signer.kind === 'full')
     await sign(sponsor, signer, 'start', actor, deps, what, (agreement) => [
@@ -708,16 +708,24 @@ export async function recordPayment(
 /* ------------------------------------------------------------------ one-time bundles */
 
 /**
- * The meetups (and the price per meetup, null = list price) of a one-time sponsorship, set by the
+ * The meetups (and the price per meetup, null = list price, with what ZurichJS set when the price
+ * covers Stripe's fee) of a one-time sponsorship, set by the
  * board: a bundle, or moving it when a meetup is cancelled. Not started yet: any open payment page
  * is closed, so the next one has the new total. Running: paid through follows the last meetup.
  */
-export async function setBundle(s: Sponsor, meetups: SponsorMeetup[], pricePerMeetup: number | null, actor: Actor, deps: LifecycleDeps): Promise<Sponsor> {
+export async function setBundle(
+  s: Sponsor,
+  meetups: SponsorMeetup[],
+  price: Pick<Sponsor, 'pricePerMeetup' | 'netPerMeetup'>,
+  actor: Actor,
+  deps: LifecycleDeps,
+): Promise<Sponsor> {
   if (s.cycle !== 'once') throw new SponsorshipError('Only a one-time sponsorship has meetups.');
   if (s.status === 'ended') throw new SponsorshipError('This sponsorship has ended.');
   if (!meetups.length) throw new SponsorshipError('Choose at least one meetup.', 400, 'eventIds');
   const before = await deps.store.meetups(s.id);
-  const priceChanged = pricePerMeetup !== s.pricePerMeetup || before.length !== meetups.length;
+  const newPrice = price.pricePerMeetup !== s.pricePerMeetup || price.netPerMeetup !== s.netPerMeetup;
+  const priceChanged = newPrice || before.length !== meetups.length;
   if (priceChanged && s.status !== 'pending') throw new SponsorshipError('It is paid already: only the meetups can move, not the price or the number of meetups.', 409, 'eventIds');
   // Not started yet: the open payment pages close first, so a failure saves nothing and never leaves
   // a page payable at the old total.
@@ -730,11 +738,11 @@ export async function setBundle(s: Sponsor, meetups: SponsorMeetup[], pricePerMe
   await deps.store.setMeetups(s.id, meetups, actor);
   const updated = await deps.store.update(
     s.id,
-    s.status === 'pending' ? (pricePerMeetup !== s.pricePerMeetup ? { pricePerMeetup } : {}) : { paidUntil: afterLastMeetup(meetups) },
+    s.status === 'pending' ? (newPrice ? { pricePerMeetup: price.pricePerMeetup, netPerMeetup: price.netPerMeetup } : {}) : { paidUntil: afterLastMeetup(meetups) },
     actor,
   );
   await note(
-    `:calendar: ${who(s)} now covers ${meetups.map((m) => slackText(meetupLabel(m))).join('; ')}${s.status === 'pending' ? ` at ${bundleLabel(s.tier, meetups.length, pricePerMeetup)}` : ''}.`,
+    `:calendar: ${who(s)} now covers ${meetups.map((m) => slackText(meetupLabel(m))).join('; ')}${s.status === 'pending' ? ` at ${sponsorFee(updated, meetups)}` : ''}.`,
     deps,
   );
   return updated;

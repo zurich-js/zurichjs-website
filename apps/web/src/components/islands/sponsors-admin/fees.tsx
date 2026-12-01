@@ -1,15 +1,17 @@
 /**
  * Processing fees in the board's views: who covers them on an offer, and the fee settings (the
- * gate and the card tariff). The server computes every amount; these only show it.
+ * gate and the card tariff). The server computes every amount. These only show it, except the price
+ * that covers the fee (FeePayerField), which the server works out again and checks.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Loading } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
 import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
-import { FEE_CHOICE_LABEL, type FeeChoice } from '@zurichjs/sponsorship';
+import { FEE_CHOICE_LABEL, chf, fee, priceCoveringFee, splitPerMeetup, type FeeChoice, type Tier } from '@zurichjs/sponsorship';
 import type { paymentView } from '../../../pages/api/membership/admin/sponsors/[id]/payments.ts';
 import type { PaymentLinkPreview } from '../../../pages/api/membership/admin/sponsors/[id]/payment-link.ts';
 import type { gateView, quoteView } from '../../../server/sponsor-fees.ts';
+import type { AgreedPrice } from '../../../server/sponsor-price.ts';
 import { api, post } from '../admin-api.ts';
 import { Block, Notice, inputValue } from './shared.tsx';
 
@@ -25,8 +27,8 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
-/** The fee gate, loaded once: null while loading. */
-export function useFeeGate(onSignedOut: () => void) {
+/** The fee gate, loaded once and again when `version` changes: null while loading. */
+export function useFeeGate(onSignedOut: () => void, version = 0) {
   const [gate, setGate] = useState<Gate | null>(null);
   const signedOut = useLatest(onSignedOut);
   useEffect(() => {
@@ -39,8 +41,89 @@ export function useFeeGate(onSignedOut: () => void) {
     return () => {
       current = false;
     };
-  }, [signedOut]);
+  }, [signedOut, version]);
   return gate;
+}
+
+/** Who pays Stripe's fee on a one-time price: the amount is the price, or the price is worked out from it. */
+export type FeePayer = 'absorb' | 'sponsor';
+
+/**
+ * The price per meetup the sponsor pays so that `amount` (null: the list price) is left after the
+ * fee, with the fee settings that are loaded. The server works it out again and refuses another one.
+ */
+export function quotedPrice(gate: Gate | null, tier: Tier, amount: number | null, meetups: number): AgreedPrice | null {
+  const net = amount ?? fee(tier, 'once');
+  if (!gate?.open || !isAmount(net)) return null;
+  const price = priceCoveringFee(net, Math.max(meetups, 1), gate.tariff);
+  return isAmount(price) ? { pricePerMeetup: price, netPerMeetup: net } : null;
+}
+
+/** A whole number of francs a meetup can cost. */
+export const isAmount = (n: number) => Number.isInteger(n) && n >= 1 && n <= 100_000;
+
+/** Who pays Stripe's fee, below the amount per meetup, and what each side gets. */
+export function FeePayerField({
+  gate,
+  value,
+  onChange,
+  tier,
+  amount,
+  meetups,
+}: {
+  gate: Gate | null;
+  value: FeePayer;
+  onChange: (v: FeePayer) => void;
+  tier: Tier | '';
+  amount: number | null;
+  meetups: number;
+}) {
+  if (!gate) return <p class="m-0 text-compact text-ink-2">Loading the fee settings…</p>;
+  if (!gate.open)
+    return (
+      <div class="flex flex-col gap-1">
+        <p class="m-0 text-compact font-bold">Stripe’s fee</p>
+        <p class="m-0 text-compact text-ink-2">{gate.reason}</p>
+      </div>
+    );
+  const quoted = tier && quotedPrice(gate, tier, amount, meetups);
+  const each = quoted ? splitPerMeetup(quoted) : null;
+  const n = Math.max(meetups, 1);
+  return (
+    <div class="flex flex-col gap-2">
+      <ChipGroup<FeePayer>
+        label="Stripe’s fee"
+        value={value}
+        onChange={onChange}
+        options={[
+          { value: 'absorb', label: 'ZurichJS absorbs it' },
+          { value: 'sponsor', label: 'The sponsor pays it' },
+        ]}
+      />
+      {value === 'sponsor' && (
+        <>
+          <p class="m-0 text-compact" aria-live="polite" aria-atomic="true">
+            {each ? (
+              <>
+                You receive {chf(each.net)} per meetup. The sponsor pays {chf(each.total)} ({chf(each.fee)} covers Stripe’s fee).{' '}
+                <b>
+                  Total for {n === 1 ? 'one meetup' : `${n} meetups`}: {chf(each.total * n)}.
+                </b>
+              </>
+            ) : tier ? (
+              'With Stripe’s fee, the price must be a whole number from 1 to 100’000.'
+            ) : (
+              'Choose a tier to see the price.'
+            )}
+          </p>
+          <p class="m-0 text-compact text-ink-2">
+            At {gate.tariff.rateLabel} plus {gate.tariff.fixedLabel} per payment, rounded up to a whole franc per meetup. The emails, their sponsorship page and the agreement show
+            the fee. Stripe’s payment page and receipt show the total as one line.
+          </p>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** The server's figures for an offer before it is made: null while loading or after an error. */

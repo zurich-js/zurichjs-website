@@ -38,7 +38,8 @@ export interface Delivered {
   key: string | null;
 }
 
-export function world() {
+/** `from`: where Stripe's ids start counting, for tests that share one database. */
+export function world(from = 0) {
   const calls: { method: string; path: string; params: URLSearchParams }[] = [];
   const emails: Delivered[] = [];
   const resendAttempts: { key: string | null; status: number }[] = [];
@@ -51,7 +52,7 @@ export function world() {
   let emailFailures = 0;
   const losses: { method: string; re: RegExp; n: number }[] = [];
   const stripeIdem = new Map<string, { body: string; status: number; text: Promise<string> }>();
-  let n = 0;
+  let n = from;
 
   const f = (async (url: string, init: RequestInit = {}) => {
     if (url === 'https://api.resend.com/emails') {

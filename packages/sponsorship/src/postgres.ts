@@ -101,6 +101,7 @@ const PATCH_COLUMNS: Record<keyof SponsorPatch, string> = {
   startedAt: 'started_at',
   paidUntil: 'paid_until',
   pricePerMeetup: 'price_per_meetup',
+  netPerMeetup: 'net_per_meetup',
   partnerId: 'partner_id',
   notes: 'notes',
   rafflesEnabled: 'raffles_enabled',
@@ -335,8 +336,8 @@ export function postgresStore(db: Queryable): SponsorStore {
       const rows = await q(
         `with s as (
            insert into sponsors (company_name, legal_name, billing_address, vat_id, website, tier, cycle, payment_mode, status, source,
-                                 started_at, paid_until, price_per_meetup, notes, partner_id)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $24) returning *),
+                                 started_at, paid_until, price_per_meetup, notes, partner_id, net_per_meetup)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $24, $25) returning *),
          moved as (update sponsor_contacts c set sponsor_id = (select id from s), name = $16, role = $17, added_by = $18
                    from sponsor_contacts old
                    where $21::boolean and old.id = c.id and c.email = $15 and c.added_by = 'sponsor' and c.user_id is null
@@ -376,6 +377,7 @@ export function postgresStore(db: Queryable): SponsorStore {
           JSON.stringify(meetups.map((m) => ({ event_id: m.eventId, title: m.title, date: m.date }))),
           JSON.stringify(meetups.map((m) => m.eventId)),
           opts.partnerId ?? null,
+          s.netPerMeetup ?? null,
         ],
       );
       const r = rows[0]!;

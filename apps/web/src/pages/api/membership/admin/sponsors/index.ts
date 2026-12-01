@@ -4,9 +4,9 @@
  *                       (newest first, at most LIST_LIMIT, `truncated` when more match; `counts` per status over
  *                       every sponsorship, unfiltered lists only; `attention` is what needs someone today)
  *   POST { mode: 'invite' | 'import', companyName, legalName?, billingAddress?, vatId?, website?, contactName, contactEmail,
- *          tier, cycle, partnerId? | newPartner? (make the record from the company), eventIds? (one-time), pricePerMeetup? (one-time, CHF), startedAt?, paidUntil? (import), notes?, message?, sendEmail?,
+ *          tier, cycle, partnerId? | newPartner? (make the record from the company), eventIds? (one-time), pricePerMeetup? (one-time, CHF) | feePayer: 'sponsor' with netPerMeetup? and expectPricePerMeetup (one-time invite: the price covers Stripe's fee), startedAt?, paidUntil? (import), notes?, message?, sendEmail?,
  *          another? (a second sponsorship for a partner with one that has not ended) }
- *     → 200 { ok, sponsor, emailed } · 400 { error, field } · 409 { error, field, sponsorId } the email belongs to a sponsorship, or the partner has one
+ *     → 200 { ok, sponsor, emailed } · 400 { error, field } · 409 { error, field, sponsorId? } the email belongs to a sponsorship, the partner has one, or the price is not the one the board saw
  */
 import type { Status } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';

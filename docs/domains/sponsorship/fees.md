@@ -3,16 +3,32 @@ type: Domain
 title: Processing fees
 description: Who covers card processing fees on a board offer, the fee gate that keeps "Sponsor covers the fees" off until a tariff exists, and the frozen quote every payment link records.
 tags: [sponsorship, stripe, fees]
-timestamp: '2026-11-30T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Processing fees
 
-Source: `packages/sponsorship/src/fees.ts` (the arithmetic, pure), `packages/sponsorship/src/fee-store.ts` (tariffs and quotes in memory and Postgres), `apps/web/src/server/sponsor-fees.ts`, `apps/web/src/server/sponsor-policy.ts` (the approved policies), the migration `apps/web/database/migrations/20261124100000_fee_quotes.sql`, the admin route `apps/web/src/pages/api/membership/admin/fees.ts` the payment link route `apps/web/src/pages/api/membership/admin/sponsors/[id]/payment-link.ts`, the recurring routes `apps/web/src/pages/api/membership/admin/sponsors/[id]/fees.ts` and `apps/web/src/pages/api/sponsorship/fees.ts`, and the migration `apps/web/database/migrations/20261124120000_recurring_quotes.sql`.
+Source: `packages/sponsorship/src/fees.ts` (the arithmetic, pure), `packages/sponsorship/src/fee-store.ts` (tariffs and quotes in memory and Postgres), `apps/web/src/server/sponsor-fees.ts`, `apps/web/src/server/sponsor-policy.ts` (the approved policies), the migration `apps/web/database/migrations/20261124100000_fee_quotes.sql`, the admin route `apps/web/src/pages/api/membership/admin/fees.ts` the payment link route `apps/web/src/pages/api/membership/admin/sponsors/[id]/payment-link.ts`, the recurring routes `apps/web/src/pages/api/membership/admin/sponsors/[id]/fees.ts` and `apps/web/src/pages/api/sponsorship/fees.ts`, and the migration `apps/web/database/migrations/20261124120000_recurring_quotes.sql`. The fee in the price: `packages/sponsorship/src/fee-in-price.ts`, `apps/web/src/server/sponsor-price.ts` and the migration `apps/web/database/migrations/20261201140000_net_per_meetup.sql`.
 
 ## Who covers the fees
 
 For each offer the board sends, it chooses **ZurichJS covers the fees** (the default) or **Sponsor covers the fees**: on a one-time sponsorship's payment link, and on a recurring sponsorship (open the sponsor › Processing fees). Sponsorships a sponsor starts on their own without an offer, and those paid by bank transfer, are always "ZurichJS covers the fees".
+
+On a one-time sponsorship the price itself can also cover the fee. That is set with the meetups and the price, before any link, and applies to a payment on the account page too.
+
+## The fee in the price
+
+For a one-time sponsorship the board sets the amount per meetup and who pays Stripe's fee, in **Meetups and price** (while it waits for payment) and when inviting (owner, 1st December 2026).
+
+- **ZurichJS absorbs it** (the default): the amount is the price.
+- **The sponsor pays it:** the amount is what ZurichJS receives per meetup, `net_per_meetup`. `price_per_meetup` is worked out from it and stays the only number anything charges. An empty amount is the list price.
+- **The price** is the gross-up of all the meetups in one payment, divided by the meetups and rounded up to a whole franc (`priceCoveringFee`). ZurichJS never receives less than the amount at the tariff, and the sponsor pays less than CHF 1 per meetup more than the exact figure. CHF 700 becomes CHF 724.
+- **Checked by the server:** the form shows the price, and the server works it out again from the latest tariff. A different price is refused (409) and the form reads the tariff again. It needs the fee gate below, and a price above CHF 100’000 per meetup is refused. Changing the meetups while it waits for payment works the price out again.
+- **The database** accepts a net only on a one-time sponsorship and at most the price. It drops the net when the sponsorship becomes recurring or loses its own price (a sponsor who sponsors again).
+- **Told everywhere from the stored numbers:** the admin summary and list, the emails with the plan (price, payment processing fee, total), the sponsor page (the price, the offer and the Pay step), the summary stored with the signature, Slack and the Slack agent. Stripe's payment page and receipt show the total as one line. The admin form says so.
+- **A payment link** charges the price. "Sponsor covers the fees" is hidden and refused, because the sponsor would pay the fee twice.
+- **Once paid** the price and the net stay. Moving the meetups changes neither.
+- **A one-time sponsorship a sponsor started on their own** keeps the board's price per meetup when they choose another meetup or tier while it waits for payment, as any custom price does. The price is not worked out again there.
 
 ## The fee gate
 
@@ -23,9 +39,9 @@ Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it (owner, 
 A quote is the one record of what a sponsor agreed to pay (`payment_quotes`).
 
 - **Every payment link freezes a quote:** purpose, base, fee and total in rappen, the fee choice, the tariff and policy versions, and the formula. The database refuses any change to those figures; the status only moves forward (open, then paid, superseded or void).
-- **Arithmetic on the server, in integers:** rates are parts per million. For rate `r` and fixed fee `f`, the total that leaves the base `B` after fees is `G = ceil((B + f) / (1 - r))`, and the fee is `G - B` (`gross-up-v1`). Adding `r × B` would under-recover, because the fee applies to the fee too. The browser shows quotes and never computes one.
+- **Arithmetic on the server, in integers:** rates are parts per million. For rate `r` and fixed fee `f`, the total that leaves the base `B` after fees is `G = ceil((B + f) / (1 - r))`, and the fee is `G - B` (`gross-up-v1`). Adding `r × B` would under-recover, because the fee applies to the fee too. The browser shows quotes and never computes one; for the fee in the price it shows a figure the server checks.
 - **A new link is a new quote:** it switches the old link off first and supersedes its quote. There is one open quote per sponsorship.
-- **Stripe:** the fee is its own line, "Payment processing fee", so the payment page and the receipt show base, fee and total apart. The link and its payment carry `quoteId` in their metadata.
+- **Stripe:** a fee passed on by a quote is its own line, "Payment processing fee", so the payment page and the receipt show base, fee and total apart. The link and its payment carry `quoteId` in their metadata.
 - **The sponsor sees the offer first:** while the sponsorship waits for payment, `/partners/account` shows what it is for, the amount, the fee and the total, with a button to the link. An offer where the sponsor covers the fees is paid through its link only: starting Checkout on the account page is refused, so the total they agreed to is the total they pay.
 
 ## Payments

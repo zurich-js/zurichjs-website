@@ -52,6 +52,7 @@ import { AddPerson } from './sponsor-account/AddPerson.tsx';
 import { CoveredMeetups } from './sponsor-account/CoveredMeetups.tsx';
 import { Offer } from './sponsor-account/Offer.tsx';
 import { Overview } from './sponsor-account/Overview.tsx';
+import { EarlierInvoices } from './sponsor-account/CardAndInvoices.tsx';
 import { Payments } from './sponsor-account/Payments.tsx';
 import { Raffles } from './sponsor-account/Raffles.tsx';
 import { SetupSteps } from './sponsor-account/SetupSteps.tsx';
@@ -725,6 +726,7 @@ function Sponsorship({
         linkOpen={!!review}
         changeForm={(onDone, onCancel) => <ChangePlan ctx={ctx} s={s} title="Change tier or how often you pay" onDone={onDone} onCancel={onCancel} />}
       />
+      {pending && <EarlierInvoices ctx={ctx} />}
       {!pending && (
         <Payments
           ctx={ctx}

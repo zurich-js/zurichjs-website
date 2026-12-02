@@ -1,12 +1,16 @@
 /**
- * Stripe's billing portal for the sponsor: payment method, billing email and invoices.
- * No plan changes or cancelling there (they go through this site and the agreement).
+ * Stripe's billing portal, for the card of a recurring sponsorship. No plan changes or cancelling
+ * there (they go through this site and the agreement). A one-time payment has no card to change.
  *
- * POST /api/sponsorship/portal   (session cookie)   → 200 { ok, url } · 404 · 401 · 503 · 502
- * A missing portal configuration is a 503 about card and receipts only; the rest of the page works.
+ * POST /api/sponsorship/portal   (session cookie)   { cardOnly? } → 200 { ok, url } · 404 · 401 · 503 · 502
+ *   `cardOnly` opens Stripe's page for a new card. When the subscription has a card of its own, that
+ *   page would not change it, so the whole portal opens.
+ * A missing portal configuration is a 503 about the card only; the rest of the page works.
  */
+import { isRecurring } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
-import { CONTACT_EMAIL, fail, json, methodNotAllowed } from '../../../server/http.ts';
+import { CONTACT_EMAIL, fail, json, methodNotAllowed, readJsonObject } from '../../../server/http.ts';
+import { subscriptionHasOwnCard } from '../../../server/sponsor-invoices.ts';
 import { signedInSponsor, type SponsorRouteDeps } from '../../../server/sponsor-route.ts';
 import { createPortalSession } from '../../../server/sponsor-stripe.ts';
 import { StripeUnavailable } from '../../../server/stripe.ts';
@@ -18,16 +22,18 @@ export const handleSponsorPortal = (request: Request, deps: SponsorRouteDeps = {
     request,
     deps,
     async ({ sponsor, origin, lifecycle }) => {
-      if (!sponsor?.stripeCustomerId) return fail(404, 'There are no payments for this sponsorship yet.');
+      if (!sponsor?.stripeCustomerId || !isRecurring(sponsor.cycle)) return fail(404, 'This sponsorship has no card to change.');
+      const wanted = (await readJsonObject(request))?.cardOnly === true;
       try {
-        return json(200, { ok: true, url: await createPortalSession(sponsor, origin, lifecycle.stripe) });
+        const cardOnly = wanted && !(sponsor.stripeSubscriptionId && (await subscriptionHasOwnCard(sponsor.stripeSubscriptionId, lifecycle)));
+        return json(200, { ok: true, url: await createPortalSession(sponsor, origin, lifecycle.stripe, cardOnly) });
       } catch (cause) {
         if (!(cause instanceof StripeUnavailable)) throw cause;
         console.error('[sponsorship] billing portal not configured:', cause.message);
-        return fail(503, `Card and receipts are not available right now. Write to ${CONTACT_EMAIL}.`);
+        return fail(503, `Your card can’t be changed right now. Write to ${CONTACT_EMAIL}.`);
       }
     },
-    'open the payment details',
+    'open the card page',
   );
 
 export const POST: APIRoute = ({ request }) => handleSponsorPortal(request);

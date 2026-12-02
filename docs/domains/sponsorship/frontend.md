@@ -3,7 +3,7 @@ type: Frontend Area
 title: Sponsorship frontend
 description: The sponsor's account page, the sponsorship agreement page, and the board's sponsor admin with its day-to-day tasks.
 tags: [sponsorship, frontend, admin]
-timestamp: '2026-11-30T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Sponsorship frontend
@@ -27,7 +27,8 @@ A static shell with a Preact island; it holds no sponsor data in the HTML. Sign-
 - **Raffle add-ons (proposing):** propose a raffle for an upcoming meetup, read the board's offer (amount, fee, total), accept its raffle terms and pay through its link, or withdraw ([Raffle add-ons](/domains/sponsorship/raffles.md)). `?raffle=<id>`, the link in the offer email, scrolls to that raffle. A sponsorship that is not eligible sees why.
 - **Your offer:** while it waits for payment, the board's open offer: what it is for, the amount, the processing fee when the sponsor covers it, the total (per period for a recurring offer), and the payment link, which is the button of the status. A recurring offer where they cover the fee adds an unticked agreement box to the start form.
 - **Processing fee:** under Payments on a running recurring sponsorship, the fee in force, or a fee the board offered with a box to confirm it from the next renewal.
-- **Self-serve:** change tier or billing (a higher tier on the same billing applies now, anything else from the next renewal); end, and take it back until the end; Stripe's portal for the card and receipts; company and billing details (synced to Stripe); logo upload; asking for a person.
+- **Your card details and invoices** (owner, 1st December 2026), in Payments: the card, the invoices with Download, and the owner's sentence about VAT. A recurring sponsorship by card has one button, "Change your card"; a one-time one never opens Stripe's portal. The card and the list load on their own, each with loading, failed, empty and no-access wording. Waiting for payment again, the invoices of the earlier sponsorship show on their own ([Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").
+- **Self-serve:** change tier or billing (a higher tier on the same billing applies now, anything else from the next renewal); end, and take it back until the end; Stripe's page for the card; company and billing details (synced to Stripe); logo upload; asking for a person.
 - **Add a person** (owner, 1st December 2026): name, work email and what for, in every status except ended. The page never lists people, and nothing on it names a colleague except the signer of a signed agreement. The rules are in [Sponsorship](/domains/sponsorship/overview.md), "People".
 
 ## `/partners/agreement` (noindex)

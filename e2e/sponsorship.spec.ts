@@ -883,13 +883,13 @@ test.describe('the status on the sponsorship page', () => {
     await expect(page.getByRole('region', { name: 'Your offer' })).toContainText('CHF 772.65');
     await expect(page.locator('#start form')).toHaveCount(0);
 
-    await page.route('**/api/sponsorship/portal', (r) => r.fulfill({ status: 503, json: { ok: false, error: 'Card and receipts are not available right now.' } }));
+    await page.route('**/api/sponsorship/portal', (r) => r.fulfill({ status: 503, json: { ok: false, error: 'Your card can’t be changed right now.' } }));
     await open(page, withLogo({ status: 'past_due' }));
     await status(page).getByRole('button', { name: 'Update your card' }).press('Enter');
-    await expect(page.getByRole('alert')).toHaveText('Card and receipts are not available right now.');
+    await expect(page.getByRole('alert')).toHaveText('Your card can’t be changed right now.');
     await expect(status(page).getByRole('button', { name: 'Update your card' })).toBeEnabled();
-    // The email about a failed payment says to look for "Card and receipts".
-    await expect(page.getByRole('heading', { name: 'Card and receipts' })).toBeVisible();
+    // Where the card and the invoices are.
+    await expect(page.getByRole('heading', { name: 'Your card details and invoices' })).toBeVisible();
 
     for (const [data, search, heading] of [
       [withLogo(INVITED, { signedCurrent: false }), '', 'Set up your sponsorship'],

@@ -3,7 +3,7 @@ type: System
 title: Stripe
 description: How the site talks to Stripe for donations, memberships and sponsorships, the one shared webhook and how it routes events, the move off the old endpoints, and the settings every part shares.
 tags: [stripe, payments, webhook]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Stripe
@@ -47,7 +47,7 @@ Whether the switch has happened in production.
 - **Test mode first;** live objects and live keys are production changes for the owner. Test and live are separate endpoints with separate secrets: in Netlify, scope the live `STRIPE_SECRET_KEY`, portal configurations and `STRIPE_WEBHOOK_SECRET` to the production context and the test ones to deploy previews. To test on a deploy preview, add a test-mode endpoint for that preview's URL.
 - **Customer emails:** "Successful payments" receipts on (the donate and thanks pages say Stripe emails a receipt); Stripe's own failed-payment and 3D Secure emails off, since the site sends them.
 - **Billing › Revenue recovery:** Smart Retries on; when all retries fail, cancel the subscription (that ends a membership or sponsorship as lapsed).
-- **No invoice creation in Checkout** (it costs extra per invoice; spending needs the owner).
+- **Invoices:** one-time sponsorships and raffles ask Stripe for one (`invoice_creation`), and subscriptions always have them. Nothing else asks for one (it costs extra per invoice; spending needs the owner).
 - **Billing portal:** memberships use `STRIPE_MEMBER_PORTAL_CONFIG` (no cancelling, no plan switching); sponsorships reuse it unless `STRIPE_SPONSOR_PORTAL_CONFIG` is set; monthly donors use the `PUBLIC_STRIPE_PORTAL_URL` login link.
 
 ## Related concepts

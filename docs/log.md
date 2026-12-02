@@ -2,6 +2,7 @@
 
 ## 2026-12-01
 
+- **Update**: on the sponsor's page a raffle is part of its meetup, with its own state, amount and button; the words of a raffle follow its stage, its acceptance and its money, for the sponsor and for the board; earlier invoices, past meetups and what a plan includes are folded; the number of people who took part shows once entries are closed (owner, 1st December 2026; [Sponsorship frontend](/domains/sponsorship/frontend.md), [Raffle add-ons](/domains/sponsorship/raffles.md)).
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").
 - **Correction**: one-time sponsorships and raffles do ask Stripe for an invoice ([Stripe](/systems/stripe.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").

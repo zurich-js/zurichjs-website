@@ -8,7 +8,7 @@ timestamp: '2026-12-01T00:00:00Z'
 
 # Raffle add-ons
 
-Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-offer.ts` (the board's draft and offer, and the offer's email), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
+Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-state.ts` (its state in words), `apps/web/src/server/raffle-offer.ts` (the board's draft and offer, and the offer's email), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
 
 ## What it is
 
@@ -60,6 +60,27 @@ Two separate states, owned by one store. Paying never opens entries, and a refun
 | `declined`, `cancelled` | ended, with the board's reason shown to the sponsor                                     |
 
 Funding: `unpaid`, `paid`, `refund_pending`, `refunded`, or `in_kind`.
+
+## What the sponsor and the board read
+
+Paying does not move the stage. A paid raffle stays `offered` until the board has recorded what the prize cost, cleared any flag and marked it ready, which can take days. So the words come from the stage, the acceptance and the money together, in one place: `apps/web/src/server/raffle-state.ts` (owner, 1st December 2026). `apps/web/test/raffle-state.test.ts` covers every combination.
+
+| State                                   | The sponsor reads                       | The board reads                      |
+| --------------------------------------- | --------------------------------------- | ------------------------------------ |
+| proposed                                | Proposed, waiting for the board         | Proposed, waiting for our offer      |
+| offered, not accepted                   | Offered, waiting for you                | Offered, waiting for the sponsor     |
+| accepted, to pay                        | Waiting for your payment                | Accepted, waiting for payment        |
+| accepted, the sponsor sends the prize   | Accepted, send us the prize             | Accepted, waiting for the prize      |
+| paid, not ready yet                     | Paid, we are setting it up              | Accepted, to set up                  |
+| the prize arrived, not ready yet        | Prize received, we are setting it up    | Accepted, to set up                  |
+| paid, with something to review (flag)   | Paid, we are checking it                | Accepted, to review first            |
+| paid, but this offer was never accepted | Paid, we are checking it                | Offered, terms not accepted          |
+| a refund being decided, or refunded     | after the stage ("Cancelled, refunded") | the stage, with the money next to it |
+| cancelled, paid, no refund decided      | Cancelled, refund not decided yet       | Cancelled, with the money next to it |
+
+- **The board also reads the money** in its own label (Not paid, Paid, Refund being decided, Refunded, Prize arrived).
+- **Buttons follow the same rule** (`next` in `RaffleView`): accept, pay or send the prize, never for a raffle with a payment. When a raffle was accepted but its payment link was not made, the sponsor can ask for it again with the same answer.
+- **How many took part** (owner, 1st December 2026): the sponsor's page says the number once entries are closed, and before that says that it shows after the raffle. The API answers the number from the moment entries open. The page does not show it earlier.
 
 ## Offer and payment
 
@@ -113,7 +134,7 @@ Off unless the owner approved all of it. Entering and the draw never depend on i
 
 ## Slack and data
 
-Slack gets the company, the meetup, amounts, entry counts and release counts. Never an entrant's name or email. The sponsor sees entry counts and the winning claim code, and entrant contacts only through a release. The organisers' bot (`apps/web/src/server/sponsor-agent.ts`) has no access to raffles; a test keeps it that way. The raffle audit log holds entry ids and counts, never names or emails.
+Slack gets the company, the meetup, amounts, entry counts and release counts. Never an entrant's name or email. The sponsor's page shows the entry count once entries are closed, and the winning claim code, and entrant contacts only through a release. The organisers' bot (`apps/web/src/server/sponsor-agent.ts`) has no access to raffles; a test keeps it that way. The raffle audit log holds entry ids and counts, never names or emails.
 
 ## Draft raffle notice and recipient policy (for the owner to review, not approved)
 

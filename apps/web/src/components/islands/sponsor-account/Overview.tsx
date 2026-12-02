@@ -2,7 +2,7 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
-import { Heading } from '@zurichjs/design/islands/Heading';
+import { Disclosure } from '@zurichjs/design/islands/Disclosure';
 import { cardClass } from '@zurichjs/design/recipes';
 import { renewalReference } from '@zurichjs/sponsorship';
 import { longDate } from '../../../server/dates.ts';
@@ -49,17 +49,22 @@ export function Overview({
     [linkOpen ? 'Current price' : 'Price', s.feeLabel],
     ['How often you pay', s.cycle === 'once' ? 'One-time' : s.cycleLabel],
   ];
-  if (s.cycle === 'once' && s.meetups.length)
-    rows.push([
-      s.meetups.length === 1 ? 'Meetup' : 'Meetups',
-      <ul key="meetups" class="m-0 flex list-none flex-col gap-1 p-0">
-        {s.meetups.map((m) => (
-          <li key={m.eventId}>
-            {m.title}, {longDate(m.date)}
-          </li>
-        ))}
-      </ul>,
-    ]);
+  const [only] = s.meetups;
+  if (s.cycle === 'once' && only)
+    rows.push(
+      s.meetups.length === 1
+        ? ['Meetup', `${only.title}, ${longDate(only.date)}`]
+        : [
+            'Meetups',
+            <ul key="meetups" class="m-0 flex list-none flex-col gap-1 p-0 text-compact font-normal">
+              {s.meetups.map((m) => (
+                <li key={m.eventId}>
+                  {m.title}, {longDate(m.date)}
+                </li>
+              ))}
+            </ul>,
+          ],
+    );
   if (s.startedAt) rows.push(['Sponsor since', longDate(s.startedAt)]);
   if (canChange(s) && ctx.me.pendingChangeUnknown) rows.push(['Next renewal', 'We couldn’t check for a change waiting for your renewal. Reload the page to see it.']);
   if (pending)
@@ -80,16 +85,13 @@ export function Overview({
       <div class={cardClass('filled', 'lg')}>
         <Rows rows={rows} />
         {s.status !== 'ended' && s.benefits.length > 0 && (
-          <div class="flex flex-col gap-2">
-            <Heading as="h3" size="card">
-              What is included
-            </Heading>
+          <Disclosure label={`What is included (${s.benefits.length})`}>
             <ul class="m-0 grid list-disc grid-cols-1 gap-x-8 gap-y-1 pl-5 text-compact text-ink-2 md:grid-cols-2">
               {s.benefits.map((b) => (
                 <li key={b}>{b}</li>
               ))}
             </ul>
-          </div>
+          </Disclosure>
         )}
         {canOpenChange && (
           <Actions>
@@ -102,7 +104,7 @@ export function Overview({
               aria-expanded={changing}
               aria-controls="panel-change"
             >
-              Change tier or how often you pay
+              Change your plan
             </Button>
           </Actions>
         )}

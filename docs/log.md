@@ -2,6 +2,8 @@
 
 ## 2026-12-01
 
+- **Update**: the daily membership job anonymises members a year after their membership ended, and deletes expired sign-ins. Anonymising reaches the history, every sign-in account the member used and the Stripe ids kept next to the member; a member who joined again, owes or still pays is kept ([Membership](/domains/membership/overview.md), Data retention; the retention Spec is shipped).
+- **Correction**: the history did hold free text, the note given with a resignation, and Stripe ids; they go when the member is anonymised ([Membership](/domains/membership/overview.md)).
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").
 - **Correction**: one-time sponsorships and raffles do ask Stripe for an invoice ([Stripe](/systems/stripe.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").

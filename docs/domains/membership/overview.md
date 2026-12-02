@@ -3,7 +3,7 @@ type: Domain
 title: Membership
 description: Verein membership of the Swiss JavaScript Group: who can join, levels and fees, the status machine, certificates, resignation, the member store, emails, data retention and how the bylaws shape the rules.
 tags: [membership, verein, stripe, postgres]
-timestamp: "2026-11-24T00:00:00Z"
+timestamp: "2026-12-01T00:00:00Z"
 ---
 
 # Membership
@@ -60,7 +60,7 @@ The monthly option is gone (owner, 3rd November 2026). The page says quarterly c
 
 - **Ending reasons:** the board may end a membership as resigned, expelled, deceased, dissolved or lapsed; Stripe as resigned or lapsed.
 - **A resignation** is first with the board (`resigned_at`), then confirmed (`resignation_confirmed_at`). The member and hello@zurichjs.com get an email at each step, and the board a Slack note.
-- **A confirmed resignation keeps its paid term** (Art. 5): Stripe ends an automatic membership at the end of the period; for a member paying by cash or bank transfer, `apps/web/netlify/functions/membership-daily.mts` (07:30 UTC, `apps/web/src/server/membership-daily.ts`) ends it on its paid-until day, or confirming ends it at once when that day has passed. That check ends nothing else.
+- **A confirmed resignation keeps its paid term** (Art. 5): Stripe ends an automatic membership at the end of the period; for a member paying by cash or bank transfer, `apps/web/netlify/functions/membership-daily.mts` (07:30 UTC, `apps/web/src/server/membership-daily.ts`) ends it on its paid-until day, or confirming ends it at once when that day has passed. That check ends nothing else; the job also does the [data retention](#data-retention).
 - **Counted as members:** `active`, `past_due`, `imported_manual` and `resigning`.
 - **Labels people read:** "waiting for the first payment", "active", "behind on payment", "paid manually (cash/bank)", "resigning", "ended".
 
@@ -86,7 +86,20 @@ Templates are plain TypeScript in `packages/emails`, styled only from the design
 
 ## Data retention
 
-Member data is kept for one year after the membership ends, then anonymised by the database function `member_anonymise`: personal fields, notes, Stripe ids and the names on certificates are removed, and the row stays as a count with its level and dates. The history keeps no email addresses (an email change records only that it happened). The function refuses before a year has passed. Stripe keeps the payment records for the accounts. The scheduled job that calls the function is not built (Spec below).
+Member data is kept for one year after the membership ends (owner, 6th November 2026), then anonymised. `apps/web/netlify/functions/membership-daily.mts` does it every day, after its payment steps and in what is left of its time (`apps/web/src/server/member-retention.ts`), at most 50 members a run. Each is decided again in the transaction that holds their row. The board gets one Slack line with the number; the log has counts and record ids, no names.
+
+**A member is kept**, and looked at again on the next run, while any of these is true: the membership is not `ended`; it ended less than a year ago (joining again and leaving starts the year over); paid time is left; Stripe shows an open or uncollectible invoice, or a membership subscription that is not over; a payment page is open; a billing change for Stripe is still queued; an account that signed in for them has a membership on another record; Stripe does not answer. The database function `member_anonymise` refuses the ones it can see by itself.
+
+**What anonymising does** (`member_anonymise`, `apps/web/database/migrations/20261201140000_member_retention.sql`; one transaction, for good):
+
+- The member row loses the name, organisation, email, address, phone, date of birth, notes, sign-in account and Stripe ids. It stays as a count with its level, dates and reason for ending. Certificates lose the names and keep the number, term and Stripe invoice id, which ties them to the payment records the accounts need.
+- Queued notices, the last Checkout attempt, invoice outcomes and retired subscription ids are deleted.
+- The history (`member_events`) keeps what happened, when, and which board member or Stripe event did it. The note given with a resignation, Stripe customer and subscription ids, Slack references and the member's sign-in ids go; an allow list names the payload fields that stay (`member_event_kept`, and `KEPT_IN_HISTORY` for the in-memory store). The log is otherwise append-only: the trigger allows exactly this redaction, in the transaction that anonymises the member.
+- Every sign-in account the member used is deleted with its sessions, the one left behind by an email change too, unless it belongs to another member or a sponsor's contact. Sponsor contacts, raffle entries and Stripe are never touched.
+
+Terms acceptances (version and time) stay, with nothing that names the person. Anyone who started joining and never paid (`pending`) has no end date and is not anonymised.
+
+**Sign-in data:** sessions work for 7 days and sign-in links for 15 minutes; Better Auth leaves both in the database when they expire, with the IP address, browser or email. The same job deletes expired sessions and links every day, and sign-in rate limits and failed admin sign-ins (IP addresses) after one day (`deleteExpiredSignIns`). So an IP address stays at most 8 days after the session's last renewal.
 
 ## How the bylaws shape the rules
 
@@ -123,5 +136,5 @@ The daily check selects confirmed manual resignations by their paid-through date
 
 # Related specs
 
-- [Scheduled anonymisation of ended memberships](/domains/membership/specs/data-retention-job.md)
+- [Scheduled anonymisation of ended memberships](/domains/membership/specs/data-retention-job.md) (shipped)
 - [Member perks](/domains/membership/specs/member-perks.md)

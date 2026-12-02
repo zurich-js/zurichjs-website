@@ -98,6 +98,15 @@ export interface MemberStore {
   /** Gives a claim back after a failure, so Stripe's retry can run the event again at once. */
   releaseStripeEvent(eventId: string, lease: string): Promise<void>;
   events(id: string): Promise<MemberEvent[]>;
+  /** Members whose membership ended a year ago or more and who are not anonymised yet, in an order that differs each day. */
+  dueForAnonymisation(limit: number): Promise<Member[]>;
+  /**
+   * Removes the member's personal data for good (docs/domains/membership/overview.md, Data retention).
+   * Throws `AnonymiseRefused`, changing nothing, before the year has passed, when the membership runs
+   * again (here or on another record of the same account), when payment work is open, or when it was
+   * done before.
+   */
+  anonymise(id: string, by: string): Promise<void>;
   /** Appends a row to the audit log that changes nothing else (e.g. a refund the board must look at). */
   logEvent(id: string, type: string, actor: Actor, payload: Record<string, unknown>): Promise<void>;
 }
@@ -106,6 +115,13 @@ export class DuplicateEmail extends Error {
   constructor(email: string) {
     super(`A member with ${email} already exists.`);
     this.name = 'DuplicateEmail';
+  }
+}
+
+export class AnonymiseRefused extends Error {
+  constructor(reason: string) {
+    super(`Not anonymised: ${reason}.`);
+    this.name = 'AnonymiseRefused';
   }
 }
 
@@ -120,6 +136,29 @@ export const normaliseEmail = (email: string) => email.trim().toLowerCase();
 
 /** How long a claimed Stripe event stays claimed without being marked handled (a function timed out). */
 export const CLAIM_TTL_MS = 2 * 60_000;
+
+/** What an anonymised member's history keeps of its payloads; the same list as member_event_kept in the database. */
+export const KEPT_IN_HISTORY: ReadonlySet<string> = new Set([
+  'source',
+  'fields',
+  'version',
+  'number',
+  'certificate',
+  'invoice',
+  'charge',
+  'amount',
+  'periodStart',
+  'periodEnd',
+  'paidFrom',
+  'reason',
+  'reasons',
+  'undo',
+  'wasConfirmed',
+  'invited',
+  'switchedToAutomatic',
+  'subscriptionStatus',
+  'event',
+]);
 
 /** In-memory store with the same rules as the database (unique email, append-only events). */
 export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}): MemberStore & { all(): Member[] } {
@@ -136,6 +175,7 @@ export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}):
   const retired = new Set<string>();
   const attempts = new Map<string, CheckoutAttempt>();
   const deliveries = new Map<string, { memberId: string; operation: string; payload: MemberDelivery | null }>();
+  const anonymised = new Set<string>();
   let tail = Promise.resolve();
   function owned(id: string, lease: string) {
     const event = stripeEvents.get(id);
@@ -156,6 +196,14 @@ export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}):
     const saved = { ...m, updatedAt: now().toISOString() };
     members.set(m.id, saved);
     return { ...saved };
+  };
+
+  const yearOver = (m: Member) => {
+    const cutoff = now();
+    cutoff.setFullYear(cutoff.getFullYear() - 1);
+    const ended = log.filter((e) => e.memberId === m.id && e.toStatus === 'ended').at(-1);
+    const paidOut = !m.paidUntil || m.paidUntil <= now().toISOString().slice(0, 10);
+    return m.status === 'ended' && !anonymised.has(m.id) && !!ended && Date.parse(ended.at) <= cutoff.getTime() && paidOut;
   };
 
   const find = (pred: (m: Member) => boolean) => {
@@ -376,6 +424,43 @@ export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}):
       }
     },
     events: (id) => Promise.resolve(log.filter((e) => e.memberId === id).map((e) => ({ ...e }))),
+    dueForAnonymisation: (limit) =>
+      Promise.resolve(
+        [...members.values()]
+          .filter(yearOver)
+          .slice(0, limit)
+          .map((m) => ({ ...m })),
+      ),
+    async anonymise(id, by) {
+      const m = must(id);
+      if (anonymised.has(id)) throw new AnonymiseRefused('member_already_anonymised');
+      if (!yearOver(m)) throw new AnonymiseRefused('member_retention_not_reached');
+      const work = [...deliveries.values()].some((d) => d.memberId === id && (d.payload?.kind === 'renewal' || d.payload?.kind === 'billing-email'));
+      if (work || (attempts.get(id)?.expiresAt ?? 0) > now().getTime() / 1000) throw new AnonymiseRefused('member_payment_work_open');
+      const accounts = new Set(log.filter((e) => e.memberId === id && e.actor.kind === 'member').map((e) => e.actor.id));
+      if ([...members.values()].some((o) => o.id !== id && o.status !== 'ended' && o.userId && accounts.has(o.userId))) throw new AnonymiseRefused('member_rejoined');
+      save({
+        ...m,
+        email: `anonymised-${id}@members.invalid`,
+        name: 'Anonymised',
+        kind: 'person',
+        organisationName: null,
+        notes: null,
+        userId: null,
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
+      });
+      anonymised.add(id);
+      for (const c of certs) if (c.memberId === id) Object.assign(c, { name: 'Anonymised', organisationName: null });
+      for (const [key, d] of deliveries) if (d.memberId === id) deliveries.delete(key);
+      for (const [invoice, o] of outcomes) if (o.memberId === id) outcomes.delete(invoice);
+      attempts.delete(id);
+      for (const e of log.filter((e) => e.memberId === id)) {
+        e.payload = Object.fromEntries(Object.entries(e.payload).filter(([key]) => KEPT_IN_HISTORY.has(key)));
+        if (e.actor.kind === 'member' || /^(cus|sub)_/.test(e.actor.id)) e.actor = { ...e.actor, id: 'anonymised' };
+      }
+      record(id, 'anonymised', { kind: 'script', id: by });
+    },
     async logEvent(id, type, actor, payload) {
       must(id);
       record(id, type, actor, { payload });

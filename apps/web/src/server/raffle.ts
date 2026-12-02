@@ -32,6 +32,7 @@ import { CONTACT_EMAIL, type Env } from './http.ts';
 import { membershipDb } from './membership-db.ts';
 import { stripeApi, stripeForm } from './stripe.ts';
 import { SURCHARGE_NAME, quoteView } from './sponsor-fees.ts';
+import { boardFunding, boardLabel, fundingLabel, isAccepted, isConcluded, raffleNext, sponsorLabel } from './raffle-state.ts';
 import type { SponsorPolicy } from './sponsor-policy.ts';
 import { zurichDay } from './sponsor.ts';
 
@@ -176,29 +177,6 @@ export function parsePrize(body: Record<string, unknown>): Parsed<Pick<Raffle, '
   return { ok: true, value: { prize, quantity, fulfilment } };
 }
 
-export const STAGE_LABEL: Record<Raffle['stage'], string> = {
-  draft: 'Draft',
-  discarded: 'Draft discarded',
-  proposed: 'Proposed, waiting for the board',
-  offered: 'Offered, waiting for you',
-  ready: 'Ready',
-  open: 'Entries open',
-  closed: 'Entries closed',
-  drawn: 'Winner drawn',
-  fulfilled: 'Prize delivered',
-  on_hold: 'On hold',
-  declined: 'Declined',
-  cancelled: 'Cancelled',
-};
-
-export const FUNDING_LABEL: Record<Raffle['funding'], string> = {
-  unpaid: 'Not paid',
-  paid: 'Paid',
-  refund_pending: 'Refund being decided',
-  refunded: 'Refunded',
-  in_kind: 'Prize sent by you',
-};
-
 /** What the sponsor sees: their raffle, its offer and its payment, and entry counts. Never entrant data. */
 export const raffleView = (r: Raffle, quote: Quote | null, counts: { total: number } | null = null, winningCode: string | null = null) => ({
   id: r.id,
@@ -211,11 +189,13 @@ export const raffleView = (r: Raffle, quote: Quote | null, counts: { total: numb
   budget: chfMinor(r.budgetMinor),
   fulfilment: r.fulfilment,
   stage: r.stage,
-  stageLabel: STAGE_LABEL[r.stage],
+  stageLabel: sponsorLabel(r),
+  next: raffleNext(r),
+  concluded: isConcluded(r),
   funding: r.funding,
-  fundingLabel: FUNDING_LABEL[r.funding],
+  fundingLabel: fundingLabel(r),
   termsVersion: r.termsVersion,
-  accepted: !!r.acceptedVersion && r.acceptedVersion === r.termsVersion,
+  accepted: isAccepted(r),
   quote: quote ? quoteView(quote) : null,
   payUrl: r.stage === 'offered' && r.funding === 'unpaid' ? r.paymentLinkUrl : null,
   reason: ['declined', 'cancelled', 'on_hold'].includes(r.stage) ? r.reason : null,
@@ -239,6 +219,8 @@ export const adminRaffleView = (
   claimDecision: 'claimed' | 'expired' | null = null,
 ) => ({
   ...raffleView(r, quote, counts, draws.at(-1)?.winner.claimCode ?? null),
+  stageLabel: boardLabel(r),
+  fundingLabel: boardFunding(r),
   claimDecision,
   verifiedEntries: counts.verified,
   rulesVersion: r.rulesVersion,

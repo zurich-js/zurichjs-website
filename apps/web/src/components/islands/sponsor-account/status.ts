@@ -41,7 +41,7 @@ export interface AccountStatus {
 }
 
 export interface StatusFacts {
-  me: Pick<Me, 'offer' | 'fees' | 'pendingChange' | 'logos' | 'signedCurrent'>;
+  me: Pick<Me, 'offer' | 'fees' | 'pendingChange' | 'logos' | 'signedCurrent' | 'rafflesShown'>;
   s: SponsorView;
   /** Back from the card page without paying. */
   cancelled: boolean;
@@ -102,6 +102,8 @@ function coverage(s: SponsorView): string {
 
 const text = (...parts: string[]) => parts.filter(Boolean).join(' ');
 const ACTIVE = 'Your sponsorship is active';
+/** A raffle can wait for them, and this status does not know: the raffles load on their own. */
+const nothing = (me: Pick<Me, 'rafflesShown'>) => (me.rafflesShown ? '' : 'There is nothing to do.');
 
 type Row = { row: string; when: (f: StatusFacts) => boolean; show: (f: StatusFacts) => Omit<AccountStatus, 'row'> };
 
@@ -264,7 +266,7 @@ const ROWS: Row[] = [
     show: ({ s, me }) => ({
       tone: 'good',
       title: ACTIVE,
-      text: text(`From ${longDate(me.pendingChange!.from)} you move to ${planName(me.pendingChange!.tier, me.pendingChange!.cycle)}.`, coverage(s), 'There is nothing to do.'),
+      text: text(`From ${longDate(me.pendingChange!.from)} you move to ${planName(me.pendingChange!.tier, me.pendingChange!.cycle)}.`, coverage(s), nothing(me)),
       action: null,
       section: null,
     }),
@@ -283,7 +285,7 @@ const ROWS: Row[] = [
   {
     row: 'active',
     when: () => true,
-    show: ({ s }) => ({ tone: 'good', title: ACTIVE, text: text(coverage(s), 'There is nothing to do.'), action: null, section: null }),
+    show: ({ s, me }) => ({ tone: 'good', title: ACTIVE, text: text(coverage(s), nothing(me)), action: null, section: null }),
   },
 ];
 

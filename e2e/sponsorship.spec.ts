@@ -285,10 +285,10 @@ test.describe('the sponsorship page (/partners/account)', () => {
     // The rest of the account still shows.
     await expect(page.getByText(`Signed in as ${EMAIL}`)).toBeVisible();
     await section.getByRole('button', { name: 'Try again' }).click();
-    await expect(section.getByText('ZurichJS Meetup January')).toBeVisible();
+    await expect(section.getByRole('heading', { name: 'ZurichJS Meetup January' })).toBeVisible();
     await expect(section.getByText('Cancelled')).toBeVisible();
     await expect(section.getByText('Upcoming')).toBeVisible();
-    await expect(section.getByRole('link', { name: 'ZurichJS Meetup January' })).toHaveAttribute('href', '/events/zurichjs-january');
+    await expect(section.getByRole('link', { name: 'View event ZurichJS Meetup January' })).toHaveAttribute('href', '/events/zurichjs-january');
     expect(await axe(page)).toEqual([]);
   });
 
@@ -307,7 +307,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await page.goto(ACCOUNT);
     await expect(page.getByText('We couldn’t load your billing right now.')).toBeVisible();
     const section = page.getByRole('region', { name: 'Meetups you sponsor' });
-    await expect(section.getByRole('link', { name: 'ZurichJS Meetup January' })).toBeVisible();
+    await expect(section.getByRole('link', { name: 'View event ZurichJS Meetup January' })).toBeVisible();
     expect(await axe(page)).toEqual([]);
   });
 
@@ -344,7 +344,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await tiers.getByRole('radio', { name: /^Community Builder,/ }).check();
 
     // Nothing is sent until the company is named and the agreement is signed in full.
-    const submit = page.getByRole('button', { name: 'Sign and continue to payment' });
+    const submit = page.getByRole('button', { name: 'Sign and continue' });
     await submit.click();
     await expect(page.getByText('Add the company name.')).toBeVisible();
     await expect(page.getByText('Accept the sponsorship agreement to continue.')).toBeVisible();
@@ -400,7 +400,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     const payments = page.getByRole('region', { name: 'Payments' });
     await expect(row('How you pay', payments)).toHaveText('By card');
     await expect(row('Paid through', payments)).toHaveText('1st November 2027');
-    await expect(card.getByRole('button', { name: 'Change tier or how often you pay' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Change your plan' })).toBeVisible();
 
     const end = page.getByRole('region', { name: 'End sponsorship' });
     await end.getByRole('button', { name: 'End sponsorship' }).click();
@@ -429,7 +429,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     await expect(end.getByRole('status')).toHaveText('Done. Your sponsorship ends after 1st November 2027. Nothing more is charged, and you can keep it until then.');
     await expect(end.getByRole('alert')).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Your sponsorship ends on 1st November 2027' }).getByRole('button', { name: 'Keep the sponsorship' })).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Change tier or how often you pay' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Change your plan' })).toHaveCount(0);
     const signed = { confirm: true, agreementVersion: AGREEMENT.version };
     expect(sent).toEqual([signed, signed]);
   });
@@ -451,7 +451,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
     });
     await page.goto(ACCOUNT);
     const card = page.getByRole('region', { name: 'Overview' });
-    await card.getByRole('button', { name: 'Change tier or how often you pay' }).click();
+    await card.getByRole('button', { name: 'Change your plan' }).click();
     const form = page.locator('#panel-change');
     await form.getByRole('radio', { name: 'Monthly' }).check();
     await expect(form.getByText(/We couldn’t check whether you already have a change scheduled/)).toBeVisible();
@@ -544,6 +544,10 @@ test.describe('the sponsorship page (/partners/account)', () => {
           raffles: [
             {
               id: 'r-1',
+              eventId: 'e-dec',
+              eventDate: '2026-12-09',
+              next: 'accept',
+              concluded: false,
               eventTitle: 'ZurichJS Meetup December',
               eventDateLabel: '9th December 2026',
               prize: 'Mechanical keyboard',
@@ -566,13 +570,17 @@ test.describe('the sponsorship page (/partners/account)', () => {
       }),
     );
     await page.goto(ACCOUNT);
-    const offer = page.locator('#raffle-r-1');
+    const offer = page
+      .getByRole('listitem')
+      .filter({ has: page.locator('#raffle-r-1') })
+      .last();
     await expect(offer.getByRole('link', { name: 'raffle terms' })).toHaveAttribute('href', terms.url);
     await expect(offer.getByText('(version 2026-12-01)')).toBeVisible();
     await expect(offer.getByRole('button', { name: 'Accept the offer' })).toBeDisabled();
     expect(await axe(page)).toEqual([]);
     // The button in the offer email.
     await page.goto(`${ACCOUNT}?raffle=r-1`);
+    await expect(page.locator('#raffle-r-1')).toBeFocused();
     await expect(offer).toBeInViewport();
   });
 
@@ -586,7 +594,7 @@ test.describe('the sponsorship page (/partners/account)', () => {
         : route.fulfill({ json: { ok: true, meetups: [{ id: 'upcoming', title: 'Mock meetup', date: '2026-12-12' }] } }),
     );
     await page.goto(ACCOUNT);
-    const panel = page.getByRole('region', { name: 'Raffle add-ons' });
+    const panel = page.getByRole('region', { name: 'Meetups and raffles' });
     await panel.getByRole('button', { name: 'Propose a raffle' }).click();
     await panel.getByLabel('Prize', { exact: true }).fill('Keyboard');
     await expect(panel.getByRole('button', { name: 'Send the proposal' })).toBeDisabled();
@@ -982,9 +990,8 @@ test.describe('the status on the sponsorship page', () => {
     expect(reads).toBe(0);
     await page.goto('about:blank');
     await open(page, withLogo({}, { rafflesShown: true }));
-    await expect(page.getByRole('region', { name: 'Raffle add-ons' }).getByRole('button', { name: 'Propose a raffle' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Meetups and raffles' }).getByRole('button', { name: 'Propose a raffle' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Meetups and raffles' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Raffle: Keyboard' })).toBeVisible();
     expect(reads).toBe(1);
     expect(await axe(page)).toEqual([]);
     // Not before the sponsorship has started.
@@ -1165,7 +1172,7 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
             budget: 'CHF 400.00',
             fulfilment: b.fulfilment,
             stage: draft ? 'draft' : 'offered',
-            stageLabel: draft ? 'Draft' : 'Offered, waiting for you',
+            stageLabel: draft ? 'Draft' : 'Offered, waiting for the sponsor',
             funding: 'unpaid',
             fundingLabel: 'Not paid',
             added: { amountChf: b.amountChf, feeChoice: b.feeChoice },
@@ -1197,7 +1204,10 @@ test.describe('the board’s sponsors (/admin/sponsors)', () => {
     await page.route('**/api/membership/admin/raffles/raffle-1', (r) => {
       const b = r.request().postDataJSON() as Record<string, unknown>;
       sent.push(b);
-      Object.assign(raffles[0]!, b.action === 'discard' ? { stage: 'discarded', stageLabel: 'Draft discarded' } : { stage: 'offered', stageLabel: 'Offered, waiting for you' });
+      Object.assign(
+        raffles[0]!,
+        b.action === 'discard' ? { stage: 'discarded', stageLabel: 'Draft discarded' } : { stage: 'offered', stageLabel: 'Offered, waiting for the sponsor' },
+      );
       return r.fulfill({ json: { ok: true, raffle: raffles[0], ...(b.action === 'offer' ? { email } : {}) } });
     });
     await page.goto(ADMIN + '?id=' + BOLT.id);

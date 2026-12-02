@@ -75,6 +75,18 @@ export const buttonClass = ({ variant = 'primary', inverse = false, iconOnly = f
     extra,
   );
 
+/** A link with words and a round arrow (ArrowLink): the arrow is the round icon button, and answers to the whole link. */
+export const arrowLink = {
+  link: 'group/arrow inline-flex w-fit items-center gap-3 rounded-pill text-body font-bold whitespace-nowrap text-black no-underline',
+  disc: buttonClass({ variant: 'secondary', iconOnly: true }, 'flex-none group-hover/arrow:bg-black group-hover/arrow:text-white group-hover/arrow:border-black'),
+};
+
+/** The words that open a Disclosure: 44px, with the chevron after them. */
+export const disclosureSummaryClass = 'flex min-h-chip w-fit cursor-pointer list-none items-center gap-2 rounded-tag text-compact font-bold text-black';
+
+/** Items of a list with a line between them, where each item has parts of its own and space alone does not say where one ends (owner, 1st December 2026). */
+export const dividedListClass = 'm-0 flex list-none flex-col divide-y divide-grey-frame p-0 *:py-8 *:first:pt-0 *:last:pb-0';
+
 /* ------------------------------------------------------------------------------------------------ Tags */
 
 /** A label you read, never press: 6px corners, not a pill (owner, 12th November 2026). */

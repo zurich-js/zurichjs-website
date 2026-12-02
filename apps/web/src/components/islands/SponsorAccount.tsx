@@ -18,6 +18,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { Loading } from '@zurichjs/design/islands/Loading';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, FileField, SelectField, TextArea, TextField, isEmail } from '@zurichjs/design/islands/Field';
+import { Disclosure } from '@zurichjs/design/islands/Disclosure';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
@@ -33,15 +34,15 @@ import type { SponsorView } from '../../server/sponsor.ts';
 import { TextButton, optional, useFocusFirstError, useFocusWhen } from './forms/shared.tsx';
 import { AccountStatus } from './sponsor-account/AccountStatus.tsx';
 import { AddPerson } from './sponsor-account/AddPerson.tsx';
-import { CoveredMeetups } from './sponsor-account/CoveredMeetups.tsx';
+import { Meetups } from './sponsor-account/Meetups.tsx';
 import { Offer } from './sponsor-account/Offer.tsx';
 import { Overview } from './sponsor-account/Overview.tsx';
 import { EarlierInvoices } from './sponsor-account/CardAndInvoices.tsx';
 import { Payments } from './sponsor-account/Payments.tsx';
-import { Raffles } from './sponsor-account/Raffles.tsx';
+import { useRaffles, waitsForSponsor } from './sponsor-account/raffles.ts';
 import { SetupSteps } from './sponsor-account/SetupSteps.tsx';
 import { AccountPage, Group, type Account } from './sponsor-account/layout.tsx';
-import { Actions, Mail, ResultNotice, Rows, body, call, hint, inlineLink, useResult, type Fail, type Message } from './sponsor-account/shared.tsx';
+import { Actions, FileName, Mail, ResultNotice, Rows, body, call, hint, inlineLink, useResult, type Fail, type Message } from './sponsor-account/shared.tsx';
 import { SECTION, accountStatus, canAddCard, canChange, paidByLink, planName, running, setupSteps, type SectionKey, type Step } from './sponsor-account/status.ts';
 import type { AgreementView, Ctx, Link, Me } from './sponsor-account/types.ts';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
@@ -111,14 +112,13 @@ function useErrors() {
 function Benefits({ summary, items }: { summary: string; items: string[] }) {
   if (!items.length) return null;
   return (
-    <details>
-      <summary class="cursor-pointer py-2.5 text-compact font-bold">{summary}</summary>
-      <ul class="m-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-compact text-ink-2">
+    <Disclosure label={summary}>
+      <ul class="m-0 flex list-disc flex-col gap-1 pl-5 text-compact text-ink-2">
         {items.map((b) => (
           <li key={b}>{b}</li>
         ))}
       </ul>
-    </details>
+    </Disclosure>
   );
 }
 
@@ -271,7 +271,7 @@ function Signature({
       </div>
       {sig.base === 'confirm' && (
         <div class="flex min-h-chip items-center">
-          <TextButton onClick={() => sig.setOther(false)}>Confirm as {who} instead</TextButton>
+          <TextButton onClick={() => sig.setOther(false)}>Confirm instead</TextButton>
         </div>
       )}
     </fieldset>
@@ -282,6 +282,18 @@ function Signature({
 const signedLabel = (sig: Signer, full: string, confirm: string) => (sig.mode === 'full' ? full : confirm);
 
 /* ------------------------------------------------------------------ the page */
+
+/** The sign-in link keeps the query but not the fragment, so a raffle link (`#raffle-<id>`) goes on as `?raffle=<id>`. */
+function searchToReturnTo(): string {
+  const id = /^#raffle-(.+)$/.exec(location.hash)?.[1];
+  const params = new URLSearchParams(location.search);
+  try {
+    if (id) params.set('raffle', decodeURIComponent(id));
+  } catch {
+    // A broken link opens the page itself.
+  }
+  return params.size ? `?${params}` : '';
+}
 
 export default function SponsorAccount({ contactEmail }: { contactEmail: string }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
@@ -371,7 +383,7 @@ export default function SponsorAccount({ contactEmail }: { contactEmail: string 
     const res = await fetch('/api/auth/sign-in/magic-link', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: address, callbackURL: `/partners/account${location.search}`, errorCallbackURL: '/partners/account?link=invalid' }),
+      body: JSON.stringify({ email: address, callbackURL: `/partners/account${searchToReturnTo()}`, errorCallbackURL: '/partners/account?link=invalid' }),
     }).catch(() => null);
     setBusy(false);
     if (res?.ok) return setView({ kind: 'sent', email: address });
@@ -422,7 +434,7 @@ export default function SponsorAccount({ contactEmail }: { contactEmail: string 
           </StatusBanner>
         }
       >
-        <CoveredMeetups contactEmail={contactEmail} onSignedOut={signedOut} />
+        <Meetups id="h-covered" title="Meetups you sponsor" raffles={null} contactEmail={contactEmail} onSignedOut={signedOut} />
       </AccountPage>
     );
 
@@ -644,6 +656,8 @@ function Sponsorship({
   const status = accountStatus({ me, s, cancelled, review, again, today: zurichToday() });
   const pending = s.status === 'pending';
   const raffles = me.rafflesShown === true && !pending;
+  const raffleLoad = useRaffles(raffles, onSignedOut);
+  const raffleWaits = raffleLoad.data?.raffles.some(waitsForSponsor);
   const canEnd = recurring && (running(s) || s.status === 'ending') && review?.kind !== 'end';
 
   const meetupsTitle = raffles ? 'Meetups and raffles' : 'Meetups';
@@ -655,7 +669,7 @@ function Sponsorship({
     (pending || (s.status === 'ended' && again)) && item('setup', pending ? 'Set up' : 'Sponsor again'),
     item('overview', 'Overview'),
     !pending && item('payments', 'Payments'),
-    item('meetups', meetupsTitle),
+    raffleWaits ? { id: SECTION.meetups, label: meetupsTitle, word: 'To do', tone: 'black' as const } : item('meetups', meetupsTitle),
     s.status !== 'ended' && item('logo', 'Logo', me.logos?.length ? undefined : 'Missing'),
     s.status !== 'ended' && item('person', 'Add a person'),
     item('documents', 'Documents'),
@@ -723,14 +737,7 @@ function Sponsorship({
           {s.status !== 'ended' && <DetailsSection ctx={ctx} s={s} />}
         </Payments>
       )}
-      {raffles ? (
-        <Group id={SECTION.meetups} title={meetupsTitle}>
-          <CoveredMeetups as="h3" raffles contactEmail={contactEmail} onSignedOut={onSignedOut} />
-          <Raffles contactEmail={contactEmail} onSignedOut={onSignedOut} />
-        </Group>
-      ) : (
-        <CoveredMeetups id={SECTION.meetups} title={meetupsTitle} contactEmail={contactEmail} onSignedOut={onSignedOut} />
-      )}
+      <Meetups id={SECTION.meetups} title={meetupsTitle} raffles={raffles ? raffleLoad : null} contactEmail={contactEmail} onSignedOut={onSignedOut} />
       {s.status !== 'ended' && <LogoSection ctx={ctx} s={s} />}
       {s.status !== 'ended' && <AddPerson ctx={ctx} />}
       <Documents ctx={ctx} />
@@ -869,7 +876,7 @@ function ChangePlan({
       )}
       <ChipGroup<Tier> label="Tier" value={tier} onChange={setTier} options={TIERS.map((t) => ({ value: t.key, label: `${t.name}, ${feeLabel(t.key, cycle)}` }))} />
       <ChipGroup<Cycle> label="How often you pay" value={cycle} onChange={setCycle} options={RECURRING.map((c) => ({ value: c, label: CYCLE_CHOICE[c] }))} />
-      <Benefits summary={`What ${tierInfo(tier).name} includes`} items={benefitsOf(tier)} />
+      <Benefits summary="What is included" items={benefitsOf(tier)} />
       <div aria-live="polite" class="flex flex-col gap-3">
         {!unchanged && quote?.plan ? (
           <>
@@ -977,7 +984,7 @@ function EndForm({ ctx, s, onDone, onCancel, focus }: { ctx: Ctx; s: SponsorView
       <ResultNotice result={result} />
       <Actions>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Ending…' : signedLabel(sig, 'Sign and end the sponsorship', 'End the sponsorship')}
+          {busy ? 'Ending…' : signedLabel(sig, 'Sign and end', 'End the sponsorship')}
         </Button>
         <Button variant="secondary" onClick={onCancel}>
           Cancel
@@ -1075,7 +1082,7 @@ function AddCard({ ctx, s, cancelled, onCancel }: { ctx: Ctx; s: SponsorView; ca
       <ResultNotice result={result} />
       <Actions>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Opening Stripe…' : signedLabel(sig, 'Sign and go to the card page', 'Go to the card page')}
+          {busy ? 'Opening Stripe…' : signedLabel(sig, 'Sign and continue', 'Go to the card page')}
         </Button>
         <Button variant="secondary" onClick={onCancel}>
           Cancel
@@ -1262,7 +1269,7 @@ function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: Sponsor
                 ) : (
                   <p class={note}>{noMeetups}</p>
                 ))}
-              <Benefits summary={`What ${tierInfo(tier).name} includes`} items={benefitsOf(tier)} />
+              <Benefits summary="What is included" items={benefitsOf(tier)} />
             </fieldset>
           )}
 
@@ -1293,7 +1300,7 @@ function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: Sponsor
           <ResultNotice result={result} />
           <Actions>
             <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? 'Opening Stripe…' : sig.mode === 'contract' ? 'Continue to payment' : signedLabel(sig, 'Sign and continue to payment', 'Confirm and continue to payment')}
+              {busy ? 'Opening Stripe…' : sig.mode === 'contract' ? 'Continue to payment' : signedLabel(sig, 'Sign and continue', 'Confirm and continue')}
             </Button>
             {onCancel && (
               <Button variant="secondary" onClick={onCancel}>
@@ -1320,7 +1327,7 @@ function DetailsSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
   const focusError = useFocusFirstError(formRef);
   const local: Record<string, string> = { companyName: details.companyName.trim() ? '' : 'Add the company name.' };
   const errorOf = (k: string) => errs.errorOf(local, k);
-  const none = <span class="font-normal text-grey-text">Not given</span>;
+  const none = <span class="text-grey-text">Not given</span>;
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -1380,6 +1387,7 @@ function DetailsSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
         <>
           <div class={cardClass('outline', 'lg')}>
             <Rows
+              quiet
               rows={[
                 ['Company name', s.companyName],
                 ['Legal name', s.legalName || none],
@@ -1480,7 +1488,7 @@ function LogoSection({ ctx, s }: { ctx: Ctx; s: SponsorView }) {
               />
             </div>
             <figcaption class="flex min-w-0 flex-col gap-1 text-compact">
-              <span class="font-bold break-all">{latest.filename}</span>
+              <FileName name={latest.filename} />
               <span class="break-words text-grey-text">
                 Uploaded on {shortDate(zurichDay(latest.uploadedAt))}
                 {latest.uploadedBy === 'board' && ' by ZurichJS'}
@@ -1524,21 +1532,19 @@ function Documents({ ctx }: { ctx: Ctx }) {
           {contracts.map((d) => (
             <li key={d.id} class={cardClass('outline', 'md', 'md:flex-row md:items-center md:justify-between')}>
               <span class="flex min-w-0 flex-col gap-0.5">
-                <span class="text-body font-bold break-all">{d.filename}</span>
+                <FileName name={d.filename} />
                 <span class="text-compact text-grey-text">{d.signedOn ? `Contract signed on ${longDate(d.signedOn)}` : 'Signed contract'}</span>
               </span>
-              <Actions>
-                <Button href={`/api/sponsorship/contracts/${encodeURIComponent(d.id)}`} variant="secondary">
-                  Download contract
-                </Button>
-              </Actions>
+              <Button href={`/api/sponsorship/contracts/${encodeURIComponent(d.id)}`} variant="secondary" class="flex-none">
+                Download
+                <span class="sr-only"> contract {d.filename}</span>
+              </Button>
             </li>
           ))}
         </ul>
       )}
       {agreements.length > 0 && (
-        <details>
-          <summary class="cursor-pointer py-2.5 text-compact font-bold">Signed agreements ({agreements.length})</summary>
+        <Disclosure label={`Signed agreements (${agreements.length})`}>
           <ul aria-label="Signed agreements" class="m-0 flex list-none flex-col gap-3 p-0">
             {agreements.map((a) => (
               <li key={a.id} class={cardClass('outline', 'sm')}>
@@ -1552,7 +1558,7 @@ function Documents({ ctx }: { ctx: Ctx }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
       {!agreements.length && !contracts.length && <p class={hint}>Each time someone signs the sponsorship agreement for your company, it is listed here.</p>}
       <p class={hint}>

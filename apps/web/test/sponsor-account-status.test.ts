@@ -190,6 +190,8 @@ const CASES: [string, Over, Partial<AccountStatus>][] = [
     { s: { cycle: 'once', meetups, hasSubscription: false } },
     { tone: 'good', text: 'You sponsor 2 meetups, the last on 13th January 2027. There is nothing to do.', action: null },
   ],
+  // Raffles load on their own and can wait for them, so the status does not say there is nothing to do.
+  ['active', { me: { rafflesShown: true } }, { tone: 'good', text: 'Paid through 1st November 2027.', action: null }],
   ['active', { s: { ...manual, cycle: 'once', meetups: meetups.slice(0, 1) } }, { text: 'You sponsor December meetup on 10th December 2026. There is nothing to do.' }],
 ];
 

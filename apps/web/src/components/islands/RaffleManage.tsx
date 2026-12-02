@@ -14,6 +14,7 @@ interface EntryView {
   name: string;
   email: string;
   claimCode: string;
+  answers: { question: string; answer: string }[];
   verified: boolean;
   prize: string;
   eventTitle: string;
@@ -25,6 +26,7 @@ interface EntryView {
     purpose: string;
     sponsorPrivacyUrl: string;
     noticeUrl: string | null;
+    answers: boolean;
     given: boolean;
     counts: boolean;
     canGive: boolean;
@@ -33,6 +35,8 @@ interface EntryView {
 type Load = { kind: 'loading' } | { kind: 'invalid'; message: string } | { kind: 'ready'; entry: EntryView };
 
 const body = 'm-0 text-body text-ink-2 text-pretty';
+/** What the sharing box covers: the answers too when the raffle asked questions. */
+const shared = (answers: boolean) => (answers ? 'name, email and answers' : 'name and email');
 
 export default function RaffleManage({ contactEmail }: { contactEmail: string }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
@@ -102,6 +106,16 @@ export default function RaffleManage({ contactEmail }: { contactEmail: string })
       <p class={body}>
         {e.eventTitle}, {e.eventDateLabel}. You entered as {e.name}.
       </p>
+      {e.answers.length > 0 && (
+        <dl class="m-0 flex flex-col gap-1.5 text-body">
+          {e.answers.map((a) => (
+            <div key={a.question}>
+              <dt class="text-ink-2">{a.question}</dt>
+              <dd class="m-0 break-words">{a.answer}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <div class="flex flex-wrap items-center gap-3">
         <span class="text-body">Your claim code</span>
         <Tag tone="black" size="md">
@@ -136,8 +150,8 @@ export default function RaffleManage({ contactEmail }: { contactEmail: string })
           {s.given ? (
             <>
               <p class={body}>
-                You let {s.sponsorName} have your name and email to {s.purpose}. {s.counts ? 'It counts now.' : 'It counts once you confirm your email above.'} Withdrawing stops
-                any later share. Anyone who received your contact gets a request to delete or suppress their copy.
+                You let {s.sponsorName} have your {shared(s.answers)} to {s.purpose}. {s.counts ? 'It counts now.' : 'It counts once you confirm your email above.'} Withdrawing
+                stops any later share. Anyone who received your contact gets a request to delete or suppress their copy.
               </p>
               <div>
                 <Button variant="secondary" disabled={busy} onClick={() => void run('withdraw', 'Done. We no longer share your contact.')}>
@@ -148,7 +162,7 @@ export default function RaffleManage({ contactEmail }: { contactEmail: string })
           ) : s.canGive ? (
             <>
               <p class={body}>
-                Optional: let {s.sponsorName} have your name and email to {s.purpose}. It does not change your entry or the draw.{' '}
+                Optional: let {s.sponsorName} have your {shared(s.answers)} to {s.purpose}. It does not change your entry or the draw.{' '}
                 <a class="font-bold text-black" href={s.sponsorPrivacyUrl} target="_blank" rel="noopener">
                   {s.sponsorName}’s privacy notice
                 </a>
@@ -164,7 +178,7 @@ export default function RaffleManage({ contactEmail }: { contactEmail: string })
               </p>
               <div>
                 <Button variant="secondary" disabled={busy} onClick={() => void run('share', `Thank you. ${s.sponsorName} may get your contact.`)}>
-                  Share my name and email
+                  Share my {shared(s.answers)}
                 </Button>
               </div>
             </>

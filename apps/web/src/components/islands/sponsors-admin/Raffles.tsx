@@ -18,6 +18,7 @@ import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
 import { AddRaffle, OfferEmailNote, RAFFLES, RaffleAmount, emailedLabel, useRafflePreview, type AddBlocks } from './RaffleForm.tsx';
+import { RaffleEntryPage } from './RaffleEntryPage.tsx';
 import { RaffleSharing } from './RaffleSharing.tsx';
 import { BASE, Block, CopyLink, Notice, inputChecked, inputValue } from './shared.tsx';
 
@@ -489,7 +490,9 @@ function RaffleCard({
                 hint={`Zurich time, by the end of ${r.eventDateLabel}.`}
                 onInput={(e) => setF({ ...f, closesAt: inputValue(e) })}
               />
-              {r.sharing?.gateOpen ? (
+              {r.sharing?.gateOpen && r.entryPage?.plannedSharePurpose && r.entryPage.sponsorPrivacyUrl ? (
+                <p class="m-0 text-compact">Entrants get the optional box from the entry page: “… to {r.entryPage.plannedSharePurpose}”, with the sponsor’s privacy notice.</p>
+              ) : r.sharing?.gateOpen ? (
                 <>
                   {field(
                     'sharePurpose',
@@ -502,7 +505,7 @@ function RaffleCard({
                 <p class="m-0 text-compact text-ink-2">{r.sharing?.reason ?? 'Sharing with the sponsor is off.'}</p>
               )}
               <p class="m-0 text-compact text-ink-2">
-                Opening freezes the prize, the meetup, the closing time, the entrant rules {rules.open ? rules.version : ''} and any sharing.
+                Opening freezes the prize, the meetup, the closing time, the entrant rules {rules.open ? rules.version : ''}, the entry page and any sharing.
               </p>
             </>
           )}
@@ -541,6 +544,7 @@ function RaffleCard({
       )}
       {error && <Notice kind="error">{error}</Notice>}
       {done && <Notice kind="done">{done}</Notice>}
+      {r.entryPage && s !== 'discarded' && <RaffleEntryPage raffleId={r.id} page={r.entryPage} onSignedOut={onSignedOut} onSaved={onChanged} />}
       {!unoffered && r.sharing && r.entries !== null && <RaffleSharing raffleId={r.id} summary={r.sharing} onSignedOut={onSignedOut} />}
     </article>
   );

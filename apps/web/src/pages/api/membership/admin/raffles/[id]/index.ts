@@ -19,16 +19,21 @@
  *   refund       { decision: 'refund' }      paid → refund being decided
  *   refunded     { amountChf, reference }    the refund was made in Stripe or by bank: recorded
  *   clear_flag   { flag }
+ *   entry_page   { sponsorRole: supported | on_behalf, sponsorPrivacyUrl?, questions?: [{ label, kind, options? }], sharePurpose? }
+ *                the entry page, before entries open (drafts too): how the sponsor is named, their privacy
+ *                notice, up to three optional questions and the planned sharing purpose. Returns `preview`
+ *   preview      → { preview: { view, notes } }: the entry page as entrants would see it now, nothing saved
  *   open         { closesAt (ISO), sharing?: { purpose, privacyUrl } }  ready → entries open, under the approved
  *                entrant rules; with `sharing` (only while the sharing gate is open for this raffle) entrants
- *                get the optional box. All of it is frozen.
+ *                get the optional box. Without `sharing`, the entry page's planned purpose and the sponsor's
+ *                privacy notice are used while the gate is open. All of it, and the entry page, is frozen.
  *   close        open → closed (no more entries)
  *   draw         closed → drawn: one uniform random winner from all entries, once; again returns the same
  *   redraw       { reason }                  another draw without earlier winners (the rules say when)
  *   fulfil       { note }                    drawn → prize delivered
  * The winner is emailed privately; the public page shows the claim code only. Slack gets counts.
  */
-import { BOARD_ONLY_STAGES, RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
+import { BOARD_ONLY_STAGES, RaffleRuleError, parseQuestions, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
 import { quoteFigures, type QuoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../../server/http.ts';
@@ -36,6 +41,7 @@ import {
   requireHost,
   assertEligible,
   closeRafflePaymentLink,
+  entryPreview,
   loadAdminView,
   raffleStore,
   rulesGate,
@@ -81,9 +87,31 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
         return answer(out);
       };
 
-      if (BOARD_ONLY_STAGES.includes(r.stage) && body.action !== 'offer' && body.action !== 'discard') throw new RaffleRuleError('Offer the draft first.');
+      const preview = async (x: Raffle) => entryPreview(x, (await store.get(x.sponsorId))?.companyName ?? 'the sponsor', policy, now);
+      if (BOARD_ONLY_STAGES.includes(r.stage) && !['offer', 'discard', 'entry_page', 'preview'].includes(String(body.action))) throw new RaffleRuleError('Offer the draft first.');
       if ((body.action === 'ready' || body.action === 'resume') && r.flags.length) throw new RaffleRuleError('Resolve the outstanding raffle review before continuing.');
       switch (body.action) {
+        case 'preview':
+          return json(200, { ok: true, preview: await preview(r) });
+        case 'entry_page': {
+          const role = body.sponsorRole;
+          if (role !== 'supported' && role !== 'on_behalf') return fail(400, 'Choose how the sponsor is named.', { field: 'sponsorRole' });
+          const url = typeof body.sponsorPrivacyUrl === 'string' ? body.sponsorPrivacyUrl.trim() : '';
+          if (url && (!approvedHttps(url) || url.length > 500)) return fail(400, 'Give the sponsor’s privacy notice as an https address.', { field: 'sponsorPrivacyUrl' });
+          const questions = parseQuestions(body.questions);
+          if (!questions.ok) return fail(400, questions.error, { field: questions.field });
+          const purpose = text(body.sharePurpose, 301);
+          if (purpose && (purpose.length < 10 || purpose.length > 300))
+            return fail(400, 'Say in 10 to 300 characters what the sponsor will use the contacts for.', { field: 'sharePurpose' });
+          const out = await raffles.setEntryPage(r.id, {
+            sponsorRole: role,
+            sponsorPrivacyUrl: url || null,
+            questions: questions.value,
+            plannedSharePurpose: purpose || null,
+            actor: BOARD,
+          });
+          return answer(out, { preview: await preview(out) });
+        }
         case 'reconcile': {
           for (const p of await fees.payments(r.sponsorId))
             if (p.subject === 'raffle' && p.subjectId === r.id && p.feeMinor === null) await reconcileFee(p, fees, lifecycle.stripe);
@@ -192,6 +220,10 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           if (!closes || Number.isNaN(closes.getTime()) || closes <= now) return fail(400, 'Choose when entries close, in the future.', { field: 'closesAt' });
           if (closes.toISOString().slice(0, 10) > r.eventDate) return fail(400, 'Entries must close by the end of the meetup day.', { field: 'closesAt' });
           let sharing: { purpose: string; privacyUrl: string; version: string; noticeUrl: string } | null = null;
+          // The entry page's plan applies while the gate is open; a raffle never opens with a box it cannot honour.
+          const planned = sharingGate(policy, r);
+          if (!body.sharing && r.plannedSharePurpose && r.sponsorPrivacyUrl && planned.open)
+            sharing = { purpose: r.plannedSharePurpose, privacyUrl: r.sponsorPrivacyUrl, version: planned.version, noticeUrl: planned.noticeUrl };
           if (body.sharing && typeof body.sharing === 'object') {
             const share = sharingGate(policy, r);
             if (!share.open) throw new RaffleRuleError(share.reason, 'gate');

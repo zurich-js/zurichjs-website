@@ -4,10 +4,11 @@
  *   POST { token, action: 'confirm' } → 200 { ok, entry } (the email is verified by its owner's click)
  *   POST { token, action: 'share' }    → 200 { ok, entry } (lets the sponsor have the contact; the link proves the address)
  *   POST { token, action: 'withdraw' } → 200 { ok, entry } (stops any later share; works without an account, any time)
- * `entry.sharing` says whether this raffle shares, with whom and why, and the entrant's current choice.
+ * `entry.answers` lists the entrant's answers to the optional questions. `entry.sharing` says whether this raffle shares, with whom and why, and the entrant's current choice.
  * Opening the page only views; the address is verified only when its owner clicks Confirm, so a mail
  * scanner that opens links cannot confirm it.
  */
+import { answerLines } from '@zurichjs/raffle';
 import type { APIRoute } from 'astro';
 import { longDate } from '../../../server/dates.ts';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../server/http.ts';
@@ -44,6 +45,8 @@ export const handleManage = (request: Request, deps: RaffleRouteDeps = {}) =>
           name: entry.name,
           email: entry.email,
           claimCode: entry.claimCode,
+          /** What the entrant answered to the optional questions, so they can see what we keep. */
+          answers: answerLines(r.questions, entry.answers),
           verified: !!entry.emailVerifiedAt,
           prize: r.prize,
           eventTitle: r.eventTitle,
@@ -58,6 +61,8 @@ export const handleManage = (request: Request, deps: RaffleRouteDeps = {}) =>
                   purpose: r.sharePurpose,
                   sponsorPrivacyUrl: r.sharePrivacyUrl,
                   noticeUrl: gate.open ? gate.noticeUrl : null,
+                  /** The raffle asks questions: the box covers the answers too. */
+                  answers: r.questions.length > 0,
                   given: !!consent,
                   counts: !!consent?.verifiedAt,
                   canGive: gate.open,

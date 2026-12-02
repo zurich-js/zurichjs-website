@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-12-02
+
+- **Update**: the board sets a raffle's entry page in `/admin/sponsors` before entries open: "Raffle supported by" or "Run by ZurichJS on behalf of" the sponsor, the sponsor's privacy notice, up to three optional questions and the planned sharing purpose, and previews the page without sending anything. Opening freezes it. Answers are optional, never read by the draw, erased with the entry, and reach the sponsor only in a release that includes them, from entrants who ticked the box (owner, 2nd December 2026; [Raffle add-ons](/domains/sponsorship/raffles.md), "The entry page"). Sharing stays off until the owner approves the raffle notice and recipient policy.
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").

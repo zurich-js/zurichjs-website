@@ -26,7 +26,23 @@ import type { ContentsItem } from '@zurichjs/design/islands/Contents';
 import { buttonClass, cardClass, cx, noticeClass, statusButton } from '@zurichjs/design/recipes';
 import { setSignedIn } from '@zurichjs/design/session';
 import { SPONSORSHIP_TIERS } from '@zurichjs/content/partners';
-import { AGREEMENT, CYCLES, RECURRING, TIERS, changeTiming, feeLabel, isCycle, isTier, renewalReference, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
+import {
+  AGREEMENT,
+  CYCLES,
+  RECURRING,
+  TIERS,
+  FEE_COVERED,
+  changeTiming,
+  chf,
+  feeLabel,
+  isCycle,
+  isTier,
+  renewalReference,
+  splitTotal,
+  tierInfo,
+  type Cycle,
+  type Tier,
+} from '@zurichjs/sponsorship';
 import { zurichDay } from '@zurichjs/events';
 import { longDate, shortDate, shortDateTime, zurichDay as zurichToday } from '../../server/dates.ts';
 import type { SponsorView } from '../../server/sponsor.ts';
@@ -700,7 +716,7 @@ function Sponsorship({
       )}
       {pending && (
         <StartForm ctx={ctx} s={s}>
-          {me.offer && <Offer offer={me.offer} contactEmail={contactEmail} />}
+          {me.offer && <Offer offer={me.offer} split={s.cycle === 'once' ? splitTotal(s, s.meetups.length) : null} contactEmail={contactEmail} />}
         </StartForm>
       )}
       {s.status === 'ended' && again && <StartForm ctx={ctx} s={s} focus onCancel={() => setAgain(false)} />}
@@ -1134,6 +1150,7 @@ function DetailFields({ value, onChange, errorOf }: { value: Details; onChange: 
 function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: SponsorView | null; focus?: boolean; onCancel?: () => void; children?: ComponentChildren }) {
   const pendingNow = s?.status === 'pending';
   const bundle = pendingNow && s.source !== 'self_serve' && s.cycle === 'once';
+  const split = bundle ? splitTotal(s, s.meetups.length) : null;
   const [details, setDetails] = useState<Details>(detailsOf(s));
   const [tier, setTier] = useState<Tier>(s?.tier ?? 'friend');
   const [cycle, setCycle] = useState<Cycle>(s?.cycle ?? 'yearly');
@@ -1275,6 +1292,11 @@ function StartForm({ ctx, s, focus, onCancel, children }: { ctx: Ctx; s: Sponsor
 
           <fieldset class={fieldset}>
             <legend class={legend}>{step('pay')}</legend>
+            {split && (
+              <p class={body}>
+                Price {chf(split.net)}. Payment processing fee {chf(split.fee)}. <strong>Total {chf(split.total)}.</strong> {FEE_COVERED}
+              </p>
+            )}
             <p class={body}>You pay by card on the secure page of our payment provider Stripe.</p>
             {feeOffer && (
               <Checkbox

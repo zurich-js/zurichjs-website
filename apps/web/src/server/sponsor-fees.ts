@@ -30,6 +30,8 @@ export const tariffView = (t: Tariff) => ({
   version: t.version,
   rateLabel: ppmLabel(t.ratePpm),
   fixedLabel: chfMinor(t.fixedMinor),
+  ratePpm: t.ratePpm,
+  fixedMinor: t.fixedMinor,
   note: t.note,
   enteredAt: t.enteredAt,
 });

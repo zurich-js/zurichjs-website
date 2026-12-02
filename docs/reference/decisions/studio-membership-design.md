@@ -254,6 +254,11 @@ None.
 - A raffle offer emails the sponsor. Before, an offer the board added only showed on the sponsor's page.
 - The raffle terms say the sponsor or ZurichJS proposes a prize (version 2026-12-01).
 
+## Stripe's fee inside a one-time price (owner, 1st December 2026)
+
+- In "Meetups and price" the board sets what it wants to receive, and the sponsor can pay Stripe's fee inside the price. Both are told the price, the fee and the total.
+- The price stays the only number anything charges: payments, offers and the webhook are unchanged. Earlier tries to add a separate fee line to the payment did not pass review. Stripe therefore shows the total as one line.
+
 ## Sponsors ask the board for people (owner, 1st December 2026)
 
 - The sponsor's page does not list people. A sponsor asks for a person, and the board adds them in the admin area. This replaces the colleagues a sponsor managed itself ("Self-serve sponsorships", 18th November 2026).

@@ -12,7 +12,21 @@ import { Heading } from '@zurichjs/design/islands/Heading';
 import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import { Tag } from '@zurichjs/design/islands/Tag';
 import { cardClass } from '@zurichjs/design/recipes';
-import { RECURRING, TIERS, chf, cycleInfo, tierInfo, type EndedReason, type LogoVariant, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
+import {
+  RECURRING,
+  TIERS,
+  chf,
+  cycleInfo,
+  splitLabel,
+  splitPerMeetup,
+  splitTotal,
+  tierInfo,
+  type EndedReason,
+  type LogoVariant,
+  type SponsorEvent,
+  type Status,
+  type Tier,
+} from '@zurichjs/sponsorship';
 import { lastDay, longDate, shortDateTime } from '../../../server/dates.ts';
 import type { PartnerView } from '../../../server/partner-admin.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
@@ -397,8 +411,16 @@ function ActionNeeded({
 
 function Summary({ d, partner }: { d: Detail; partner: SitePartner['partner'] }) {
   const s = d.sponsor;
+  const each = splitPerMeetup(s);
+  const total = splitTotal(s, s.meetups.length);
   const rows: [string, ComponentChildren][] = [
-    ['Plan', `${s.tierName}, ${s.feeLabel}`],
+    ['Plan', `${s.tierName}, ${each ? 'one-time' : s.feeLabel}`],
+    ...(each && total
+      ? ([
+          ['Price', `${chf(each.total)} per meetup: ${splitLabel(each)}`],
+          ['Total', `${chf(total.total)} for ${s.meetups.length > 1 ? `${s.meetups.length} meetups` : 'one meetup'}`],
+        ] as [string, ComponentChildren][])
+      : []),
     ['Payment', s.paymentLabel],
   ];
   if (s.status === 'ending' && s.lastDay) rows.push(['Last day', longDate(s.lastDay)]);
@@ -846,6 +868,7 @@ const FIELD_LABEL: Record<string, string> = {
   paidUntil: 'paid through',
   startedAt: 'start date',
   pricePerMeetup: 'price per meetup',
+  netPerMeetup: 'what ZurichJS receives per meetup',
 };
 /** Bookkeeping the history leaves out. */
 const INTERNAL_FIELDS = new Set(['stripeCustomerId', 'stripeSubscriptionId', 'checkoutSessionId', 'paymentLinkId', 'paymentLinkUrl', 'endRequestedAt', 'endsAt', 'updatedAt']);

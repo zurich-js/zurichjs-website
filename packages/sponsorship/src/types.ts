@@ -68,6 +68,8 @@ export interface Sponsor {
   paidUntil: string | null;
   /** One-time sponsorships: a custom price per meetup (CHF) the board agreed; null = the list price. */
   pricePerMeetup: number | null;
+  /** One-time sponsorships: what the board wants to receive per meetup (CHF) when the price covers Stripe's fee; null = ZurichJS absorbs the fee. Never charged. */
+  netPerMeetup: number | null;
   /** The `id` of the partner record (Sanity, or packages/content/src/partners.ts) that gives them their logo on the site. */
   partnerId: string | null;
   stripeCustomerId: string | null;
@@ -106,7 +108,8 @@ export type NewSponsor = Pick<
   | 'paidUntil'
   | 'pricePerMeetup'
   | 'notes'
->;
+> &
+  Partial<Pick<Sponsor, 'netPerMeetup'>>;
 
 /** Fields that change without a status transition. */
 export type SponsorPatch = Partial<
@@ -123,6 +126,7 @@ export type SponsorPatch = Partial<
     | 'startedAt'
     | 'paidUntil'
     | 'pricePerMeetup'
+    | 'netPerMeetup'
     | 'partnerId'
     | 'notes'
     | 'rafflesEnabled'

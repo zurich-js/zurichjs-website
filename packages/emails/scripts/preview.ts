@@ -135,6 +135,15 @@ const SAMPLES: { [N in TemplateName]: TemplateProps<N>[] } = {
     { ...sponsor, message: 'Great talking to you at the conference. Here is the Builder package we discussed.' },
     { ...once, message: 'As agreed, CHF 500 per meetup for the next three meetups.', contractOnFile: true },
     { ...sponsor, paymentLabel: 'By bank transfer to ZurichJS', message: null, existingPaidThrough: '31st March 2027' },
+    {
+      ...once,
+      feeLabel: 'CHF 1’448 for 2 meetups (CHF 724 each: CHF 700 + CHF 24 payment processing fee)',
+      price: 'CHF 1’448',
+      per: 'for 2 meetups',
+      meetups: once.meetups.slice(0, 2),
+      split: { price: 'CHF 1’400', processingFee: 'CHF 48', total: 'CHF 1’448', note: 'The total covers our payment provider’s fee.' },
+      message: null,
+    },
     { ...sponsor, message: null, access: true, requested: { privacyUrl: 'https://zurichjs.com/policies/privacy-policy#sponsor-contacts' } },
   ],
   'sponsor-agreement': [

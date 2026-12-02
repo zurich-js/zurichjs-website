@@ -17,6 +17,7 @@ const sponsor = {
   cycleLabel: 'Yearly',
   feeLabel: 'CHF 3’000 a year',
   pricePerMeetup: null,
+  netPerMeetup: null,
   meetups: [],
   paymentMode: 'card',
   paymentLabel: 'By card',

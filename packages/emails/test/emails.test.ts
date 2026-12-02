@@ -295,6 +295,18 @@ describe('sponsor emails', () => {
     expect(bundle.text).toContain('Your signed contract is on file.');
   });
 
+  it('says what the price is and that it covers the payment fee, in HTML and text', () => {
+    const split = { price: 'CHF 700', processingFee: 'CHF 24', total: 'CHF 724', note: 'The total covers our payment provider’s fee.' };
+    const once = { ...sponsor, price: 'CHF 724', per: 'for one meetup', meetups: ['December, 9th December 2026'], message: null };
+    for (const e of [renderEmail('sponsor-invite', { ...once, split }), renderEmail('sponsor-invite', { ...once, split, access: true })]) {
+      expect(e.text).toContain('Price: CHF 700\nPayment processing fee: CHF 24\nTotal: CHF 724');
+      expect(e.text).toContain(split.note);
+      for (const said of ['Payment processing fee', 'CHF 700', 'CHF 24', 'CHF 724', split.note]) expect(e.html).toContain(said);
+    }
+    const plain = renderEmail('sponsor-invite', { ...once, split: null });
+    expect(plain.text + plain.html).not.toMatch(/processing fee|payment provider/);
+  });
+
   it('say that we add colleagues, never that the sponsor does', () => {
     const texts = [
       renderEmail('sponsor-invite', { ...sponsor, message: null }),

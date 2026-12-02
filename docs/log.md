@@ -2,6 +2,7 @@
 
 ## 2026-12-01
 
+- **Update**: the price of a one-time sponsorship can cover Stripe's fee: the board sets what it receives per meetup, and the price, the fee and the total are told to both (owner, 1st December 2026; [Processing fees](/domains/sponsorship/fees.md)).
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").
 - **Correction**: one-time sponsorships and raffles do ask Stripe for an invoice ([Stripe](/systems/stripe.md)).
 - **Update**: the daily check deletes a sponsor's request for a person 90 days after the answer, or 90 days after the sponsorship ended without one; the privacy policy has a Sponsor Contacts section, and the email for a requested person names the company that asked (owner, 1st December 2026; [Sponsorship](/domains/sponsorship/overview.md), "People").

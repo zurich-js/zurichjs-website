@@ -37,8 +37,8 @@ export const STATIC_ROUTES: (SitemapEntry & { title: string; summary: string })[
     path: '/waitlist/conf',
     priority: 0.5,
     changefreq: 'monthly',
-    title: 'Conference waitlist',
-    summary: 'Get an email when ZurichJS Conference tickets, speakers and dates are announced.',
+    title: 'Conference news',
+    summary: 'How to hear about the ZurichJS Conference: dates, tickets and speakers are announced on conf.zurichjs.com.',
   },
   {
     path: '/meetups/javascript-zurich',

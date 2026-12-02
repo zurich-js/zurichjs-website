@@ -3,7 +3,7 @@ type: System
 title: Web app
 description: The Astro 7 site in apps/web, how it renders (static pages, islands, server endpoints, Netlify Functions), its routes, redirects, headers and share images.
 tags: [astro, netlify, frontend, routes]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-12-01T00:00:00Z'
 ---
 
 # Web app
@@ -82,7 +82,13 @@ Every page shares a generated 1200×630 card (`apps/web/src/lib/og.ts`, rendered
 
 ## Other behaviour
 
-- **Analytics:** PostHog, from `NEXT_PUBLIC_POSTHOG_*` or `PUBLIC_POSTHOG_*` (`packages/design/src/analytics.ts`).
+- **Analytics:** PostHog, cookieless and without identifying anyone (owner, 1st December 2026; `apps/web/src/lib/analytics.ts`, `apps/web/src/components/Analytics.astro`).
+  - **Where:** only on the public pages listed in `analytics.ts`, an allow list: a new page is off until it is added. No page with an account, the admin area, a token, a raffle, feedback, a speaker's profile or a field for a person's data (contact, talk proposals, volunteering, partners, donations) loads it. `e2e/analytics.spec.ts` checks the built HTML of every page.
+  - **How:** PostHog's documented cookieless mode (`cookieless_mode: 'always'`) and `person_profiles: 'never'`: no cookies, no browser storage, no profiles, and PostHog drops the IP address before storing an event. It must be switched on in PostHog (Settings, Project, Web analytics, "Enable cookieless tracking"), or PostHog discards the events. Autocapture, session recording, surveys, heatmaps, exceptions, performance and everything PostHog's project settings could switch on are off.
+  - **What is sent:** page views and the named clicks of `packages/design/src/analytics.ts`. Each event is cut to an allow list of properties, and the address is replaced by the page's own path, so a query, a fragment, the referrer, the page title and search words are never sent. The browser's user agent and time zone are sent, because the cookieless count of visitors is made from them on PostHog's servers.
+  - **Who is left out:** nothing is loaded with Do Not Track or Global Privacy Control. What an earlier version stored in the browser (`ph_<key>_posthog`) is removed.
+  - **Configured** with `NEXT_PUBLIC_POSTHOG_*` or `PUBLIC_POSTHOG_*`, on PostHog's EU host. Without a key nothing is loaded.
+- **`/.well-known/security.txt`:** hello@zurichjs.com, expiring a year after the build.
 - **Preview-only modules:** the home page's conference module is a development placeholder, shown with `pnpm dev` or when a build sets `SHOW_PREVIEW_MODULES=true` (only on password-protected deploy previews), never on the public site.
 - **Images:** photos ship as WebP at 480, 960 and 1600 px with `srcset`; CSS is inlined.
 - **Forms** validate in the browser without zod (`@zurichjs/forms/client`) and on the server with zod ([Forms](/domains/forms/overview.md)).

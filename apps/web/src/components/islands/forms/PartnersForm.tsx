@@ -1,6 +1,5 @@
 import { submitForm } from '@zurichjs/forms/client';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { ChipGroup, SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
@@ -89,7 +88,6 @@ export default function PartnersForm({ nextHref, email }: { nextHref: string; em
     setBusy(false);
     // Everything typed stays in the form, so a failed send can simply be retried.
     if (!r.ok) return setServerError(r.error);
-    track('form_submit', { form: 'partners' });
     setSent(true);
   };
 

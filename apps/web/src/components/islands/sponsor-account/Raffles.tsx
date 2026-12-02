@@ -410,18 +410,20 @@ function Propose({ onSignedOut, onCancel, onDone }: { onSignedOut: () => void; o
   );
 }
 
+type SharedRow = { reference: string; name: string; email: string; answers: { question: string; answer: string }[] };
+
 /**
  * Contacts the board released to this person, read on demand. Each read is narrowed to the
  * entrants whose permission still counts, so someone who withdrew is gone from the list.
  */
 function SharedContacts({ raffleId, share, onSignedOut }: { raffleId: string; share: { id: string; expiresAt: string; count: number }; onSignedOut: () => void }) {
-  const [data, setData] = useState<{ purpose: string; rows: { reference: string; name: string; email: string }[]; expiresAt: string } | null>(null);
+  const [data, setData] = useState<{ purpose: string; rows: SharedRow[]; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const load = async () => {
     setBusy(true);
     setError('');
-    const r = await call<{ purpose: string; rows: { reference: string; name: string; email: string }[]; expiresAt: string }>(
+    const r = await call<{ purpose: string; rows: SharedRow[]; expiresAt: string }>(
       `/api/sponsorship/raffles/${encodeURIComponent(raffleId)}/share?s=${encodeURIComponent(share.id)}`,
       undefined,
       onSignedOut,
@@ -451,6 +453,7 @@ function SharedContacts({ raffleId, share, onSignedOut }: { raffleId: string; sh
               {data.rows.map((x) => (
                 <li key={x.reference} class="break-words">
                   {[x.name, x.email].filter(Boolean).join(', ')} (reference {x.reference})
+                  {x.answers.length > 0 && <span class="block text-ink-2">{x.answers.map((a) => `${a.question}: ${a.answer}`).join('; ')}</span>}
                 </li>
               ))}
             </ul>

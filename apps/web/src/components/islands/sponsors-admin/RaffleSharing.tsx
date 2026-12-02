@@ -17,8 +17,9 @@ interface Data {
   gate: { open: true; version: string; retentionDays: number } | { open: false; reason: string };
   offered: boolean;
   purpose: string | null;
+  questions: { id: string; label: string }[];
   counts: { given: number; valid: number; withdrawn: number };
-  preview: { id: string; name: string; email: string }[];
+  preview: { id: string; name: string; email: string; answers: Record<string, string | string[]> }[];
   recipients: { id: string; name: string; email: string }[];
   shares: { id: string; recipient: string; fields: string[]; count: number; createdAt: string; expiresAt: string; revokedAt: string | null }[];
   erasedAt: string | null;
@@ -77,6 +78,17 @@ export function RaffleSharing({ raffleId, summary, onSignedOut }: { raffleId: st
     );
 
   const chosen = data.preview.filter((p) => picked.includes(p.id));
+  /** One row as the sponsor would get it, in the chosen fields. */
+  const cell = (row: Data['preview'][number], f: string) =>
+    f === 'name'
+      ? row.name
+      : f === 'email'
+        ? row.email
+        : data.questions
+            .filter((q) => row.answers[q.id] !== undefined)
+            .map((q) => `${q.label}: ${[row.answers[q.id]].flat().join(', ')}`)
+            .join('; ') || 'no answers';
+  const FIELD_LABEL: Record<string, string> = { name: 'Name', email: 'Email', answers: 'Answers' };
   const who = data.recipients.find((c) => c.id === recipient);
   const preview = JSON.stringify([
     raffleId,
@@ -85,7 +97,7 @@ export function RaffleSharing({ raffleId, summary, onSignedOut }: { raffleId: st
     who && [who.id, who.name, who.email],
     fields,
     Number(days),
-    chosen.map((e) => [e.id, ...fields.map((f) => (f === 'name' ? e.name : e.email))]),
+    chosen.map((e) => [e.id, ...fields.map((f) => (f === 'name' ? e.name : f === 'email' ? e.email : e.answers))]),
   ]);
   const sure = confirmation === preview;
   const erasable = data.erasableFrom && data.erasableFrom <= new Date().toISOString();
@@ -146,10 +158,10 @@ export function RaffleSharing({ raffleId, summary, onSignedOut }: { raffleId: st
             ))}
           </SelectField>
           <div class="flex flex-wrap gap-4">
-            {(['name', 'email'] as const).map((k) => (
+            {(data.questions.length ? ['name', 'email', 'answers'] : ['name', 'email']).map((k) => (
               <Checkbox
                 key={k}
-                label={k === 'name' ? 'Name' : 'Email'}
+                label={FIELD_LABEL[k]}
                 checked={fields.includes(k)}
                 onChange={() => {
                   setConfirmation('');
@@ -171,7 +183,7 @@ export function RaffleSharing({ raffleId, summary, onSignedOut }: { raffleId: st
           {chosen.length > 0 && (
             <ul>
               {chosen.map((row) => (
-                <li key={row.id}>{fields.map((f) => (f === 'name' ? row.name : row.email)).join(', ')}</li>
+                <li key={row.id}>{fields.map((f) => cell(row, f)).join(', ')}</li>
               ))}
             </ul>
           )}

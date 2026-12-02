@@ -164,6 +164,7 @@ describe('sharing raffle contacts', () => {
       purpose: PURPOSE,
       sponsorPrivacyUrl: 'https://acme.example/privacy',
       noticeUrl: 'https://zurichjs.com/raffle-notice',
+      answers: false,
     });
 
     // kim ticks the box, lee does not, max opts in later from their own link.
@@ -199,8 +200,8 @@ describe('sharing raffle contacts', () => {
     ).json()) as Record<string, any>;
     expect(list.raffles[0].shares).toEqual([{ id: shareId, expiresAt: expect.any(String), count: 2 }]);
     expect((await read(shareId)).body.rows).toEqual([
-      { reference: rows[0]!.id, name: 'kim', email: 'kim@example.com' },
-      { reference: rows[1]!.id, name: 'max', email: 'max@example.com' },
+      { reference: rows[0]!.id, name: 'kim', email: 'kim@example.com', answers: [] },
+      { reference: rows[1]!.id, name: 'max', email: 'max@example.com', answers: [] },
     ]);
     expect((await read(shareId, ana, { ...policy, raffleSharing: { ...approved, noticeUrl: 'https://example.test/new' } })).status).toBe(409);
     // Another sharing version, other raffle terms or no retention period pause it too.

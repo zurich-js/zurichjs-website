@@ -1,3 +1,5 @@
+import type { Answers, Question } from './questions.ts';
+
 /**
  * A raffle add-on (docs/domains/sponsorship/raffles.md): an existing sponsor pays for a prize that
  * ZurichJS raffles at one meetup. It is not a tier benefit: it has its own amount, payment, receipt
@@ -89,6 +91,19 @@ export interface Raffle {
   sharePurpose: string | null;
   sharePrivacyUrl: string | null;
   sharingVersion: string | null;
+  /**
+   * The entry page, set by the board before entries open and frozen by opening
+   * (docs/domains/sponsorship/raffles.md, "The entry page"). `supported`: "Raffle supported by";
+   * `on_behalf`: "Run by ZurichJS on behalf of". Either way ZurichJS runs the raffle and keeps the
+   * entries; the sponsor gets contacts only through a release the entrant agreed to.
+   */
+  sponsorRole: SponsorRole;
+  /** The sponsor's own privacy notice, linked on the entry page. Optional; needed for sharing. */
+  sponsorPrivacyUrl: string | null;
+  /** Optional questions entrants may answer. Never read by the draw. */
+  questions: Question[];
+  /** The purpose the board plans for sharing, used when entries open with the sharing gate open. */
+  plannedSharePurpose: string | null;
   noticeUrl: string | null;
   retentionDays: number | null;
   eraseAfter: string | null;
@@ -116,7 +131,9 @@ export interface Consent {
   withdrawnAt: string | null;
 }
 
-export type ShareField = 'name' | 'email';
+export type SponsorRole = 'supported' | 'on_behalf';
+
+export type ShareField = 'name' | 'email' | 'answers';
 
 /**
  * A release of entrant contacts to one sponsor contact, for a limited time. `entryIds` is what the
@@ -135,7 +152,7 @@ export interface Share {
 }
 
 /**
- * Someone who entered. Name (or nickname) and email only; the entry counts at once. The email is
+ * Someone who entered: a name (or nickname), an email and any optional answers; the entry counts at once. The email is
  * verified when its owner opens the link we sent and confirms. `claimCode` is how a winner is
  * announced in public, never by name or email.
  */
@@ -145,11 +162,13 @@ export interface Entry {
   name: string;
   email: string;
   claimCode: string;
+  /** Answers to the raffle's optional questions; erased with the entry. */
+  answers: Answers;
   emailVerifiedAt: string | null;
   createdAt: string;
 }
 
-export type NewEntry = Pick<Entry, 'name' | 'email' | 'claimCode'> & { tokenHash: string; mailNonce?: string; noticeDecision?: boolean };
+export type NewEntry = Pick<Entry, 'name' | 'email' | 'claimCode'> & { answers?: Answers; tokenHash: string; mailNonce?: string; noticeDecision?: boolean };
 
 /**
  * One draw, kept forever. `seq` 1 is the draw; a later one is a redraw, which needs a reason. The

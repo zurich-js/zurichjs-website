@@ -74,8 +74,8 @@ async function sharingRules(store: RaffleStore, sponsorId: string, contactId: st
   ).rejects.toThrow(/valid consent/);
   const all = await store.createShare(r.id, { recipientContactId: otherRecipient, fields: ['email'], entryIds: [a.id, c.id], expiresAt: at(60 * 24).toISOString(), actor: board });
   expect((await store.readShare(all.id, sponsorActor, at(20))).rows).toEqual([
-    { id: a.id, name: '', email: 'p0@x.ch' },
-    { id: c.id, name: '', email: 'p2@x.ch' },
+    { id: a.id, name: '', email: 'p0@x.ch', answers: {} },
+    { id: c.id, name: '', email: 'p2@x.ch', answers: {} },
   ]);
   // A withdrawal before access removes the row; withdrawing twice is fine.
   expect(await store.withdrawConsent(a.id, at(30))).toMatchObject({ withdrawnAt: expect.any(String) });

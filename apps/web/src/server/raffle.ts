@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import {
   RaffleRuleError,
   eligibility,
+  entryPageEditable,
   postgresRaffleStore,
   settlement,
   type Draw,
@@ -117,13 +118,55 @@ export function publicRaffleView(r: Raffle, sponsorName: string, winningCodes: s
     closesAt: r.closesAt,
     rulesUrl: r.rulesUrl,
     winningCodes: state === 'drawn' ? winningCodes : [],
-    /** The optional box: who gets the contact, for what, and both privacy notices. Null when this raffle does not share. */
+    /** "Raffle supported by" or "Run by ZurichJS on behalf of". */
+    sponsorRole: r.sponsorRole,
+    /** The sponsor's own privacy notice, when the board gave one. */
+    sponsorPrivacyUrl: r.sponsorPrivacyUrl,
+    /** Optional questions; the draw never reads an answer. */
+    questions: r.questions,
+    /** The optional box: who gets the contact (and the answers, when the raffle asks questions), for what, and both privacy notices. Null when this raffle does not share. */
     sharing:
       r.sharingVersion && r.sharePurpose && r.sharePrivacyUrl && noticeUrl
-        ? { version: r.sharingVersion, purpose: r.sharePurpose, sponsorPrivacyUrl: r.sharePrivacyUrl, noticeUrl }
+        ? { version: r.sharingVersion, purpose: r.sharePurpose, sponsorPrivacyUrl: r.sharePrivacyUrl, noticeUrl, answers: r.questions.length > 0 }
         : null,
   };
 }
+
+/**
+ * The entry page as entrants would see it, for the board before entries open: the current entry page
+ * settings, entries shown as open until the end of the meetup day, and the sharing box as it would
+ * appear if entries opened now. `notes` says what differs from the real page.
+ */
+export function entryPreview(r: Raffle, sponsorName: string, policy: SponsorPolicy, now: Date) {
+  const notes: string[] = [];
+  let sharing: { purpose: string; privacyUrl: string; version: string; noticeUrl: string } | null = null;
+  if (r.openedAt) notes.push('Entries are open: this is the live entry page, without the form sending anything.');
+  else if (r.plannedSharePurpose) {
+    const gate = sharingGate(policy, r);
+    if (!gate.open) notes.push(`No sharing box: ${gate.reason}`);
+    else if (!r.sponsorPrivacyUrl) notes.push('No sharing box: give the sponsor’s privacy notice.');
+    else sharing = { purpose: r.plannedSharePurpose, privacyUrl: r.sponsorPrivacyUrl, version: gate.version, noticeUrl: gate.noticeUrl };
+  }
+  const rules = rulesGate(policy);
+  if (!r.openedAt && !rules.open) notes.push(rules.reason);
+  const shown: Raffle = r.openedAt
+    ? r
+    : {
+        ...r,
+        stage: 'open',
+        closesAt: new Date(`${r.eventDate}T22:59:00Z`).toISOString(),
+        rulesUrl: rules.open ? rules.url : null,
+        sharePurpose: sharing?.purpose ?? null,
+        sharePrivacyUrl: sharing?.privacyUrl ?? null,
+        sharingVersion: sharing?.version ?? null,
+      };
+  const live = r.openedAt ? sharingGate(policy, r) : null;
+  const noticeUrl = sharing?.noticeUrl ?? (live?.open ? live.noticeUrl : null);
+  // Before opening, the preview shows the page as it is while entries are open.
+  return { view: publicRaffleView(shown, sponsorName, [], r.openedAt ? now : new Date(Date.parse(shown.closesAt!) - 1), noticeUrl), notes };
+}
+
+export type EntryPreview = ReturnType<typeof entryPreview>;
 
 export type PublicRaffleView = ReturnType<typeof publicRaffleView>;
 
@@ -280,7 +323,24 @@ export const adminRaffleView = (
   events: events.map((e) => ({ type: e.type, actor: e.actor.kind, at: e.at, payload: e.payload })).reverse(),
 });
 
-export type AdminRaffleView = ReturnType<typeof adminRaffleView> & { sharing?: SharingSummary };
+export type AdminRaffleView = ReturnType<typeof adminRaffleView> & { sharing?: SharingSummary; entryPage?: EntryPageSummary };
+
+/** The board's entry page settings for one raffle, and whether they can still change. */
+export interface EntryPageSummary {
+  editable: boolean;
+  sponsorRole: Raffle['sponsorRole'];
+  sponsorPrivacyUrl: string | null;
+  questions: Raffle['questions'];
+  plannedSharePurpose: string | null;
+}
+
+export const entryPageSummary = (r: Raffle): EntryPageSummary => ({
+  editable: entryPageEditable(r),
+  sponsorRole: r.sponsorRole,
+  sponsorPrivacyUrl: r.sponsorPrivacyUrl,
+  questions: r.questions,
+  plannedSharePurpose: r.plannedSharePurpose,
+});
 
 /** Loads everything the board's view of one raffle needs. */
 export async function loadAdminView(
@@ -289,7 +349,7 @@ export async function loadAdminView(
   fees: FeeStore,
   origin: string,
   policy: SponsorPolicy,
-): Promise<AdminRaffleView & { sharing: SharingSummary }> {
+): Promise<AdminRaffleView & { sharing: SharingSummary; entryPage: EntryPageSummary }> {
   const [quote, ledger, events, counts, draws, entries] = await Promise.all([
     r.quoteId ? fees.quote(r.quoteId) : null,
     raffles.ledger(r.id),
@@ -314,6 +374,7 @@ export async function loadAdminView(
       draws.length ? await raffles.claimDecision(r.id, draws.at(-1)!.seq) : null,
     ),
     sharing: { gateOpen: gate.open, reason: gate.open ? null : gate.reason, offered: !!r.sharingVersion, purpose: r.sharePurpose, sponsorPrivacyUrl: r.sharePrivacyUrl },
+    entryPage: entryPageSummary(r),
   };
 }
 

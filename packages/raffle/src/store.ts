@@ -6,7 +6,25 @@
  */
 import { createHash } from 'node:crypto';
 import { BOARD_ONLY_STAGES, GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
-import type { Actor, Consent, Draw, Entry, Flag, Funding, LedgerEntry, NewDraft, NewEntry, NewRaffle, Raffle, RaffleEvent, Share, ShareField, Stage } from './types.ts';
+import type { Answers, Question } from './questions.ts';
+import type {
+  Actor,
+  Consent,
+  Draw,
+  Entry,
+  Flag,
+  Funding,
+  LedgerEntry,
+  NewDraft,
+  NewEntry,
+  NewRaffle,
+  Raffle,
+  RaffleEvent,
+  Share,
+  ShareField,
+  SponsorRole,
+  Stage,
+} from './types.ts';
 
 export interface OfferInput {
   /** Base amount in rappen; null for a prize the sponsor sends (in kind). */
@@ -70,6 +88,12 @@ export interface RaffleStore {
   stripeEventSeen(eventId: string): Promise<boolean>;
   markStripeEvent(eventId: string, type: string): Promise<void>;
 
+  /**
+   * The entry page: how the sponsor is named, the sponsor's privacy notice, the optional questions and
+   * the planned sharing purpose. Only before entries open (opening freezes them), and not for a raffle
+   * that ended (discarded, declined, cancelled).
+   */
+  setEntryPage(id: string, input: EntryPage & { actor: Actor }): Promise<Raffle>;
   /** ready → open: freezes the entrant rules version, its URL and the closing time. */
   openEntries(
     id: string,
@@ -121,13 +145,26 @@ export interface RaffleStore {
   shares(raffleId: string): Promise<Share[]>;
   revokeShare(id: string, actor: Actor): Promise<Share>;
   /** The rows a read of the share returns now: its entries, narrowed again to consent valid now. Logged. */
-  readShare(id: string, actor: Actor, at: Date): Promise<{ share: Share; rows: Pick<Entry, 'id' | 'name' | 'email'>[] }>;
+  readShare(id: string, actor: Actor, at: Date): Promise<{ share: Share; rows: SharedRow[] }>;
   /** Removes the names and emails of a raffle's entries (retention); draws and counts stay. Returns how many. */
   dueForErasure(at: Date): Promise<string[]>;
   deletionTasks(raffleId: string, contactId?: string): Promise<{ shareId: string; entryId: string; consentId: string; acknowledged: boolean }[]>;
   acknowledgeDeletion(raffleId: string, contactId: string, shareId: string, consentId: string): Promise<boolean>;
   eraseEntries(raffleId: string, actor: Actor): Promise<number>;
 }
+
+export interface EntryPage {
+  sponsorRole: SponsorRole;
+  sponsorPrivacyUrl: string | null;
+  questions: Question[];
+  plannedSharePurpose: string | null;
+}
+
+/** A row of a release: each field is empty unless the release includes it. */
+export type SharedRow = Pick<Entry, 'id' | 'name' | 'email'> & { answers: Answers };
+
+/** Stages where the entry page can still change: before opening, and not ended. */
+export const entryPageEditable = (r: Pick<Raffle, 'stage' | 'openedAt'>) => !r.openedAt && !['discarded', 'declined', 'cancelled'].includes(r.stage);
 
 /** Whether a consent counts for this raffle now. */
 export const consentValid = (c: Consent | undefined | null, r: Pick<Raffle, 'sponsorId' | 'sharePurpose' | 'sharingVersion'>) =>
@@ -183,7 +220,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
   const claims = new Map<string, 'claimed' | 'expired'>();
   let n = 0;
   const active = (entryId: string) => consents.find((c) => c.entryId === entryId && !c.withdrawnAt);
-  const plainEntry = ({ tokenHash: _, ...e }: Entry & { tokenHash: string }): Entry => ({ ...e });
+  const plainEntry = ({ tokenHash: _, ...e }: Entry & { tokenHash: string }): Entry => ({ ...e, answers: structuredClone(e.answers) });
   const record = (raffleId: string, type: string, actor: Actor, payload: Record<string, unknown> = {}) =>
     log.push({ id: String(log.length + 1), raffleId, type, actor, payload, at: now() });
   const must = (id: string) => {
@@ -196,9 +233,9 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       r.eraseAfter = new Date(Date.parse(now()) + r.retentionDays * 86400000).toISOString();
     const saved = { ...r, flags: [...r.flags], updatedAt: now() };
     raffles.set(r.id, saved);
-    return { ...saved, flags: [...saved.flags] };
+    return copy(saved)!;
   };
-  const copy = (r: Raffle | undefined) => (r ? { ...r, flags: [...r.flags] } : null);
+  const copy = (r: Raffle | undefined) => (r ? { ...r, flags: [...r.flags], questions: r.questions.map((q) => ({ ...q, options: [...q.options] })) } : null);
 
   const insert = (input: NewRaffle & Pick<Raffle, 'requestId' | 'feeChoice'>, stage: 'draft' | 'proposed', actor: Actor) => {
     const at = now();
@@ -225,6 +262,10 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       sharePurpose: null,
       sharePrivacyUrl: null,
       sharingVersion: null,
+      sponsorRole: 'supported',
+      sponsorPrivacyUrl: null,
+      questions: [],
+      plannedSharePurpose: null,
       noticeUrl: null,
       retentionDays: null,
       eraseAfter: null,
@@ -365,6 +406,17 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
     events: async (id) => log.filter((e) => e.raffleId === id).map((e) => ({ ...e })),
     stripeEventSeen: async (e) => seen.has(e),
     markStripeEvent: async (e) => void seen.add(e),
+    async setEntryPage(id, { actor, ...page }) {
+      const r = must(id);
+      if (!entryPageEditable(r)) throw new RaffleRuleError('The entry page is frozen once entries open, and cannot change for a raffle that ended.');
+      record(id, 'entry_page_set', actor, {
+        sponsorRole: page.sponsorRole,
+        questions: page.questions.length,
+        sponsorPrivacyUrl: !!page.sponsorPrivacyUrl,
+        plannedSharing: !!page.plannedSharePurpose,
+      });
+      return save({ ...r, ...page, questions: page.questions.map((q) => ({ ...q, options: [...q.options] })) });
+    },
     async openEntries(id, { rulesVersion, rulesUrl, closesAt, actor, sharing, retentionDays }) {
       const r = must(id);
       if (r.stage !== 'ready') throw conflict();
@@ -391,7 +443,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       if (r.stage !== 'open' || !r.closesAt || at.toISOString() >= r.closesAt) throw new RaffleRuleError('Entries are closed.', 'conflict');
       if (entries.some((x) => x.raffleId === raffleId && x.claimCode === e.claimCode)) throw new RaffleRuleError('Claim code taken; try again.', 'conflict');
       const { mailNonce, noticeDecision, ...input } = e;
-      const entry = { ...input, email: e.email.toLowerCase(), id: `en_${++n}`, raffleId, emailVerifiedAt: null, createdAt: at.toISOString() };
+      const entry = { ...input, answers: { ...input.answers }, email: e.email.toLowerCase(), id: `en_${++n}`, raffleId, emailVerifiedAt: null, createdAt: at.toISOString() };
       entries.push(entry);
       if (noticeDecision && r.sharingVersion && r.sharePurpose)
         consents.push({
@@ -586,7 +638,12 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       const rows = entries
         .filter((e) => s.entryIds.includes(e.id) && consentValid(active(e.id), r))
         .sort(drawOrder)
-        .map((e) => ({ id: e.id, name: s.fields.includes('name') ? e.name : '', email: s.fields.includes('email') ? e.email : '' }));
+        .map((e) => ({
+          id: e.id,
+          name: s.fields.includes('name') ? e.name : '',
+          email: s.fields.includes('email') ? e.email : '',
+          answers: s.fields.includes('answers') ? structuredClone(e.answers) : {},
+        }));
       for (const row of rows) {
         const consentId = active(row.id)!.id;
         if (!deliveries.some((d) => d.shareId === id && d.consentId === consentId))
@@ -617,7 +674,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
           for (const m of mail.values()) if (m.entryId === e.id) mail.delete(m.key);
           const c = active(e.id);
           if (c) c.withdrawnAt = now();
-          Object.assign(e, { tokenHash: '', emailVerifiedAt: null, name: 'Erased', email: `erased-${e.id}@invalid.invalid` });
+          Object.assign(e, { tokenHash: '', emailVerifiedAt: null, name: 'Erased', email: `erased-${e.id}@invalid.invalid`, answers: {} });
           count++;
         }
       record(rid, 'entries_erased', actor, { count });

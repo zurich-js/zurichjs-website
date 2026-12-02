@@ -2,9 +2,10 @@
  * Sharing a raffle's entrant contacts with its sponsor (docs/domains/sponsorship/raffles.md), for
  * the board. Off unless the sharing gate is open for this raffle (raffle.ts, sharingGate).
  *
- *   GET → { ok, gate, counts: { given, valid, withdrawn }, preview: [{ id, name, email }] (valid consent now),
+ *   GET → { ok, gate, counts: { given, valid, withdrawn }, preview: [{ id, name, email, answers }] (valid consent now),
  *           recipients: [{ id, name, email }] (the sponsor's confirmed contacts), shares, erasable }
- *   POST { action: 'release', entryIds, recipientContactId, fields: ['name'|'email'], days (1 to 30), confirm: true }
+ *   POST { action: 'release', entryIds, recipientContactId, fields: ['name'|'email'|'answers'], days (1 to 30), confirm: true }
+ *     'answers' only for a raffle that asked questions: the entrant's optional answers, as given.
  *     The share is the chosen rows narrowed to valid consent now: the board narrows, never widens.
  *   POST { action: 'revoke', shareId }
  *   POST { action: 'erase', confirm: true }   names and emails removed once the retention period after
@@ -48,8 +49,9 @@ export const handleRaffleSharing = (request: Request, id: string, deps: SponsorA
           erasedAt: (await raffles.get(r.id))?.erasedAt,
           offered: !!r.sharingVersion,
           purpose: r.sharePurpose,
+          questions: r.questions,
           counts,
-          preview: preview.map((e) => ({ id: e.id, name: e.name, email: e.email })),
+          preview: preview.map((e) => ({ id: e.id, name: e.name, email: e.email, answers: e.answers })),
           recipients: recipients.map((c) => ({ id: c.id, name: c.name, email: c.email })),
           shares: shares.map((s) => ({
             id: s.id,
@@ -86,7 +88,8 @@ export const handleRaffleSharing = (request: Request, id: string, deps: SponsorA
       if (body.confirm !== true) return fail(400, 'Tick the box to confirm what you release, to whom.', { field: 'confirm' });
       const recipient = recipients.find((c) => c.id === body.recipientContactId);
       if (!recipient) return fail(400, 'Choose a confirmed contact of the sponsor.', { field: 'recipientContactId' });
-      const fields = Array.isArray(body.fields) ? [...new Set(body.fields.filter((f): f is ShareField => f === 'name' || f === 'email'))] : [];
+      const allowed = (f: unknown): f is ShareField => f === 'name' || f === 'email' || (f === 'answers' && r.questions.length > 0);
+      const fields = Array.isArray(body.fields) ? [...new Set(body.fields.filter(allowed))] : [];
       if (!fields.length) return fail(400, 'Choose what to release.', { field: 'fields' });
       const days = Number(body.days);
       if (!Number.isInteger(days) || days < 1 || days > 30) return fail(400, 'Choose for how many days, from 1 to 30.', { field: 'days' });

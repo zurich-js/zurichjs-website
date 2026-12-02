@@ -1,10 +1,11 @@
 /**
  * Contacts the board released to this sponsor contact (docs/domains/sponsorship/raffles.md).
- *   GET ?s=<share id> (session cookie) → 200 { ok, purpose, fields, expiresAt, rows: [{ name, email }] } · 401 · 404 · 409 (expired, revoked, sharing off)
+ *   GET ?s=<share id> (session cookie) → 200 { ok, purpose, fields, expiresAt, rows: [{ reference, name, email, answers: [{ question, answer }] }] } · 401 · 404 · 409 (expired, revoked, sharing off)
  * Only the named recipient can read it, only until it expires, and only while the sharing gate is
  * open. Every read narrows the rows to consent valid at that moment: a withdrawal removes the row.
  * Each read is logged with the number of rows.
  */
+import { answerLines } from '@zurichjs/raffle';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed } from '../../../../../server/http.ts';
 import { raffleStore, sharingGate } from '../../../../../server/raffle.ts';
@@ -30,7 +31,7 @@ export const handleShareRead = (request: Request, id: string, deps: SponsorRoute
         purpose: share.purpose,
         fields: share.fields,
         expiresAt: share.expiresAt,
-        rows: read.rows.map((x) => ({ reference: x.id, name: x.name, email: x.email })),
+        rows: read.rows.map((x) => ({ reference: x.id, name: x.name, email: x.email, answers: answerLines(r.questions, x.answers) })),
       });
     },
     'load the shared contacts',

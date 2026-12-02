@@ -1,12 +1,13 @@
 /**
  * Enter a raffle: free, no account, a name or nickname and an email, and the rules accepted.
- *   POST { raffleId, name, email, rules: true, share?: boolean (the optional, unticked sharing box), company? (honeypot, must be empty) }
+ *   POST { raffleId, name, email, rules: true, answers?: { q1: 'option' | ['options'] | 'text' } (the raffle's optional questions),
+ *          share?: boolean (the optional, unticked sharing box), company? (honeypot, must be empty) }
  *     → 200 { ok } · 400 { error, field } · 404 · 409 (entries closed) · 429
  * One entry per email per raffle. The answer is the same for a new and a repeated email, so the
  * form never tells anyone whether an address entered. The entry counts at once; the email we send
  * has the claim code and the entrant's own link, where they confirm the address.
  */
-import { claimCode, RaffleRuleError } from '@zurichjs/raffle';
+import { claimCode, parseAnswers, RaffleRuleError } from '@zurichjs/raffle';
 import { deliverRaffleMail, managementGrant } from '../../../server/raffle-mail.ts';
 import type { APIRoute } from 'astro';
 import { fail, isEmail, json, methodNotAllowed, readJsonObject } from '../../../server/http.ts';
@@ -45,6 +46,9 @@ export const handleEnter = (request: Request, deps: RaffleRouteDeps = {}) =>
       if (!r || !r.openedAt) return fail(404, 'No such raffle.');
       if (r.stage !== 'open' || !r.closesAt || now.toISOString() >= r.closesAt) throw new RaffleRuleError('Entries for this raffle are closed.');
 
+      // Optional: only the frozen questions, only their options. Answers never decide the draw.
+      const answers = parseAnswers(r.questions, body.answers);
+      if (!answers.ok) return fail(400, answers.error, { field: answers.field });
       const gate = sharingGate(policy, r);
       const noticeDecision = gate.open && r.sharingVersion ? body.share === true && body.noticeVersion === r.sharingVersion : undefined;
       if (body.share === true && gate.open && r.sharingVersion && noticeDecision !== true) return fail(409, 'Review the current sharing notice before entering.');
@@ -52,7 +56,7 @@ export const handleEnter = (request: Request, deps: RaffleRouteDeps = {}) =>
       let added: Awaited<ReturnType<typeof raffles.addEntry>> | null = null;
       for (let i = 0; i < 3 && !added; i++) {
         try {
-          added = await raffles.addEntry(r.id, { name, email, claimCode: claimCode(), tokenHash: hash, mailNonce: nonce, noticeDecision }, now);
+          added = await raffles.addEntry(r.id, { name, email, answers: answers.value, claimCode: claimCode(), tokenHash: hash, mailNonce: nonce, noticeDecision }, now);
         } catch (cause) {
           if (!(cause instanceof RaffleRuleError && /Claim code/.test(cause.message))) throw cause;
         }

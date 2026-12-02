@@ -25,7 +25,16 @@ export const handleSponsorPortal = (request: Request, deps: SponsorRouteDeps = {
       if (!sponsor?.stripeCustomerId || !isRecurring(sponsor.cycle)) return fail(404, 'This sponsorship has no card to change.');
       const wanted = (await readJsonObject(request))?.cardOnly === true;
       try {
-        const cardOnly = wanted && !(sponsor.stripeSubscriptionId && (await subscriptionHasOwnCard(sponsor.stripeSubscriptionId, lifecycle)));
+        let cardOnly = wanted;
+        if (wanted && sponsor.stripeSubscriptionId)
+          try {
+            cardOnly = !(await subscriptionHasOwnCard(sponsor.stripeSubscriptionId, lifecycle));
+          } catch (cause) {
+            if (cause instanceof StripeUnavailable) throw cause;
+            // The whole portal can change either card.
+            cardOnly = false;
+            console.warn('[sponsorship] could not read the subscription card, so the whole portal opens');
+          }
         return json(200, { ok: true, url: await createPortalSession(sponsor, origin, lifecycle.stripe, cardOnly) });
       } catch (cause) {
         if (!(cause instanceof StripeUnavailable)) throw cause;

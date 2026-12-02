@@ -127,6 +127,8 @@ A sponsor does not see, add or remove people; it asks for one, and the board add
 
 The same Neon database as memberships ([Membership](/domains/membership/overview.md)): sponsors, meetups, contacts, requests for people, agreements, logos, documents, events, handled Stripe event ids, the notices (emails and Slack notes) still to send, and the partner records with their logo files ([Partners and sponsorship](/domains/partners/overview.md)). The logos sponsors upload and contracts (PDF, up to 10 MB) are in the Netlify Blobs store `sponsors`.
 
+- **VAT:** the association is not registered for VAT (owner, 1st December 2026). The sponsorship page says exactly "No VAT is charged. The Swiss JavaScript Group is not registered for VAT." (`apps/web/src/lib/vat.ts`), and nothing else about VAT. If it becomes registered, the prices, the sentence and the Stripe tax settings change.
+
 ## Emails and Slack
 
 - **Emails** (`packages/emails/src/sponsors.ts`, sent with Resend): invite, agreement copy, welcome, payment problem, change to confirm, change, ending, resumed, ended, payment recorded, raffle offer. The emails about the plan name the tier's benefits.
@@ -179,10 +181,9 @@ The schedule is set only in the function's source (`export const config`). `apps
 - **Refunds and disputes:** whether a refund or a lost dispute ends the sponsorship, or takes benefits away, is not decided; the site records and flags them only.
 - **Terminated sponsors:** how the board reviews a request to sponsor again after a termination is not written down; the site only stops the sponsor from restarting alone.
 
-- **VAT:** the site and receipts say nothing about VAT. If the association is or becomes VAT registered, the prices and the Stripe tax settings change.
 - **Privacy policy:** it says nothing on how long sponsor contacts, agreements and contracts are kept (a legal page, owner); nothing deletes them.
 - **Host tier:** "covering speaker travel qualifies you as Community Friend" is not modelled; the board can import such a sponsorship as Friend, paid by bank transfer.
-- **Invoices:** removed for now. Bringing them back needs reconciling bank transfers against Stripe invoices.
+- **Paying by invoice:** removed for now. Bringing them back needs reconciling bank transfers against Stripe invoices.
 - **No minimum term** and one email per sponsor are assumptions to confirm.
 
 ## Related concepts

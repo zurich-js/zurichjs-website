@@ -115,12 +115,12 @@ describe('sponsorship contacts and notes', () => {
     expect((await handleLogoUpload(logo(), user())).status).toBe(409);
   });
 
-  it('a missing billing-portal setup is about card and receipts only', async () => {
+  it('a missing billing-portal setup is about the card only', async () => {
     const id = await sponsor({ status: 'active' });
     await store.linkStripe(id, { customerId: 'cus_acme' }, BOARD);
     const r = await handleSponsorPortal(post('/api/sponsorship/portal', {}), { ...user(), env: { ...env, STRIPE_MEMBER_PORTAL_CONFIG: '' } });
     expect(r.status).toBe(503);
-    expect(((await r.json()) as { error: string }).error).toMatch(/^Card and receipts are not available right now/);
+    expect(((await r.json()) as { error: string }).error).toMatch(/^Your card can’t be changed right now/);
   });
 
   it('an end confirmation in the agreements names the last day as a date', async () => {

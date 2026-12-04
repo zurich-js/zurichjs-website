@@ -19,6 +19,8 @@
  *   refund       { decision: 'refund' }      paid → refund being decided
  *   refunded     { amountChf, reference }    the refund was made in Stripe or by bank: recorded
  *   clear_flag   { flag }
+ *   questions    { questions: [{ label, kind: text | choice, options?, required? }] }  the entry form's
+ *                questions, up to five, replaced whole; until entries open (then frozen)
  *   open         { closesAt (ISO), sharing?: { purpose, privacyUrl } }  ready → entries open, under the approved
  *                entrant rules; with `sharing` (only while the sharing gate is open for this raffle) entrants
  *                get the optional box. All of it is frozen.
@@ -28,7 +30,7 @@
  *   fulfil       { note }                    drawn → prize delivered
  * The winner is emailed privately; the public page shows the claim code only. Slack gets counts.
  */
-import { BOARD_ONLY_STAGES, RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
+import { BOARD_ONLY_STAGES, RaffleRuleError, parseQuestions, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
 import { quoteFigures, type QuoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../../server/http.ts';
@@ -205,6 +207,11 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
               retentionDays: policy.raffleRetentionDays,
             }),
           );
+        }
+        case 'questions': {
+          const parsed = parseQuestions(body.questions);
+          if (!parsed.ok) return fail(400, parsed.error, { field: parsed.index === undefined ? 'questions' : `question-${parsed.index}` });
+          return answer(await raffles.setQuestions(r.id, parsed.value, BOARD));
         }
         case 'close': {
           const out = await raffles.moveStage(r.id, { from: 'open', to: 'closed', actor: BOARD });

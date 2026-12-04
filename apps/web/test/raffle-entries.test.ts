@@ -2,13 +2,15 @@
  * Raffle entries, the draw and fulfilment through the API handlers on in-memory stores, with Resend
  * and Slack faked: the entrant rules gate, the public page, entering (validation, one per email,
  * the same answer either way, closing time), the entrant's own link (view, confirm by click), the
- * draw (once, uniform, private winner email, public claim code) and the redraw, and that Slack,
- * the sponsor and the public page never get entrant data.
+ * draw (once, uniform, private winner email, public claim code) and the redraw, the board's questions
+ * and its preview of the entry page, and that Slack, the sponsor and the public page never get entrant data.
  */
 import { memoryRaffleStore, type RaffleStore } from '@zurichjs/raffle';
 import { memoryFeeStore, memoryStore, type FeeStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleAdminRaffle } from '../src/pages/api/membership/admin/raffles/[id]/index.ts';
+import { handleRafflePreview } from '../src/pages/api/membership/admin/raffles/[id]/entry-preview.ts';
+import { loadAdminView } from '../src/server/raffle.ts';
 import { deliverRaffleMail } from '../src/server/raffle-mail.ts';
 import { handleEnter } from '../src/pages/api/raffle/entries.ts';
 import { handleRaffleInfo } from '../src/pages/api/raffle/info.ts';
@@ -131,6 +133,79 @@ describe('raffle entries and the draw', () => {
     await act({ action: 'clear_flag', flag: 'refund_review' });
     expect((await act({ action: 'resume' })).status).toBe(200);
     expect(await raffles.get(raffleId)).toMatchObject({ stage: 'open', rulesVersion: open.rulesVersion, closesAt: open.closesAt, openedAt: open.openedAt });
+  });
+
+  it('asks the board’s questions, previews the page before it opens, freezes them, and keeps the answers with the board', async () => {
+    const questions = [
+      { label: 'What do you build with?', kind: 'choice', options: ['React', 'Vue', 'Other'], required: true },
+      { label: 'Anything to add?', kind: 'text' },
+    ];
+    expect((await act({ action: 'questions', questions: [{ label: 'One option', kind: 'choice', options: ['Only'] }] })).status).toBe(400);
+    expect((await act({ action: 'questions', questions: Array.from({ length: 6 }, () => questions[1]) })).status).toBe(400);
+    const set = (await (await act({ action: 'questions', questions })).json()) as Record<string, any>;
+    expect(set.raffle).toMatchObject({
+      questionsEditable: true,
+      answers: null,
+      questions: [
+        { id: 'q1', label: 'What do you build with?', kind: 'choice', options: ['React', 'Vue', 'Other'], required: true },
+        { id: 'q2', label: 'Anything to add?', kind: 'text', options: [], required: false },
+      ],
+    });
+
+    // The preview: board only, before entries open, with nothing public yet.
+    const preview = (admin: boolean) =>
+      handleRafflePreview(new Request('https://zurichjs.com/x', { headers: admin ? { authorization: `Bearer ${ADMIN}` } : {} }), raffleId, {
+        env,
+        policy,
+        store: sponsors,
+        raffles,
+        fees,
+        log: () => undefined,
+      });
+    expect((await preview(false)).status).toBe(401);
+    const shown = (await (await preview(true)).json()) as Record<string, any>;
+    expect(shown).toMatchObject({
+      preview: { opened: false, rulesApproved: true },
+      raffle: { state: 'open', sponsorName: 'Acme AG', rulesUrl: 'https://zurichjs.com/raffle-rules', closesAt: '2026-12-09T22:59:00.000Z', questions: set.raffle.questions },
+    });
+    expect((await handleRaffleInfo(new Request(`https://zurichjs.com/api/raffle/info?r=${raffleId}`), pub())).status).toBe(404);
+    expect((await enter({ answers: { q1: 'Vue' } })).status).toBe(404);
+
+    // Opening freezes them.
+    await act({ action: 'open', closesAt: '2026-12-09T19:30:00Z' });
+    expect((await act({ action: 'questions', questions: [] })).status).toBe(409);
+    expect((await info()).raffle.questions).toEqual(set.raffle.questions);
+
+    // Entering: a required answer, one of the options; unknown keys dropped, text trimmed.
+    expect(await (await enter({})).json()).toMatchObject({ field: 'answer-q1' });
+    expect(await (await enter({ answers: { q1: 'Svelte' } })).json()).toMatchObject({ field: 'answer-q1' });
+    expect((await enter({ answers: { q1: 'Vue', q2: '  Ship   it  ', q9: 'extra' } })).status).toBe(200);
+    expect((await enter({ email: 'lee@example.com', answers: { q1: 'React' } })).status).toBe(200);
+    expect((await raffles.entries(raffleId)).map((e) => e.answers)).toEqual([{ q1: 'Vue', q2: 'Ship it' }, { q1: 'React' }]);
+
+    // The board sees tallies and the texts, without who gave them; the public page sees none of it.
+    const view = await loadAdminView((await raffles.get(raffleId))!, raffles, fees, 'https://zurichjs.com', policy);
+    expect(view.answers).toEqual([
+      {
+        id: 'q1',
+        label: 'What do you build with?',
+        kind: 'choice',
+        answered: 2,
+        unanswered: 0,
+        options: [
+          { option: 'React', count: 1 },
+          { option: 'Vue', count: 1 },
+          { option: 'Other', count: 0 },
+        ],
+        texts: [],
+      },
+      { id: 'q2', label: 'Anything to add?', kind: 'text', answered: 1, unanswered: 1, options: [], texts: ['Ship it'] },
+    ]);
+    expect(JSON.stringify(await info())).not.toContain('Ship it');
+
+    // Erasing the entries erases the answers.
+    await raffles.eraseEntries(raffleId, board);
+    expect((await raffles.entries(raffleId)).map((e) => e.answers)).toEqual([{}, {}]);
   });
 
   it('retries entry mail and recovers a private link without revealing which addresses entered', async () => {

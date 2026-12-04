@@ -90,6 +90,8 @@ export interface Raffle {
   sharePrivacyUrl: string | null;
   sharingVersion: string | null;
   noticeUrl: string | null;
+  /** What the entry form asks besides the name and email. The board sets them before entries open; opening freezes them. */
+  questions: Question[];
   retentionDays: number | null;
   eraseAfter: string | null;
   erasedAt: string | null;
@@ -102,6 +104,23 @@ export interface Raffle {
  * Separate from entering: the draw never depends on it. It counts only once the email is verified
  * (given from the entrant's own link, or confirmed by it), and stops counting when withdrawn.
  */
+/**
+ * A question on a raffle's entry form. `text`: a short free answer. `choice`: one of `options`.
+ * An optional question can be left empty; entering never depends on what is answered.
+ */
+export interface Question {
+  /** Stable within the raffle: q1, q2, … */
+  id: string;
+  label: string;
+  kind: 'text' | 'choice';
+  /** For `choice`: 2 to 8 options. Empty for `text`. */
+  options: string[];
+  required: boolean;
+}
+
+/** Answers by question id. An unanswered optional question is left out. */
+export type Answers = Record<string, string>;
+
 export interface Consent {
   id: string;
   entryId: string;
@@ -145,11 +164,13 @@ export interface Entry {
   name: string;
   email: string;
   claimCode: string;
+  /** Answers to the raffle's questions, by question id. Only the board sees them; erased with the name and email. */
+  answers: Answers;
   emailVerifiedAt: string | null;
   createdAt: string;
 }
 
-export type NewEntry = Pick<Entry, 'name' | 'email' | 'claimCode'> & { tokenHash: string; mailNonce?: string; noticeDecision?: boolean };
+export type NewEntry = Pick<Entry, 'name' | 'email' | 'claimCode'> & { answers?: Answers } & { tokenHash: string; mailNonce?: string; noticeDecision?: boolean };
 
 /**
  * One draw, kept forever. `seq` 1 is the draw; a later one is a redraw, which needs a reason. The

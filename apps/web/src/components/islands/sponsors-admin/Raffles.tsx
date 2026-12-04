@@ -1,6 +1,6 @@
 /**
  * Raffle add-ons in the board's view of a sponsor: adding one, the sponsor's proposal, the offer (amount and who covers
- * fees, under the approved raffle terms), gift accounting, readiness, holds, cancellations and
+ * fees, under the approved raffle terms), gift accounting, readiness, the entry form (RaffleQuestions.tsx), holds, cancellations and
  * refunds, and the flags that need a decision. Every amount comes from the server. The rules are in
  * /api/membership/admin/raffles/[id].
  */
@@ -18,6 +18,7 @@ import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import type { gateView } from '../../../server/sponsor-fees.ts';
 import { api, post } from '../admin-api.ts';
 import { AddRaffle, OfferEmailNote, RAFFLES, RaffleAmount, emailedLabel, useRafflePreview, type AddBlocks } from './RaffleForm.tsx';
+import { RaffleQuestions } from './RaffleQuestions.tsx';
 import { RaffleSharing } from './RaffleSharing.tsx';
 import { BASE, Block, CopyLink, Notice, inputChecked, inputValue } from './shared.tsx';
 
@@ -258,7 +259,8 @@ function RaffleCard({
   if (s === 'proposed') actions.push(['decline', 'Decline']);
   if (r.fulfilment === 'in_kind' && r.funding === 'unpaid' && s === 'offered') actions.push(['in_kind', 'Prize arrived']);
   if (r.fulfilment === 'zurichjs' && money) actions.push(['ledger', 'Record a cost (optional)']);
-  if (s === 'offered') actions.push(['ready', 'Mark ready']);
+  // Shown only once it can work: paid (or the prize arrived), the offer's terms accepted, no open review.
+  if (s === 'offered' && (r.funding === 'paid' || r.funding === 'in_kind') && r.accepted && !r.flags.length) actions.push(['ready', 'Mark ready']);
   if (s === 'on_hold') actions.push(['resume', 'Go ahead']);
   if (['offered', 'ready', 'open', 'closed', 'drawn'].includes(s)) actions.push(['hold', 'Put on hold']);
   if (['proposed', 'offered', 'ready', 'on_hold'].includes(s)) actions.push(['cancel', 'Cancel raffle']);
@@ -342,6 +344,17 @@ function RaffleCard({
           </Button>
         </div>
       )}
+      {s === 'offered' && !actions.some(([key]) => key === 'ready') && (
+        <p class="m-0 text-compact text-ink-2">
+          {r.funding !== 'paid' && r.funding !== 'in_kind'
+            ? r.fulfilment === 'in_kind'
+              ? 'Ready once the sponsor accepts and the prize arrives.'
+              : 'Ready once the sponsor accepts and pays.'
+            : !r.accepted
+              ? 'Ready once the sponsor accepts the raffle terms of this offer.'
+              : 'Ready once the review flags above are cleared.'}
+        </p>
+      )}
       {s === 'ready' && !rules.open && <p class="m-0 text-compact text-ink-2">{rules.reason}</p>}
       {!unoffered && r.rulesVersion && r.entries !== null && (
         <p class="m-0 text-compact">
@@ -350,6 +363,7 @@ function RaffleCard({
         </p>
       )}
       {r.entryUrl && s === 'open' && <CopyLink label="Entry page" url={r.entryUrl} />}
+      {!['discarded', 'declined'].includes(s) && <RaffleQuestions r={r} onSignedOut={onSignedOut} onChanged={onChanged} />}
       {r.draws.length > 0 && (
         <ol class="m-0 flex flex-col gap-1 pl-5 text-compact">
           {r.draws.map((d) => (

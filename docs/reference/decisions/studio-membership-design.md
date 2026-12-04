@@ -262,3 +262,9 @@ None.
 ## Raffle costs are optional (owner, 4th December 2026)
 
 - A raffle can be marked ready, or resumed from a hold, without a recorded prize or delivery cost. Gift accounting stays available as an optional record.
+
+## Raffle questions and preview (owner, 4th December 2026)
+
+- The board can ask entrants up to five questions per raffle, frozen when entries open. Only the board sees the answers; the sponsor gets none, and they are erased with the entries.
+- The board previews the entry page before it opens. A preview never enters anyone.
+- **Agent's choices:** a choice of 2 to 8 options or a free answer of up to 500 characters; the board sees tallies and sorted free answers, never who answered what; the raffle rules got a new version (2026-12-04) and the privacy policy names the answers.

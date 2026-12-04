@@ -70,7 +70,7 @@ describe('the sponsor policy', () => {
     });
     expect(await r.json()).toMatchObject({
       terms: { open: true, version: '2026-12-01' },
-      rules: { open: true, version: '2026-11-30' },
+      rules: { open: true, version: '2026-12-04' },
       fees: { open: false, reason: 'No card tariff is entered yet. ZurichJS covers the fees.' },
     });
   });

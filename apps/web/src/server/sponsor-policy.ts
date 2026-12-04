@@ -21,7 +21,7 @@ export const SPONSOR_POLICY = {
   // The page is /partners/raffle-terms. A change to its text needs the owner and a new version.
   raffleTerms: { version: '2026-12-01', url: 'https://zurichjs.com/partners/raffle-terms' },
   // The page is /raffle/rules. A change to its text needs the owner and a new version.
-  raffleRules: { version: '2026-11-30', url: 'https://zurichjs.com/raffle/rules' },
+  raffleRules: { version: '2026-12-04', url: 'https://zurichjs.com/raffle/rules' },
   // The sponsorship agreement says ZurichJS gives sponsors no attendee data.
   raffleSharing: null,
   // Entries are erased this long after the prize is delivered or the raffle is cancelled. The privacy policy names the number.

@@ -8,7 +8,7 @@ timestamp: '2026-12-04T00:00:00Z'
 
 # Raffle add-ons
 
-Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-offer.ts` (the board's draft and offer, and the offer's email), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
+Source: `packages/raffle` (`@zurichjs/raffle`: types, the stage and funding rules, eligibility, gift accounting, the store in memory and Postgres), `apps/web/src/server/raffle.ts`, `apps/web/src/server/raffle-offer.ts` (the board's draft and offer, and the offer's email), `apps/web/src/server/sponsor-policy.ts` (the approved versions), `apps/web/src/server/raffle-webhook.ts`, `apps/web/src/server/raffle-route.ts`, the questions and answers (`packages/raffle/src/questions.ts`, `apps/web/src/components/islands/sponsors-admin/RaffleQuestions.tsx`), the routes under `apps/web/src/pages/api/sponsorship/raffles`, `apps/web/src/pages/api/membership/admin/raffles` and `apps/web/src/pages/api/raffle`, the pages `apps/web/src/pages/raffle`, the entrant emails `packages/emails/src/raffles.ts`, and the migrations `apps/web/database/migrations/20261124110000_raffles.sql`, `apps/web/database/migrations/20261204100000_raffle_questions.sql`, `apps/web/database/migrations/20261124130000_raffle_entries.sql`, `apps/web/database/migrations/20261124140000_raffle_sharing.sql`, `apps/web/database/migrations/20261130110000_sponsor_raffles_enabled.sql` and `apps/web/database/migrations/20261130150000_raffle_drafts.sql`.
 
 ## What it is
 
@@ -87,8 +87,26 @@ Cancelling or pausing a raffle with money in flags it `refund_review`. The board
 ## Entering
 
 - **The entrant rules gate:** entries open only under an entrant rules version the owner approved and published (`raffleRules` in `apps/web/src/server/sponsor-policy.ts`; the page is `/raffle/rules`, `apps/web/src/pages/raffle/rules.astro`). Opening freezes on the raffle the rules version and URL, the closing time (by the end of the meetup day), the prize and the meetup; the database refuses later changes to them.
-- **The entry page** `/raffle?r=<raffle id>` (noindex) shows the prize, the meetup, "Raffle supported by" the sponsor, the closing time and the rules. Entry is free and needs no account: a name or nickname, an email and the rules box. One entry per email per raffle, checked on the server, with rate limits per address and per connection and a honeypot. The answer is the same for a new and a repeated email, so nobody learns whether an address entered. A link alone does not prove someone was at the meetup.
+- **The entry page** `/raffle?r=<raffle id>` (noindex) shows the prize, the meetup, "Raffle supported by" the sponsor, the closing time and the rules. Entry is free and needs no account: a name or nickname, an email, the raffle's questions if it has any (below) and the rules box. One entry per email per raffle, checked on the server, with rate limits per address and per connection and a honeypot. The answer is the same for a new and a repeated email, so nobody learns whether an address entered. A link alone does not prove someone was at the meetup.
 - **The entry email** has the claim code and the entrant's own link, `/raffle/manage#t=…` (the token is in the fragment and kept only as a SHA-256 hash). Opening the link shows the entry; the email counts as verified only when its owner clicks Confirm, so a mail scanner cannot confirm it. The entry counts either way. Entry, recovery and winner messages are queued durably and retried using the same provider key. Entrants can request another private link on the raffle page. The management page clears its token from the address bar and omits third-party analytics.
+
+## Questions
+
+The board can add questions to a raffle's entry form (owner, 4th December 2026), on the raffle in `/admin/sponsors`.
+
+- **What:** up to five, each a choice of 2 to 8 options or a free answer of up to 500 characters, required or optional. Question texts are up to 200 characters. They get the ids `q1` to `q5` in order and are replaced whole on each save (`questions` action; `parseQuestions` in `packages/raffle/src/questions.ts`).
+- **When:** from a draft until entries open, and not on a declined, discarded or cancelled raffle. Opening freezes them with the rules; the store refuses a change after (409), and so does the database (`raffle_questions_frozen`).
+- **Entering:** the server checks every answer: a required one must be there, a choice must be one of its options, unknown keys are dropped and text is trimmed (`parseAnswers`). The check runs before the per-email rate limit, so a missed answer never uses up an entrant's tries. Answers never change the draw.
+- **Who sees them:** the board only. Its raffle card shows per question how many answered, the count per option, and the free answers sorted, without names (`answerSummary`). The sponsor's views, the public page, Slack, the audit log and releases never contain answers; a release still carries name and email only.
+- **Kept:** in `raffle_entries.answers`, erased with the name and email when the entries are erased. The raffle rules (version 2026-12-04) and the privacy policy say so.
+
+## Preview
+
+The board previews the entry page before entries open (owner, 4th December 2026): **Preview entry page** on the raffle opens `/raffle?r=<raffle id>&preview=1`. The page reads `/api/membership/admin/raffles/[id]/entry-preview` with the admin session instead of the public `/api/raffle/info`, so nothing is public before opening.
+
+- It shows the page as entrants will see it, with the questions as saved, the rules approved now and entries closing at the end of the meetup day in Zurich (the latest the board can choose), under a notice that only the board sees it.
+- The form validates like the real one, but submitting sends nothing and saves nothing.
+- Signed out, the page says to sign in to the admin area. It works for every raffle except a discarded one; after opening it shows the live page.
 
 ## The draw
 

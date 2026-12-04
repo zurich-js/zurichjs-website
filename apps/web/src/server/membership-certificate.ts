@@ -23,6 +23,7 @@ export async function loadSignature(log: Log = console.log, env: Env = process.e
   try {
     if (env.MEMBERSHIP_SIGNATURE_FILE && env.CONTEXT !== 'production') return new Uint8Array(await readFile(env.MEMBERSHIP_SIGNATURE_FILE));
     const data = await getStore('membership').get('signature.png', { type: 'arrayBuffer' });
+    if (!data) log('[membership] no signature.png in the Blobs store `membership` (pnpm membership:signature), certificate shows the printed name');
     return data ? new Uint8Array(data) : null;
   } catch (cause) {
     log(`[membership] signature not loaded, certificate shows the printed name: ${(cause as Error).message}`);

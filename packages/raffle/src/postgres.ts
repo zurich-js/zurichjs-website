@@ -3,8 +3,8 @@
  * and appends the audit row. Stage and funding changes are compare-and-set.
  */
 import { BOARD_ONLY_STAGES, GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
-import { RaffleNotFound, conflict, drawOrder, entriesHash, readyBlocker, sameDraft, type RaffleStore } from './store.ts';
-import type { Actor, Consent, Draw, Entry, LedgerEntry, Raffle, RaffleEvent, Share, ShareField } from './types.ts';
+import { QUESTIONS_FROZEN, RaffleNotFound, conflict, drawOrder, entriesHash, questionsEditable, readyBlocker, sameDraft, type RaffleStore } from './store.ts';
+import type { Actor, Answers, Consent, Draw, Entry, LedgerEntry, Question, Raffle, RaffleEvent, Share, ShareField } from './types.ts';
 
 export interface Queryable {
   query<R = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: R[] }>;
@@ -57,6 +57,7 @@ const raffleOf = (r: Row): Raffle => ({
   eraseAfter: iso(r.erase_after),
   erasedAt: iso(r.erased_at),
   sharingVersion: (r.sharing_version as string | null) ?? null,
+  questions: (r.questions as Question[] | null) ?? [],
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
 });
@@ -78,6 +79,7 @@ const entryOf = (r: Row): Entry => ({
   name: r.name as string,
   email: r.email as string,
   claimCode: r.claim_code as string,
+  answers: (r.answers as Answers | null) ?? {},
   emailVerifiedAt: iso(r.email_verified_at),
   createdAt: iso(r.created_at)!,
 });
@@ -373,6 +375,19 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
     stripeEventSeen: async (id) => (await q('select 1 from raffle_stripe_events where id = $1', [id])).length > 0,
     markStripeEvent: async (id, type) => void (await q('insert into raffle_stripe_events (id, type) values ($1, $2) on conflict (id) do nothing', [id, type])),
 
+    async setQuestions(id, questions, actor) {
+      const r = await must(id);
+      if (!questionsEditable(r)) throw new RaffleRuleError(QUESTIONS_FROZEN, 'conflict');
+      const out = await audited(
+        `update raffles set questions = $2::jsonb where id = $1 and opened_at is null and stage not in ('declined', 'discarded', 'cancelled') returning *`,
+        [id, JSON.stringify(questions)],
+        'questions_set',
+        actor,
+        { count: questions.length },
+      );
+      if (!out) throw new RaffleRuleError(QUESTIONS_FROZEN, 'conflict');
+      return out;
+    },
     async openEntries(id, { rulesVersion, rulesUrl, closesAt, actor, sharing, retentionDays }) {
       checkStage('ready', 'open', actor.kind);
       const out = await audited(
@@ -391,13 +406,13 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
       if (!UUID.test(raffleId)) throw new RaffleNotFound();
       // Open and not closed yet, in the same statement as the insert.
       const rows = await q(
-        `with ent as (insert into raffle_entries (raffle_id, name, email, claim_code, token_hash, created_at, notice_decision)
-         select $1, $2, $3, $4, $5, $6, $8 from (select id from raffles where id=$1 and stage='open' and closes_at>$6 for update) admitted
+        `with ent as (insert into raffle_entries (raffle_id, name, email, claim_code, token_hash, created_at, notice_decision, answers)
+         select $1, $2, $3, $4, $5, $6, $8, $9::jsonb from (select id from raffles where id=$1 and stage='open' and closes_at>$6 for update) admitted
          on conflict (raffle_id, email) do nothing returning *), consent as (
            insert into raffle_consents(entry_id,raffle_id,recipient_sponsor_id,purpose,version,given_at)
            select e.id,r.id,r.sponsor_id,r.share_purpose,r.sharing_version,e.created_at from ent e join raffles r on r.id=e.raffle_id where e.notice_decision and r.sharing_version is not null
          ), queued as(insert into raffle_mail(key,entry_id,kind,nonce) select 'entry:'||id,id,'entry',$7 from ent where $7::text is not null) select * from ent`,
-        [raffleId, e.name, e.email.toLowerCase(), e.claimCode, e.tokenHash, at.toISOString(), e.mailNonce ?? null, e.noticeDecision ?? null],
+        [raffleId, e.name, e.email.toLowerCase(), e.claimCode, e.tokenHash, at.toISOString(), e.mailNonce ?? null, e.noticeDecision ?? null, JSON.stringify(e.answers ?? {})],
       ).catch((err: { constraint?: string }) => {
         if (err.constraint === 'raffle_entries_raffle_id_claim_code_key') throw new RaffleRuleError('Claim code taken; try again.', 'conflict');
         throw err;
@@ -629,7 +644,7 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
                     forget_mail as(delete from raffle_mail where entry_id in(select e.id from raffle_entries e join due r on r.id=e.raffle_id)),
                     forget_notes as(update raffle_fulfilments set note=null where raffle_id in(select id from due)),
                     stop_consent as(update raffle_consents set withdrawn_at=now() where raffle_id in(select id from due) and withdrawn_at is null),
-                    e as (update raffle_entries set name = 'Erased', token_hash=encode(sha256(gen_random_uuid()::text::bytea),'hex'),email_verified_at=null, email = 'erased-' || id || '@invalid.invalid'
+                    e as (update raffle_entries set name = 'Erased', answers = '{}'::jsonb, token_hash=encode(sha256(gen_random_uuid()::text::bytea),'hex'),email_verified_at=null, email = 'erased-' || id || '@invalid.invalid'
                     where raffle_id in(select id from due) and email <> ('erased-' || id || '@invalid.invalid') returning id),
               a as (insert into raffle_events (raffle_id, type, actor_kind, actor_id, payload)
                     select $1, 'entries_erased', $2, $3, jsonb_build_object('count', (select count(*) from e)) from due)

@@ -12,7 +12,9 @@
 import { createHash } from 'node:crypto';
 import {
   RaffleRuleError,
+  answerSummary,
   eligibility,
+  questionsEditable,
   postgresRaffleStore,
   settlement,
   type Draw,
@@ -116,6 +118,8 @@ export function publicRaffleView(r: Raffle, sponsorName: string, winningCodes: s
     state,
     closesAt: r.closesAt,
     rulesUrl: r.rulesUrl,
+    /** What the form asks besides the name and email. */
+    questions: r.questions.map(({ id, label, kind, options, required }) => ({ id, label, kind, options, required })),
     winningCodes: state === 'drawn' ? winningCodes : [],
     /** The optional box: who gets the contact, for what, and both privacy notices. Null when this raffle does not share. */
     sharing:
@@ -126,6 +130,24 @@ export function publicRaffleView(r: Raffle, sponsorName: string, winningCodes: s
 }
 
 export type PublicRaffleView = ReturnType<typeof publicRaffleView>;
+
+/**
+ * The board's preview of the entry page before entries open: the page as entrants will see it, with
+ * the rules approved now and entries closing at the end of the meetup day (the latest the board can
+ * choose). Nothing can be entered from it.
+ */
+export function previewRaffleView(r: Raffle, sponsorName: string, rulesUrl: string | null, noticeUrl: string | null = null): PublicRaffleView {
+  const view = publicRaffleView(r, sponsorName, [], new Date(0), noticeUrl);
+  return { ...view, state: 'open', closesAt: r.closesAt ?? endOfZurichDay(r.eventDate), rulesUrl: r.rulesUrl ?? rulesUrl };
+}
+
+/** 23:59 in Zurich on a YYYY-MM-DD day, as an ISO time. */
+export function endOfZurichDay(day: string): string {
+  const guess = new Date(`${day}T23:59:00Z`);
+  const zurich = new Date(guess.toLocaleString('en-US', { timeZone: 'Europe/Zurich' }));
+  const utc = new Date(guess.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(guess.getTime() - (zurich.getTime() - utc.getTime())).toISOString();
+}
 
 /** Stages the public entry page shows; earlier ones are not public. */
 export const PUBLIC_STAGES: readonly Raffle['stage'][] = ['open', 'closed', 'drawn', 'fulfilled', 'cancelled', 'on_hold'];
@@ -237,9 +259,15 @@ export const adminRaffleView = (
   origin = '',
   payments: QuotePayment[] = [],
   claimDecision: 'claimed' | 'expired' | null = null,
+  answers: Entry['answers'][] = [],
 ) => ({
   ...raffleView(r, quote, counts, draws.at(-1)?.winner.claimCode ?? null),
   claimDecision,
+  /** The entry form's questions; the board changes them until entries open. */
+  questions: r.questions,
+  questionsEditable: questionsEditable(r),
+  /** What entrants answered, without who: tallies for choices, the texts sorted. Board only. */
+  answers: r.questions.length && r.openedAt ? answerSummary(r.questions, answers) : null,
   verifiedEntries: counts.verified,
   rulesVersion: r.rulesVersion,
   entryUrl: origin && r.openedAt ? entryUrl(origin, r.id) : null,
@@ -296,7 +324,7 @@ export async function loadAdminView(
     raffles.events(r.id),
     raffles.entryCounts(r.id),
     raffles.draws(r.id),
-    r.stage === 'drawn' || r.stage === 'fulfilled' ? raffles.entries(r.id) : [],
+    r.stage === 'drawn' || r.stage === 'fulfilled' || (r.questions.length && r.openedAt) ? raffles.entries(r.id) : [],
   ]);
   const byId = new Map(entries.map((e) => [e.id, e]));
   const withWinners = draws.filter((d) => byId.has(d.entryId)).map((d) => ({ ...d, winner: byId.get(d.entryId)! }));
@@ -312,6 +340,7 @@ export async function loadAdminView(
       origin,
       await fees.payments(r.sponsorId),
       draws.length ? await raffles.claimDecision(r.id, draws.at(-1)!.seq) : null,
+      r.erasedAt ? [] : entries.map((e) => e.answers),
     ),
     sharing: { gateOpen: gate.open, reason: gate.open ? null : gate.reason, offered: !!r.sharingVersion, purpose: r.sharePurpose, sponsorPrivacyUrl: r.sharePrivacyUrl },
   };

@@ -1,5 +1,11 @@
 # Knowledge updates
 
+## 2026-12-04
+
+- **Update**: the board can add up to five questions to a raffle's entry form until entries open, and previews the entry page at `/raffle?r=<id>&preview=1` before it is public; answers are seen by the board only and erased with the entries. The raffle rules are version 2026-12-04 and the privacy policy covers the answers (owner, 4th December 2026; [Raffle add-ons](/domains/sponsorship/raffles.md), "Questions" and "Preview").
+- **Update**: **Mark ready** shows only once a raffle is paid or its prize arrived, the terms are accepted and no flag is open; until then the card says what it waits for ([Sponsorship frontend](/domains/sponsorship/frontend.md)).
+- **Update**: recording a raffle's prize or delivery cost is optional; marking a raffle ready, or resuming it from a hold, no longer needs one (owner, 4th December 2026; [Raffle add-ons](/domains/sponsorship/raffles.md), "Gift accounting").
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").

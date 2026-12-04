@@ -6,7 +6,25 @@
  */
 import { createHash } from 'node:crypto';
 import { BOARD_ONLY_STAGES, GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
-import type { Actor, Consent, Draw, Entry, Flag, Funding, LedgerEntry, NewDraft, NewEntry, NewRaffle, Raffle, RaffleEvent, Share, ShareField, Stage } from './types.ts';
+import type {
+  Actor,
+  Answers,
+  Consent,
+  Draw,
+  Entry,
+  Flag,
+  Funding,
+  LedgerEntry,
+  NewDraft,
+  NewEntry,
+  NewRaffle,
+  Question,
+  Raffle,
+  RaffleEvent,
+  Share,
+  ShareField,
+  Stage,
+} from './types.ts';
 
 export interface OfferInput {
   /** Base amount in rappen; null for a prize the sponsor sends (in kind). */
@@ -70,7 +88,12 @@ export interface RaffleStore {
   stripeEventSeen(eventId: string): Promise<boolean>;
   markStripeEvent(eventId: string, type: string): Promise<void>;
 
-  /** ready → open: freezes the entrant rules version, its URL and the closing time. */
+  /**
+   * The entry form's questions, replaced whole. Only before entries open and while the raffle can
+   * still open (not declined, discarded or cancelled); opening freezes them.
+   */
+  setQuestions(id: string, questions: Question[], actor: Actor): Promise<Raffle>;
+  /** ready → open: freezes the entrant rules version, its URL, the closing time and the questions. */
   openEntries(
     id: string,
     input: {
@@ -158,6 +181,10 @@ export function sameDraft(r: Raffle, d: Omit<NewDraft, 'eventTitle' | 'eventDate
   return r;
 }
 
+/** Before entries open, and while the raffle can still open: the questions can change. */
+export const questionsEditable = (r: Pick<Raffle, 'openedAt' | 'stage'>) => !r.openedAt && !['declined', 'discarded', 'cancelled'].includes(r.stage);
+export const QUESTIONS_FROZEN = 'The questions are frozen: entries opened, or the raffle ended.';
+
 /** Why a raffle cannot be marked ready yet, or null. */
 export function readyBlocker(r: Raffle): string | null {
   if (r.funding !== 'paid' && r.funding !== 'in_kind') return 'It is not paid yet (or the in-kind prize has not arrived).';
@@ -183,7 +210,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
   const claims = new Map<string, 'claimed' | 'expired'>();
   let n = 0;
   const active = (entryId: string) => consents.find((c) => c.entryId === entryId && !c.withdrawnAt);
-  const plainEntry = ({ tokenHash: _, ...e }: Entry & { tokenHash: string }): Entry => ({ ...e });
+  const plainEntry = ({ tokenHash: _, ...e }: Entry & { tokenHash: string }): Entry => ({ ...e, answers: { ...e.answers } });
   const record = (raffleId: string, type: string, actor: Actor, payload: Record<string, unknown> = {}) =>
     log.push({ id: String(log.length + 1), raffleId, type, actor, payload, at: now() });
   const must = (id: string) => {
@@ -225,6 +252,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       sharePurpose: null,
       sharePrivacyUrl: null,
       sharingVersion: null,
+      questions: [],
       noticeUrl: null,
       retentionDays: null,
       eraseAfter: null,
@@ -365,6 +393,12 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
     events: async (id) => log.filter((e) => e.raffleId === id).map((e) => ({ ...e })),
     stripeEventSeen: async (e) => seen.has(e),
     markStripeEvent: async (e) => void seen.add(e),
+    async setQuestions(id, questions, actor) {
+      const r = must(id);
+      if (!questionsEditable(r)) throw new RaffleRuleError(QUESTIONS_FROZEN, 'conflict');
+      record(id, 'questions_set', actor, { count: questions.length });
+      return save({ ...r, questions: questions.map((q) => ({ ...q, options: [...q.options] })) });
+    },
     async openEntries(id, { rulesVersion, rulesUrl, closesAt, actor, sharing, retentionDays }) {
       const r = must(id);
       if (r.stage !== 'ready') throw conflict();
@@ -390,8 +424,8 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
       if (existing) return { entry: plainEntry(existing), created: false };
       if (r.stage !== 'open' || !r.closesAt || at.toISOString() >= r.closesAt) throw new RaffleRuleError('Entries are closed.', 'conflict');
       if (entries.some((x) => x.raffleId === raffleId && x.claimCode === e.claimCode)) throw new RaffleRuleError('Claim code taken; try again.', 'conflict');
-      const { mailNonce, noticeDecision, ...input } = e;
-      const entry = { ...input, email: e.email.toLowerCase(), id: `en_${++n}`, raffleId, emailVerifiedAt: null, createdAt: at.toISOString() };
+      const { mailNonce, noticeDecision, answers, ...input } = e;
+      const entry = { ...input, answers: { ...answers }, email: e.email.toLowerCase(), id: `en_${++n}`, raffleId, emailVerifiedAt: null, createdAt: at.toISOString() };
       entries.push(entry);
       if (noticeDecision && r.sharingVersion && r.sharePurpose)
         consents.push({
@@ -617,7 +651,7 @@ export function memoryRaffleStore(opts: { now?: () => Date } = {}): RaffleStore 
           for (const m of mail.values()) if (m.entryId === e.id) mail.delete(m.key);
           const c = active(e.id);
           if (c) c.withdrawnAt = now();
-          Object.assign(e, { tokenHash: '', emailVerifiedAt: null, name: 'Erased', email: `erased-${e.id}@invalid.invalid` });
+          Object.assign(e, { tokenHash: '', emailVerifiedAt: null, answers: {} as Answers, name: 'Erased', email: `erased-${e.id}@invalid.invalid` });
           count++;
         }
       record(rid, 'entries_erased', actor, { count });

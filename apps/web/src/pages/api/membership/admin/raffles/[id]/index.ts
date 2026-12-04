@@ -11,14 +11,16 @@
  *   discard      draft → discarded; the sponsor never saw it
  *   decline      { reason }                  proposed → declined
  *   in_kind      { note, reference? }        the sponsor's prize arrived: funding in kind
- *   ledger       { kind: prize_purchase | delivery, amountChf, note, reference? }
- *   ready        prize bought (or arrived), paid or in kind, terms accepted → ready
+ *   ledger       { kind: prize_purchase | delivery, amountChf, note, reference? }  optional gift accounting
+ *   ready        paid (or the in-kind prize arrived), terms accepted, no open flags → ready; costs are optional
  *   hold         { reason, meetupChanged? }  → on hold (money in: flagged for a refund decision)
  *   resume       on hold → offered or ready (the board decided to go ahead)
  *   cancel       { reason }                  → cancelled (money in: flagged for a refund decision)
  *   refund       { decision: 'refund' }      paid → refund being decided
  *   refunded     { amountChf, reference }    the refund was made in Stripe or by bank: recorded
  *   clear_flag   { flag }
+ *   questions    { questions: [{ label, kind: text | choice, options?, required? }] }  the entry form's
+ *                questions, up to five, replaced whole; until entries open (then frozen)
  *   open         { closesAt (ISO), sharing?: { purpose, privacyUrl } }  ready → entries open, under the approved
  *                entrant rules; with `sharing` (only while the sharing gate is open for this raffle) entrants
  *                get the optional box. All of it is frozen.
@@ -28,7 +30,7 @@
  *   fulfil       { note }                    drawn → prize delivered
  * The winner is emailed privately; the public page shows the claim code only. Slack gets counts.
  */
-import { BOARD_ONLY_STAGES, RaffleRuleError, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
+import { BOARD_ONLY_STAGES, RaffleRuleError, parseQuestions, uniformIndex, type Flag, type Raffle } from '@zurichjs/raffle';
 import { quoteFigures, type QuoteFigures } from '@zurichjs/sponsorship';
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed, readJsonObject } from '../../../../../../server/http.ts';
@@ -134,21 +136,14 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
           await raffles.addLedger(r.id, { kind: body.kind, amountMinor: amount, note, reference: text(body.reference, 200) || null }, BOARD);
           return answer((await raffles.get(r.id))!);
         }
-        case 'ready': {
-          const ledger = await raffles.ledger(r.id);
-          const prize = ledger.some((e) => e.kind === (r.fulfilment === 'in_kind' ? 'in_kind_received' : 'prize_purchase'));
-          if (!prize) throw new RaffleRuleError(r.fulfilment === 'in_kind' ? 'Record that the prize arrived first.' : 'Record the prize purchase, with its receipt, first.');
+        case 'ready':
           return answer(await raffles.moveStage(r.id, { from: r.stage, to: 'ready', actor: BOARD }));
-        }
         case 'hold':
           return stop('on_hold', text(body.reason, 1000));
         case 'cancel':
           return stop('cancelled', text(body.reason, 1000));
         case 'resume': {
           if (r.stage !== 'on_hold') throw new RaffleRuleError('Only a raffle on hold can go ahead again.');
-          const ledger = await raffles.ledger(r.id);
-          if (!ledger.some((e) => e.kind === (r.fulfilment === 'in_kind' ? 'in_kind_received' : 'prize_purchase')))
-            throw new RaffleRuleError('Record the prize receipt or delivery before resuming.');
           if (r.openedAt) {
             if (r.heldFrom !== 'open' && r.heldFrom !== 'closed' && r.heldFrom !== 'drawn') throw new RaffleRuleError('The paused stage needs review.');
             return answer(await raffles.moveStage(r.id, { from: 'on_hold', to: r.heldFrom, actor: BOARD }));
@@ -212,6 +207,11 @@ export const handleAdminRaffle = (request: Request, id: string, deps: SponsorAdm
               retentionDays: policy.raffleRetentionDays,
             }),
           );
+        }
+        case 'questions': {
+          const parsed = parseQuestions(body.questions);
+          if (!parsed.ok) return fail(400, parsed.error, { field: parsed.index === undefined ? 'questions' : `question-${parsed.index}` });
+          return answer(await raffles.setQuestions(r.id, parsed.value, BOARD));
         }
         case 'close': {
           const out = await raffles.moveStage(r.id, { from: 'open', to: 'closed', actor: BOARD });

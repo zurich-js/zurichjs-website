@@ -247,11 +247,15 @@ describe('raffle add-ons', () => {
     // Slack got company and meetup only.
     expect(slack.join('\n')).not.toMatch(/@/);
 
-    // Gift accounting: not ready without a prize purchase; underspend shown for the board to decide.
-    expect((await act(id, { action: 'ready' })).status).toBe(409);
-    expect((await act(id, { action: 'ledger', kind: 'prize_purchase', amountChf: '420.50', note: 'Keyboard, receipt 4471', reference: '4471' })).status).toBe(200);
+    // Paid and accepted is enough to be ready: recording a cost is optional (owner, 4th December 2026).
     const ready = (await (await act(id, { action: 'ready' })).json()) as Record<string, any>;
-    expect(ready.raffle).toMatchObject({ stage: 'ready', settlement: { state: 'underspend', spentLabel: 'CHF 420.50', differenceLabel: 'CHF 79.50' } });
+    expect(ready.raffle).toMatchObject({ stage: 'ready', settlement: { state: 'not_spent' } });
+    // Gift accounting, when recorded: underspend shown for the board to decide.
+    const costed = (await (await act(id, { action: 'ledger', kind: 'prize_purchase', amountChf: '420.50', note: 'Keyboard, receipt 4471', reference: '4471' })).json()) as Record<
+      string,
+      any
+    >;
+    expect(costed.raffle).toMatchObject({ stage: 'ready', settlement: { state: 'underspend', spentLabel: 'CHF 420.50', differenceLabel: 'CHF 79.50' } });
 
     // Cancelled with money in: flagged for a refund decision; nothing refunded by itself.
     expect((await act(id, { action: 'cancel' })).status).toBe(400);

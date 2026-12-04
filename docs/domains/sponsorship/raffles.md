@@ -3,7 +3,7 @@ type: Domain
 title: Raffle add-ons
 description: The optional, separately paid raffle an existing sponsor can add to a meetup, from the board's switch, the sponsor's proposal or the board's draft, and the board's offer to payment, gift accounting and readiness, with the raffle terms gate and the eligibility rule.
 tags: [sponsorship, raffle, stripe]
-timestamp: '2026-12-01T00:00:00Z'
+timestamp: '2026-12-04T00:00:00Z'
 ---
 
 # Raffle add-ons
@@ -51,7 +51,7 @@ Two separate states, owned by one store. Paying never opens entries, and a refun
 | `draft`, `discarded`    | the board prepared it, or dropped it, before any offer; the sponsor sees neither        |
 | `proposed`              | the sponsor proposed it (meetup, prize, quantity, budget, who gets the prize)           |
 | `offered`               | the board set the amount and who covers the fees, under approved raffle terms           |
-| `ready`                 | paid (or the prize arrived in kind), terms accepted, and the prize bought or received   |
+| `ready`                 | paid (or the prize arrived in kind), terms accepted, no open flags                      |
 | `open`                  | entries open, under approved entrant rules; the terms are frozen                        |
 | `closed`                | no more entries                                                                         |
 | `drawn`                 | a winner is drawn (redraws stay in this stage)                                          |
@@ -78,7 +78,7 @@ Every offer the board makes (added and offered, a draft, a proposal, a new offer
 
 ## Gift accounting
 
-`raffle_ledger` is append-only, in rappen: payments, prize purchases and delivery (with receipt numbers), refunds, and in-kind arrivals. The board sees money received, money spent and the difference as underspend, overspend or balanced. What happens with a difference is the board's decision; nothing settles it automatically. A raffle is marked ready only once the prize purchase (or its in-kind arrival) is recorded.
+`raffle_ledger` is append-only, in rappen: payments, prize purchases and delivery (with receipt numbers), refunds, and in-kind arrivals. The board sees money received, money spent and the difference as underspend, overspend or balanced. What happens with a difference is the board's decision; nothing settles it automatically. Recording prize and delivery costs is optional (owner, 4th December 2026): marking a raffle ready, or resuming one from a hold, needs only the payment (or the in-kind arrival), the accepted terms and no open flags.
 
 ## Cancelling, holds and refunds
 

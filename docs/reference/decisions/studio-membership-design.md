@@ -258,3 +258,7 @@ None.
 
 - The sponsor's page does not list people. A sponsor asks for a person, and the board adds them in the admin area. This replaces the colleagues a sponsor managed itself ("Self-serve sponsorships", 18th November 2026).
 - **Agent's choices:** someone who has access already can be asked for, so the board can email them again; a request while one is open posts another Slack note; declining emails nobody.
+
+## Raffle costs are optional (owner, 4th December 2026)
+
+- A raffle can be marked ready, or resumed from a hold, without a recorded prize or delivery cost. Gift accounting stays available as an optional record.

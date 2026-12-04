@@ -257,7 +257,7 @@ function RaffleCard({
   if (s === 'draft') actions.push(['offer', 'Offer to the sponsor'], ['discard', 'Discard draft']);
   if (s === 'proposed') actions.push(['decline', 'Decline']);
   if (r.fulfilment === 'in_kind' && r.funding === 'unpaid' && s === 'offered') actions.push(['in_kind', 'Prize arrived']);
-  if (r.fulfilment === 'zurichjs' && money) actions.push(['ledger', 'Record a cost']);
+  if (r.fulfilment === 'zurichjs' && money) actions.push(['ledger', 'Record a cost (optional)']);
   if (s === 'offered') actions.push(['ready', 'Mark ready']);
   if (s === 'on_hold') actions.push(['resume', 'Go ahead']);
   if (['offered', 'ready', 'open', 'closed', 'drawn'].includes(s)) actions.push(['hold', 'Put on hold']);

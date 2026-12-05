@@ -12,6 +12,8 @@ import { handleAdminLogout } from '../src/pages/api/membership/admin/logout.ts';
 import { handleAdminMember } from '../src/pages/api/membership/admin/members/[id]/index.ts';
 import { handleAdminConfirmResignation } from '../src/pages/api/membership/admin/members/[id]/confirm-resignation.ts';
 import { handleAdminResign } from '../src/pages/api/membership/admin/members/[id]/resign.ts';
+import { handleAdminCertificate } from '../src/pages/api/membership/admin/members/[id]/certificates/[cid]/index.ts';
+import { handleSendCertificate } from '../src/pages/api/membership/admin/members/[id]/certificates/[cid]/send.ts';
 import { handleAdminUndoResignation } from '../src/pages/api/membership/admin/members/[id]/undo-resignation.ts';
 import { handleAddMember, handleAdminMembers } from '../src/pages/api/membership/admin/members/index.ts';
 import { handleInvite } from '../src/pages/api/membership/admin/invite.ts';
@@ -376,6 +378,56 @@ describe('admin API', () => {
     // Someone who is a member already is not invited.
     expect((await post({ ...body, email: 'ada@example.com' })).status).toBe(409);
     expect((await (await post({ ...body, email: 'not-an-email' })).json()) as object).toMatchObject({ field: 'email' });
+  });
+
+  it("downloads a member's certificate and emails it to them", async () => {
+    const cert = await store.issueCertificate(id, { periodStart: '2026-05-23', periodEnd: '2027-05-23', stripeInvoiceId: null }, { kind: 'board', id: 'admin' });
+    const path = `/api/membership/admin/members/${id}/certificates/${cert.id}`;
+    const signature = async () => null;
+
+    expect((await handleAdminCertificate(new Request(`${SITE}${path}`), id, cert.id, { env, store, signature })).status).toBe(401);
+    expect((await handleAdminCertificate(asAdmin(path), id, 'nope', { env, store, signature })).status).toBe(404);
+    expect((await handleAdminCertificate(asAdmin(path), 'nope', cert.id, { env, store, signature })).status).toBe(404);
+    const pdf = await handleAdminCertificate(asAdmin(path), id, cert.id, { env, store, signature });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get('content-type')).toBe('application/pdf');
+    expect(pdf.headers.get('content-disposition')).toBe(`attachment; filename="ZurichJS-membership-${cert.number}.pdf"`);
+    expect(new TextDecoder().decode((await pdf.arrayBuffer()).slice(0, 5))).toBe('%PDF-');
+
+    const sent: { to: string[]; subject: string; attachments: { filename: string }[]; key: string | null }[] = [];
+    const fetch = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      sent.push({ to: body.to, subject: body.subject, attachments: body.attachments, key: new Headers(init.headers).get('idempotency-key') });
+      return new Response('{"id":"e"}');
+    }) as unknown as typeof globalThis.fetch;
+    const send = (init: { origin?: string | null } = {}) =>
+      handleSendCertificate(asAdmin(`${path}/send`, { method: 'POST', body: {}, ...init }), id, cert.id, { env, store, signature, fetch });
+
+    expect((await send({ origin: 'https://evil.example' })).status).toBe(403);
+    expect(sent).toHaveLength(0);
+    const res = await send();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, to: 'ada@example.com' });
+    expect(sent[0]).toMatchObject({
+      to: ['ada@example.com'],
+      subject: `Your ZurichJS certificate of membership ${cert.number}`,
+      attachments: [{ filename: `ZurichJS-membership-${cert.number}.pdf` }],
+    });
+    // Every send is its own email: the board can send it again.
+    expect((await send()).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.key).not.toBe(sent[1]!.key);
+    expect((await store.events(id)).filter((e) => e.type === 'certificate_sent')).toHaveLength(2);
+
+    // Without email configured nothing is sent, and the board is told.
+    const noEmail = await handleSendCertificate(asAdmin(`${path}/send`, { method: 'POST', body: {} }), id, cert.id, {
+      env: { ...env, RESEND_API_KEY: undefined },
+      store,
+      signature,
+      fetch,
+      log: () => {},
+    });
+    expect(noEmail.status).toBe(502);
   });
 
   it('exports CSV, neutralising spreadsheet formulas', async () => {

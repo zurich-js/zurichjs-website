@@ -65,8 +65,10 @@ export interface IssueDeps {
 export async function sendCertificate(
   m: Member,
   cert: Certificate,
-  template: 'membership-manual-payment' | 'membership-ported' | 'membership-renewed' | 'membership-welcome',
+  template: 'membership-certificate' | 'membership-manual-payment' | 'membership-ported' | 'membership-renewed' | 'membership-welcome',
   deps: Omit<IssueDeps, 'store' | 'actor'>,
+  /** Defaults to one per certificate, so a retried issue never emails twice; the board's resend passes its own. */
+  idempotencyKey = `member-certificate:${cert.id}`,
 ) {
   const log = deps.log ?? console.log;
   const pdf = await certificatePdf(cert, await (deps.signature ?? (() => loadSignature(log)))());
@@ -77,9 +79,5 @@ export async function sendCertificate(
     nextPayment: longDate(cert.periodEnd),
   };
   const email = renderEmail(template, props);
-  return sendMemberEmail(
-    deps.env,
-    { to: m.email, ...email, attachments: [{ filename: certificateFilename(cert), content: pdf }] },
-    { idempotencyKey: `member-certificate:${cert.id}`, log, fetch: deps.fetch },
-  );
+  return sendMemberEmail(deps.env, { to: m.email, ...email, attachments: [{ filename: certificateFilename(cert), content: pdf }] }, { idempotencyKey, log, fetch: deps.fetch });
 }

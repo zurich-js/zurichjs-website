@@ -1,5 +1,10 @@
 # Knowledge updates
 
+## 2026-12-05
+
+- **Update**: the board downloads any member's certificate and emails it to them from the member panel in the admin area; each send is its own email and is logged as `certificate_sent` (owner, 5th December 2026; [Membership API](/domains/membership/api.md), [Membership frontend](/domains/membership/frontend.md)).
+- **Update**: the president's signature on certificates sits right of the line's middle and crosses the line; a missing `signature.png` in the Blobs store is now logged instead of passing silently (owner, 5th December 2026; [Membership](/domains/membership/overview.md)).
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").

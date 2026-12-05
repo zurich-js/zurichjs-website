@@ -98,16 +98,21 @@ export async function renderCertificate(c: CertificateData, a: CertificateAssets
   y -= 34;
   text(`${longDate(c.periodStart)} to ${longDate(lastDay(c.periodEnd))}`, left, y, 22, bold);
 
-  // Signature block, bottom right.
+  // Signature block, bottom right. The line first, so the ink sits on top of it like a pen signature.
   const sigX = width - left - 240;
   const lineY = 128;
+  page.drawLine({ start: { x: sigX, y: lineY }, end: { x: sigX + 240, y: lineY }, thickness: 0.8, color: BLACK });
   if (a.signature) {
     const sig = await doc.embedPng(a.signature);
-    // Fit inside 190 × 95 pt, keeping the signature's proportions.
-    const scale = Math.min(190 / sig.width, 95 / sig.height);
-    page.drawImage(sig, { x: sigX + 10, y: lineY + 4, width: sig.width * scale, height: sig.height * scale });
+    // Fit inside 200 × 110 pt, keeping its proportions, centred a little right of the line's middle (owner,
+    // 5th December 2026). A tall, slanted signature reaches down past the printed name to the title, as a
+    // pen would; a wide one would run over the name, so it only dips under the line.
+    const scale = Math.min(200 / sig.width, 110 / sig.height);
+    const w = sig.width * scale;
+    const x = Math.min(sigX + 240 * 0.6 - w / 2, sigX + 240 - w);
+    const dip = sig.width / sig.height <= 1.25 ? 31 : 8;
+    page.drawImage(sig, { x, y: lineY - dip, width: w, height: sig.height * scale });
   }
-  page.drawLine({ start: { x: sigX, y: lineY }, end: { x: sigX + 240, y: lineY }, thickness: 0.8, color: BLACK });
   text(SIGNATORY.name, sigX, lineY - 20, 14, bold);
   text(`${SIGNATORY.title}, ${ASSOCIATION.name}`, sigX, lineY - 38, 11, regular, GREY);
 

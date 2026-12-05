@@ -562,12 +562,20 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
         {d.certificates.length ? (
           <ul class="m-0 p-0 list-none flex flex-col gap-1.5">
             {d.certificates.map((c, i) => (
-              <li key={c.id} class="flex flex-wrap items-center gap-2 text-compact">
-                <span>
-                  <b>{c.number}</b>, {c.levelName}, {c.term}
-                </span>
-                {i === 0 && <Tag tone="black">Latest</Tag>}
-              </li>
+              <CertificateRow
+                key={c.id}
+                memberId={id}
+                c={c}
+                latest={i === 0}
+                email={m.email}
+                onSent={(text) => {
+                  setError('');
+                  setNotice(text);
+                  void load();
+                }}
+                onError={setError}
+                onSignedOut={onSignedOut}
+              />
             ))}
           </ul>
         ) : (
@@ -706,6 +714,73 @@ function InviteMember({ onInvited, onSignedOut }: { onInvited: (id: string) => v
         </SubmitButton>
       </form>
     </section>
+  );
+}
+
+/** One certificate in the member panel: download the signed PDF, or email it to the member (asks first). */
+function CertificateRow({
+  memberId,
+  c,
+  latest,
+  email,
+  onSent,
+  onError,
+  onSignedOut,
+}: {
+  memberId: string;
+  c: CertificateView;
+  latest: boolean;
+  email: string;
+  onSent: (text: string) => void;
+  onError: (text: string) => void;
+  onSignedOut: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const base = `/api/membership/admin/members/${memberId}/certificates/${c.id}`;
+  return (
+    <li class="flex flex-col gap-2 text-compact">
+      <div class="flex flex-wrap items-center gap-2">
+        <span>
+          <b>{c.number}</b>, {c.levelName}, {c.term}
+        </span>
+        {latest && <Tag tone="black">Latest</Tag>}
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <Button variant="secondary" href={base} external={false}>
+          Download PDF
+        </Button>
+        {asking ? (
+          <>
+            <span>
+              Email {c.number} to {email}?
+            </span>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                const { status, body } = await api<{ to: string }>(`${base}/send`, { method: 'POST', body: '{}' });
+                setBusy(false);
+                setAsking(false);
+                if (status === 401) return onSignedOut();
+                if (status !== 200) return onError(body.error ?? 'Could not send the certificate.');
+                onSent(`Certificate ${c.number} emailed to ${body.to}.`);
+              }}
+            >
+              {busy ? 'Sending…' : 'Send'}
+            </Button>
+            <Button variant="plain" disabled={busy} onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" onClick={() => setAsking(true)}>
+            Email to member
+          </Button>
+        )}
+      </div>
+    </li>
   );
 }
 

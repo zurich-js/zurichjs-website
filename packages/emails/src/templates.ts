@@ -238,6 +238,24 @@ function membershipRenewed(p: TermProps): EmailContent {
   };
 }
 
+/** The board sends a member one of their certificates again, from the admin area. */
+function membershipCertificate(p: TermProps): EmailContent {
+  return {
+    subject: `Your ZurichJS certificate of membership ${p.certificateNumber}`,
+    preheader: `Your certificate of membership for ${p.term} is attached.`,
+    heading: `Hi ${firstName(p.name)}`,
+    blocks: [
+      { kind: 'p', text: `Your certificate of membership of the Swiss JavaScript Group (${p.certificateNumber}) is attached.` },
+      {
+        kind: 'summary',
+        rows: [['Membership', p.levelName], ...(p.organisationName ? ([['Organisation', p.organisationName]] as [string, string][]) : []), ['Term', p.term]],
+      },
+      { kind: 'p', text: 'All your certificates are also on your account page.' },
+      { kind: 'button', label: 'Open your account page', url: p.accountUrl },
+    ],
+  };
+}
+
 function membershipManualPayment(p: TermProps): EmailContent {
   return {
     subject: 'Your ZurichJS membership payment is recorded',
@@ -519,6 +537,7 @@ const TEMPLATES = {
   'membership-renewed': membershipRenewed,
   'membership-ported': membershipPorted,
   'membership-manual-payment': membershipManualPayment,
+  'membership-certificate': membershipCertificate,
   'membership-email-changed': membershipEmailChanged,
   'membership-invite': membershipInvite,
   'automatic-payment-set-up': automaticPaymentSetUp,

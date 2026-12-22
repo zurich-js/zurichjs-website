@@ -111,6 +111,8 @@ export async function handleCfpMessage(job: CfpJob, deps: CfpDeps): Promise<stri
     await say(CFP_MESSAGES.sending);
     return 'submitting';
   }
+  // They pressed Submit and it never finished: finish it as it was sent, before anything is edited.
+  if (draft.status === 'stalled') return submitDraft(draft, {}, deps, (text) => slack.ephemeral(job.channel, job.user, job.threadTs, text));
 
   const hit = await turnLimit(store, owner(draft), now(), deps.env);
   if (hit) {
@@ -124,17 +126,17 @@ export async function handleCfpMessage(job: CfpJob, deps: CfpDeps): Promise<stri
   let messages = cfpThreadToMessages(thread, bot, job.user, job.ts);
   if (!messages.length) messages = [{ role: 'user', content: job.text.replace(/<[@#!][^>]*>/g, '').trim() || 'Hi' }];
 
-  let steps = 1;
+  let calls = 0;
   try {
-    const r = await runCfpTurn({ model: deps.model(), store, draft, messages });
-    steps = r.steps;
+    const r = await runCfpTurn({ model: deps.model(), store, draft, messages, onModelCall: () => calls++ });
+    if (r.error) deps.log?.(`the model failed after changing the draft: ${(r.error as Error).message}`);
     const show = r.draft && (r.confirm || r.changed) ? r.draft.fields : undefined;
     // The notification text is escaped like the blocks: the model never posts a mention or a link.
     await say(escapeMrkdwn(r.text), replyBlocks(r.text, show));
     if (r.confirm && r.draft) await showConfirmation(r.draft, deps);
     return r.confirm ? 'confirmation shown' : r.discarded ? 'discarded' : 'replied';
   } finally {
-    await store.record('model_call', job.team, null, Math.max(1, Math.min(100, steps))).catch(() => undefined);
+    await store.record('model_call', job.team, null, Math.max(1, Math.min(100, calls))).catch(() => undefined);
   }
 }
 
@@ -186,7 +188,7 @@ export async function handleCfpAction(a: CfpAction, deps: CfpDeps): Promise<stri
       await store.update(draft.id, owner(draft), { photo: a.selected === 'yes' });
       return `photo ${a.selected === 'yes' ? 'yes' : 'no'}`;
     case CFP_ACTIONS.edit:
-      await answer(CFP_MESSAGES.keepEditing);
+      await answer(draft.status === 'draft' ? CFP_MESSAGES.keepEditing : CFP_MESSAGES.sending);
       return 'keep editing';
     case CFP_ACTIONS.email:
       if (a.triggerId) await slack.openView(a.triggerId, emailView({ draftId: draft.id, channel: draft.channel, threadTs: draft.threadTs, responseUrl: a.responseUrl }));
@@ -198,7 +200,7 @@ export async function handleCfpAction(a: CfpAction, deps: CfpDeps): Promise<stri
   }
 }
 
-async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer: (t: string) => Promise<void>): Promise<string> {
+async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 'responseUrl'>, deps: CfpDeps, answer: (t: string) => Promise<void>): Promise<string> {
   const { store, slack, now = () => new Date() } = deps;
   const who = owner(draft);
   if ((await submissionsToday(store, who, now())) >= CFP_MAX_SUBMISSIONS_PER_DAY) {

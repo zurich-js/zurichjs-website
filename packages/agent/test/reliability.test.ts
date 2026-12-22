@@ -4,7 +4,9 @@
  * that stops in the middle.
  */
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
+import { tool } from 'ai';
+import { z } from 'zod';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ChangeLog,
   buildTools,
@@ -64,6 +66,29 @@ describe('a turn', () => {
     ]);
     await runTurn({ model, store: f.store, messages: user, now });
     expect(f.draftOf('evt-nov')!.talks).toHaveLength(2);
+  });
+
+  it('after a timeout: reports the write that was under way, and starts none that waited', async () => {
+    const f = fakeStore([NOV]);
+    const patch = f.store.saveDraft;
+    f.store.saveDraft = async (doc) => {
+      await new Promise((r) => setTimeout(r, 80));
+      return patch(doc);
+    };
+    const abort = new AbortController();
+    let late = 0;
+    const model = scripted([step([call('1', 'updateEventDraft', { slug: SLUG, status: 'full' }), call('2', 'late', {})], 'tool-calls')]);
+    const real = AbortSignal.any;
+    const spy = vi.spyOn(globalThis.AbortSignal, 'any').mockImplementation((signals) => real.call(AbortSignal, [...signals, abort.signal]));
+    setTimeout(() => abort.abort(new Error('timeout')), 20);
+    const extra = {
+      instructions: '',
+      tools: { late: tool({ inputSchema: z.object({}), execute: async () => ++late }) },
+    };
+    const r = await runTurn({ model, store: f.store, messages: user, now, extra });
+    spy.mockRestore();
+    expect(r.changes.map((c) => c.id)).toEqual(['evt-nov']);
+    expect(late).toBe(0);
   });
 
   it('still returns the drafts it changed when the model then fails', async () => {
@@ -158,6 +183,21 @@ describe('event edits', () => {
     await expect(update(f, { endTime: '17:00' })).rejects.toThrow('before the start');
   });
 
+  it('refuse an end the change to summer time skips', async () => {
+    const f = fakeStore([{ ...NOV, datetime: zurichToUtcIso('2027-03-26', '22:00'), endsAt: zurichToUtcIso('2027-03-27', '02:30') }]);
+    await expect(update(f, { date: '2027-03-27' })).rejects.toThrow('02:30 does not exist on 2027-03-28');
+    await update(f, { date: '2027-04-03' });
+    expect(f.draftOf('evt-nov')!.endsAt).toBe(zurichToUtcIso('2027-04-04', '02:30'));
+  });
+
+  it('drop the address when only the city is another one', async () => {
+    const f = fakeStore([NOV]);
+    await update(f, { venue: { name: 'Venue AG', city: 'Zurich', directions: '3rd floor' } });
+    expect(f.draftOf('evt-nov')!.venue).toMatchObject({ street: 'Hardstrasse 201' });
+    await update(f, { venue: { name: 'Venue AG', city: 'Winterthur' } });
+    expect(f.draftOf('evt-nov')!.venue).toEqual({ _type: 'object', name: 'Venue AG', city: 'Winterthur' });
+  });
+
   it('refuse dates and times that do not exist', () => {
     const schema = buildTools(fakeStore([]).store, new ChangeLog(), now).updateEventDraft!.inputSchema as unknown as { safeParse(v: unknown): { success: boolean } };
     expect(schema.safeParse({ slug: SLUG, date: '2027-02-28', doorsTime: '18:30' }).success).toBe(true);
@@ -182,6 +222,19 @@ it('a proposal from a merged duplicate goes to the profile it was merged into, a
   expect(out.speakerProfilesNowShown ?? []).toEqual([]);
   expect(f.draftOf('dup')).toBeUndefined();
   for (const id of ['p1', out.talk as string]) expect(f.draftOf(id)!.speakers).toMatchObject([{ _ref: 'ada' }]);
+});
+
+it('follows merges to the last profile, and drops a duplicate listed next to it', async () => {
+  const f = fakeStore([
+    { ...NOV, talks: [] },
+    speaker('dup', { isVisible: false }),
+    speaker('middle', { isVisible: false, legacySlugs: ['dup'] }),
+    speaker('last', { legacySlugs: ['middle', 'dup'] }),
+    { ...proposal('p1', 'dup'), speakers: [ref('dup'), ref('last')] },
+  ]);
+  await run(buildTools(f.store, new ChangeLog(), now), 'scheduleProposal', { proposal: 'p1', event: SLUG });
+  expect(f.draftOf('middle')).toBeUndefined();
+  expect((f.draftOf('p1')!.speakers as { _ref: string }[]).map((s) => s._ref)).toEqual(['last']);
 });
 
 describe('what the model reads', () => {
@@ -301,7 +354,7 @@ it('one speaker’s failed email leaves Send open for them only, even days later
     { ...proposal('p1', 'ada'), status: 'scheduled', talkReference: ref('talk') },
   ]);
   const asked: string[][] = [];
-  const click = (error?: string) =>
+  const click = (error?: string, configured = true) =>
     handleTalkEmailClick({
       action: SEND_TALK_EMAIL,
       value: '{"s":"p1","e":"evt-nov"}',
@@ -309,13 +362,14 @@ it('one speaker’s failed email leaves Send open for them only, even days later
       publishers: new Set(['U1']),
       store: f.store,
       send: async (_t, speakers) =>
-        (asked.push(speakers.map((s) => s.id)), speakers).map((s) => (s.id === 'grace' && error ? { speaker: s, sent: false, error } : { speaker: s, sent: true })),
+        (asked.push(speakers.map((s) => s.id)), speakers).map((s) => (s.id === 'grace' && error ? { speaker: s, sent: false, error } : { speaker: s, sent: configured })),
       now,
     });
   const first = await click('Resend 500');
   expect(first.message).toContain('Sent to ada, but the email to grace did not go out');
   expect(first.card).toBeUndefined();
+  expect((await click(undefined, false)).message).toContain('email is not set up');
   expect((await click()).card!.text).toContain('Sent to ada and grace');
-  expect(asked).toEqual([['ada', 'grace'], ['grace']]);
+  expect(asked).toEqual([['ada', 'grace'], ['grace'], ['grace']]);
   expect((await click()).card!.text).toContain('Already sent');
 });

@@ -146,9 +146,10 @@ const SENT_NOTE = 'Scheduled email sent on';
 const sentNote = (t: ScheduledTalk, user: string, when: string) => `${SENT_NOTE} ${when} by <@${user}> for ${t.eventTitle}`;
 /** Written when some of a talk's speakers got it and others did not, so Send only goes to the ones left. */
 const PART_NOTE = 'Scheduled email sent to';
-const partNote = (t: ScheduledTalk, s: ScheduledSpeaker, user: string, when: string) => `${PART_NOTE} ${s.name} (${s.id}) on ${when} by <@${user}> for ${t.eventTitle}`;
+const partNote = (t: ScheduledTalk, s: ScheduledSpeaker, user: string, when: string) =>
+  `${PART_NOTE} ${s.name} (${s.id}) on ${when} by <@${user}> for ${t.eventTitle} (${t.eventId})`;
 const gotIt = (t: ScheduledTalk, s: ScheduledSpeaker) =>
-  t.reviewNotes.split('\n').some((l) => l.startsWith(PART_NOTE) && l.includes(` (${s.id}) on `) && l.endsWith(` for ${t.eventTitle}`));
+  t.reviewNotes.split('\n').some((l) => l.startsWith(PART_NOTE) && l.includes(` (${s.id}) on `) && l.endsWith(` (${t.eventId})`));
 const alreadySent = (t: ScheduledTalk) => t.reviewNotes.split('\n').some((l) => l.startsWith(SENT_NOTE) && l.endsWith(` for ${t.eventTitle}`));
 
 export interface SlackCard {
@@ -268,7 +269,7 @@ export async function handleTalkEmailClick(c: TalkEmailClick): Promise<TalkEmail
       message: `${now.length ? `Sent to ${escMrkdwn(names(now.map((sp) => sp.name)))}, but the` : 'The'} email to ${escMrkdwn(names(failed.map((r) => r.speaker.name)))} did not go out (${escMrkdwn(failed[0]!.error!)}). Press Send email again: it goes only to who is left.`,
     };
   }
-  if (!sent.size) return { message: 'Not sent: email is not set up on this site (RESEND_API_KEY). Nothing changed.' };
+  if (results.some((r) => !r.sent)) return { message: 'Not sent: email is not set up on this site (RESEND_API_KEY). Nothing changed.' };
   await appendReviewNote(c.store, t.submissionId, sentNote(t, c.user, when));
   const to = t.speakers.filter((sp) => sent.has(sp.id)).map((sp) => sp.name);
   const missing = t.speakers.filter((sp) => !sent.has(sp.id)).map((sp) => sp.name);

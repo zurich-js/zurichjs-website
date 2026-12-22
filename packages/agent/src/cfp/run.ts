@@ -11,6 +11,8 @@ export interface CfpTurnInput {
   draft: CfpDraft;
   messages: ModelMessage[];
   maxSteps?: number;
+  /** Called before every model call, for the daily cap: also counts the calls of a turn that fails. */
+  onModelCall?: () => void;
 }
 
 export interface CfpTurnResult {
@@ -21,27 +23,38 @@ export interface CfpTurnResult {
   /** submitMyDraft was called on a complete draft: show the private confirmation. */
   confirm: boolean;
   discarded: boolean;
-  /** Model calls made, for the daily cap. */
-  steps: number;
+  /** The model failed after a tool had changed, confirmed or deleted the draft: the rest of the result still holds. */
+  error?: unknown;
 }
 
-export async function runCfpTurn({ model, store, draft, messages, maxSteps = 5 }: CfpTurnInput): Promise<CfpTurnResult> {
+export async function runCfpTurn({ model, store, draft, messages, maxSteps = 5, onModelCall }: CfpTurnInput): Promise<CfpTurnResult> {
   const state = new CfpTurnState(draft);
-  const result = await generateText({
-    model,
-    system: cfpSystemPrompt(),
-    messages,
-    tools: buildCfpTools(store, state),
-    stopWhen: stepCountIs(maxSteps),
-    maxOutputTokens: 800,
-    timeout: { totalMs: 3 * 60_000 },
-  });
+  let reply = '';
+  let error: unknown;
+  try {
+    const result = await generateText({
+      model,
+      system: cfpSystemPrompt(),
+      messages,
+      tools: buildCfpTools(store, state),
+      stopWhen: stepCountIs(maxSteps),
+      maxOutputTokens: 800,
+      timeout: { totalMs: 3 * 60_000 },
+      prepareStep: () => void onModelCall?.(),
+    });
+    reply = result.text.trim();
+  } catch (err) {
+    if (!state.changed && !state.confirm && !state.discarded) throw err;
+    error = err;
+  }
   const text =
-    result.text.trim() ||
+    reply ||
     (state.discarded
       ? 'Done, I deleted your draft. Mention me in a new message whenever you want to start again.'
       : state.confirm
         ? 'Here is your draft. Check the message only you can see, then press Submit.'
-        : 'Sorry, I did not get that. What is your talk about?');
-  return { text, draft: state.draft, changed: state.changed, confirm: state.confirm, discarded: state.discarded, steps: result.steps.length };
+        : error
+          ? 'Something went wrong on my side, but your draft is saved. Send me your last message again if something is missing.'
+          : 'Sorry, I did not get that. What is your talk about?');
+  return { text, draft: state.draft, changed: state.changed, confirm: state.confirm, discarded: state.discarded, ...(error ? { error } : {}) };
 }

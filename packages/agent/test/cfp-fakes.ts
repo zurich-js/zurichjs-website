@@ -46,7 +46,7 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
     },
     async claim(id, o) {
       const d = drafts.get(id);
-      if (!d || !mine(d, o) || d.status !== 'draft') return null;
+      if (!d || !mine(d, o) || d.status === 'submitting') return null;
       d.status = 'submitting';
       return structuredClone(d);
     },

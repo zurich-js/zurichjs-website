@@ -93,8 +93,8 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
       description: 'How many members there are, and how many in each status (including resignations waiting for the board and confirmed ones).',
       inputSchema: z.object({}),
       execute: async () => {
-        // Not search(), which stops at 1000 rows.
-        const [counts, resigning] = await Promise.all([store.statusCounts(), store.byStatus('resigning')]);
+        // byStatus() stops at 500 rows, search() at 1000.
+        const [counts, resigning] = await Promise.all([store.statusCounts(), store.search({ status: 'resigning', limit: 1000 })]);
         return {
           members: STATUSES.filter(isMember).reduce((n, s) => n + (counts[s] ?? 0), 0),
           byStatus: Object.fromEntries(STATUSES.map((s) => [s, counts[s] ?? 0])),

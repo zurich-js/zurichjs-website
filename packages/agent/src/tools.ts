@@ -54,13 +54,20 @@ type EventFields = z.infer<typeof eventFields>;
 /** Raw Sanity event as stored (draft or published). */
 type EventDoc = SanityDoc & EventDocumentForReadiness & { id?: { current?: string }; endsAt?: string; venueNote?: string; practical?: unknown[] };
 
+/** Like zurichToUtcIso, but refuses a time that the change to summer time skips (02:30 that night). */
+function zurichInstant(day: string, time: string): string {
+  const iso = zurichToUtcIso(day, time);
+  if (zurichDate(iso) !== day || zurichTime(iso) !== time) throw new Error(`${time} does not exist on ${day}: the clocks change that night. Ask the organiser for another time.`);
+  return iso;
+}
+
 /** The end of an evening that starts at `time`: an end like 00:30 is on the next day. */
 function endAfter(day: string, time: string, end: string): string {
-  if (end > time) return zurichToUtcIso(day, end);
+  if (end > time) return zurichInstant(day, end);
   const next = new Date(Date.parse(day) + 24 * 3600_000).toISOString().slice(0, 10);
   const hours = (Date.parse(zurichToUtcIso(next, end)) - Date.parse(zurichToUtcIso(day, time))) / 3600_000;
   if (hours > 12) throw new Error(`The end (${end}) is before the start (${time}). Ask the organiser for the end time and pass endTime.`);
-  return zurichToUtcIso(next, end);
+  return zurichInstant(next, end);
 }
 
 /** Turns tool input into Sanity fields (with legacy location/address kept in sync, as the Studio asks). */
@@ -74,7 +81,7 @@ function toSanityFields(input: EventFields, current: EventDoc | null): Record<st
     if (!day) throw new Error('A date (YYYY-MM-DD) is needed to set the start time');
     // Never invent a time (docs/domains/events/overview.md): ask the organiser instead.
     if (!time) throw new Error('A start time (HH:MM in Zurich) is needed with the date. Ask the organiser; never guess it.');
-    set.datetime = zurichToUtcIso(day, time);
+    set.datetime = zurichInstant(day, time);
     // The end moves with the start and keeps its time of day.
     const end = input.endTime ?? (current?.endsAt ? zurichTime(current.endsAt) : undefined);
     if (end) set.endsAt = endAfter(day, time, end);
@@ -85,9 +92,10 @@ function toSanityFields(input: EventFields, current: EventDoc | null): Record<st
   if (input.dateText !== undefined) set.dateText = input.dateText;
   if (input.venue) {
     // The same venue at the same address keeps what the tool cannot see or set (entrance, transport, accessibility).
-    const { name, street, zip } = input.venue;
+    const { name, street, zip, city } = input.venue;
     const old = current?.venue as Partial<NonNullable<EventFields['venue']>> | undefined;
-    const stays = old?.name?.trim().toLowerCase() === name.trim().toLowerCase() && (!street || street === old.street) && (!zip || zip === old.zip);
+    const sameCity = !city || city.localeCompare(old?.city ?? 'Zürich', 'de', { sensitivity: 'base' }) === 0;
+    const stays = old?.name?.trim().toLowerCase() === name.trim().toLowerCase() && (!street || street === old.street) && (!zip || zip === old.zip) && sameCity;
     const kept = stays ? old : {};
     const v = { _type: 'object', city: 'Zürich', ...kept, ...input.venue };
     set.venue = v;

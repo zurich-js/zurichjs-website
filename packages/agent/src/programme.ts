@@ -43,9 +43,14 @@ async function speakersToUse(store: ContentStore, ids: string[]): Promise<Curren
   const docs = [...(await current(store, ids)).values()].filter((d) => d._type === 'speaker') as Current<SpeakerDoc>[];
   if (docs.every((d) => d.isVisible === true)) return docs;
   const everyone = preferDrafts(await store.query<SpeakerDoc[]>(`*[_type == "speaker"]`));
-  const kept = (d: Current<SpeakerDoc>) =>
-    d.isVisible === true ? undefined : everyone.find((o) => publishedIdOf(o._id) !== publishedIdOf(d._id) && o.legacySlugs?.includes(d.id?.current ?? ''));
-  return [...new Map(docs.map((d) => kept(d) ?? d).map((d) => [publishedIdOf(d._id), d])).values()];
+  // Follows the merges to the last profile: one merged into another may have been merged itself since.
+  const kept = (d: Current<SpeakerDoc>, seen: string[] = []): Current<SpeakerDoc> => {
+    if (d.isVisible === true) return d;
+    const passed = [...seen, publishedIdOf(d._id)];
+    const into = everyone.find((o) => !passed.includes(publishedIdOf(o._id)) && o.legacySlugs?.includes(d.id?.current ?? ''));
+    return into ? kept(into, passed) : d;
+  };
+  return [...new Map(docs.map((d) => kept(d)).map((d) => [publishedIdOf(d._id), d])).values()];
 }
 
 /** True when a published version exists (a strong reference to it is allowed). */
@@ -523,7 +528,12 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
             talkReference: await refTo(store, talkId, 'talk', false),
             reviewedAt: now().toISOString(),
             // Only when a merged duplicate was replaced.
-            ...(speakerRefs.some((r) => !p.speakers?.some((old) => old._ref === r._ref)) ? { speakers: speakerRefs } : {}),
+            ...(!same(
+              speakerRefs.map((r) => r._ref),
+              p.speakers?.map((r) => r._ref),
+            )
+              ? { speakers: speakerRefs }
+              : {}),
           },
           { talkReference: { before: null, after: p.title } },
         );

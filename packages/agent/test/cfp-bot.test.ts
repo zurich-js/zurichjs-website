@@ -3,6 +3,7 @@
  * flow from the video ad, who may change a draft, the limits, the email staying private, and
  * prompt-injection attempts.
  */
+import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import {
   CFP_ACTIONS,
@@ -235,6 +236,40 @@ describe('only the thread owner can change or submit', () => {
     const dp = deps({ store, slack: s.slack });
     expect(await handleCfpAction(a, dp)).toBe('submitted');
     expect(await handleCfpAction(a, dp)).toBe('gone');
+  });
+
+  it('a Submit that never finished is finished as it was sent, before anything is edited', async () => {
+    const { store, drafts, d } = await adaThread();
+    drafts.get(d.id)!.status = 'stalled';
+    expect(await store.update(d.id, { team: T, user: ADA_ID }, { fields: { title: 'Edited' } })).toBeNull();
+    const sent: { data: Record<string, unknown>; draftId: string }[] = [];
+    const s = fakeSlack();
+    const dp = deps({ store, slack: s.slack, submit: async (p) => (sent.push(p), { id: 'sub-1' }) });
+    expect(await handleCfpMessage(job({ text: 'change the title to Edited' }), dp)).toBe('submitted');
+    expect(sent).toMatchObject([{ draftId: d.id, data: { title: 'Testing without mocks' } }]);
+    expect(await store.byId(d.id)).toBeNull();
+    expect(s.publicText()).toContain('Proposal received');
+  });
+
+  it('a model that fails halfway: what the tools did is said, and every call counts', async () => {
+    const { store, usage, d } = await adaThread();
+    const failsAfter = (tool: string, input: object) => {
+      let n = 0;
+      return new MockLanguageModelV4({
+        doGenerate: (async () => {
+          if (n++) throw new Error('timeout');
+          return step([call('1', tool, input)], 'tool-calls');
+        }) as never,
+      });
+    };
+    const s = fakeSlack();
+    const turn = (model: MockLanguageModelV4) => handleCfpMessage(job({ text: 'go' }), deps({ store, slack: s.slack, model: () => model }));
+    expect(await turn(failsAfter('submitMyDraft', {}))).toBe('confirmation shown');
+    expect(s.calls.some((c) => c.method === 'ephemeral')).toBe(true);
+    expect(usage.filter((u) => u.kind === 'model_call').at(-1)!.amount).toBe(2);
+    expect(await turn(failsAfter('discardMyDraft', {}))).toBe('discarded');
+    expect(s.publicText()).toContain('I deleted your draft');
+    expect(await store.byId(d.id)).toBeNull();
   });
 
   it('one open draft per person: a second thread points back to the first', async () => {

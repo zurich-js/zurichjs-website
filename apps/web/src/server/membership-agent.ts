@@ -7,6 +7,8 @@
  *     code in membership-slack.ts that only the approvers can press.
  *   - Migrating a member who pays by cash or bank transfer is a form behind a button
  *     (membership-migration.ts). The model only offers it, with no details.
+ *   - Reminding someone to set up automatic payment and deleting a sign-up that never paid are
+ *     cards with a button (membership-actions.ts). The model only offers them.
  *   - What the model sees is kept small, because it goes to the model provider: name,
  *     organisation, level, cycle, status and dates. No email addresses, no notes, no
  *     Stripe ids. The cards under the reply (built here, not by the model) show the email.
@@ -17,6 +19,7 @@
 import { tool, z, type ToolSet } from '@zurichjs/agent';
 import { LEVEL_KEYS, isMember, levelInfo, resignationState, type Member, type MemberStore, type Status } from '@zurichjs/membership';
 import { lastDay, longDate, shortDateTime } from './dates.ts';
+import { whyNot, type MemberAction } from './membership-actions.ts';
 import { resignationLabel } from './membership.ts';
 import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, esc, type SlackBlock } from './membership-slack.ts';
 
@@ -30,6 +33,7 @@ const MAX_SECTION = 2900;
 export const MEMBERSHIP_INSTRUCTIONS = `Membership (the Swiss JavaScript Group, the association behind ZurichJS):
 - You can also answer organisers' questions about members with membershipOverview and findMembers. These only read. You cannot change a membership: confirming or undoing a resignation is done with the buttons on the member cards that appear under your reply, and only the membership approvers can press them. Never claim you changed a membership.
 - When someone wants to migrate, move or add a member who pays by cash, on paper or by bank transfer, call offerMemberMigration. It puts a button to a form under your reply, for the membership approvers. The form asks for everything and shows a preview before anything is saved or sent. Never ask for the member's details in the thread and never repeat an email address from it. Do not say anyone was migrated: the outcome is posted in the thread.
+- To remind a member who pays by cash or bank transfer to set up automatic payment, or to delete a pending sign-up that never paid, find the member first, then call offerMemberAction with their ref, once per member. It puts a card with a button under your reply; a membership approver presses and confirms it. Only offer what was asked for, and if more than one person fits, ask which one. Say the button is there, never that anyone was emailed or deleted: the outcome is posted in the thread. Members who paid cannot be deleted.
 - Statuses: pending (signed up, not paid yet), active, past due (a payment failed; Stripe retries), paid manually (cash/bank; pays outside Stripe), resignation with the board (waiting for the board to confirm), resignation confirmed (ends with the paid period), ended.
 - When someone asks for a list of members, for email addresses or for one member's email, call postMemberList. It posts name, organisation, email, level, status and dates in this thread, right after your reply. This is allowed: the channel is private. Without statuses it lists current members. Do not refuse, and do not repeat the list in your reply: say in one line what it contains, with the count the tool gave you.
 - You do not see the email addresses yourself, on purpose, so never write one or guess one. Notes, payment details, dates of birth, postal addresses and phone numbers are not on the list: they are in the admin area at /admin/memberships, which also exports all members as CSV.
@@ -55,7 +59,17 @@ export class MemberCards {
   private readonly seen = new Map<string, Member>();
   /** The migration form's button goes under the reply. */
   migration = false;
+  found = (id: string) => this.seen.get(id);
   private readonly listed = new Map<string, Member>();
+  private readonly offers = new Map<string, { action: MemberAction; member: Member }>();
+  /** Offers a reminder or a deletion; false when the reply is full. */
+  offer(action: MemberAction, member: Member): boolean {
+    const key = `${action}:${member.id}`;
+    if (!this.offers.has(key) && this.offers.size >= MAX_CARDS) return false;
+    this.offers.set(key, { action, member });
+    return true;
+  }
+  offered = () => [...this.offers.values()];
   /** Members someone asked to see with their email addresses. */
   addToList(members: Member[]) {
     for (const m of members) this.listed.set(m.id, m);
@@ -93,6 +107,20 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
       execute: async () => {
         cards.migration = true;
         return { offered: true };
+      },
+    }),
+    offerMemberAction: tool({
+      description:
+        'Puts a card with a button under your reply: remind a member who pays by cash or bank transfer to set up automatic payment, or delete a pending sign-up that never paid. It sends and deletes nothing.',
+      inputSchema: z.object({
+        action: z.enum(['remind', 'delete']),
+        ref: z.string().min(1).describe('The ref of the member, from findMembers in this turn'),
+      }),
+      execute: async ({ action, ref }) => {
+        const m = cards.found(ref);
+        if (!m) return { offered: false, why: 'Unknown ref. Find the member with findMembers first.' };
+        const why = whyNot(action, m) ?? (cards.offer(action, m) ? null : `At most ${MAX_CARDS} cards fit under one reply. Offer the rest in the next one.`);
+        return why ? { offered: false, why } : { offered: true, name: m.name };
       },
     }),
     postMemberList: tool({

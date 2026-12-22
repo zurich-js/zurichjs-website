@@ -8,6 +8,8 @@
  * the member cards under the agent's replies: a Slack app has one interactivity URL, so all land
  * here. Only SLACK_MEMBERSHIP_APPROVER_IDS can press them.
  *
+ * And Send reminder and Delete sign-up (src/server/membership-actions.ts), for the same approvers.
+ *
  * And the form that migrates a member who pays by cash or bank transfer: its button and its two
  * views (src/server/membership-migration.ts), for the same approvers.
  *
@@ -32,6 +34,7 @@ import {
 import { siteOrigin } from '../../src/server/auth.ts';
 import { sendTalkScheduledEmails } from '../../src/server/talk-scheduled.ts';
 import { memberStore } from '../../src/server/membership-db.ts';
+import { handleMemberAction, isMemberAction } from '../../src/server/membership-actions.ts';
 import { handleMigrationSubmission, isMigrationView, OPEN_MIGRATION, openMigration, type ViewSubmission } from '../../src/server/membership-migration.ts';
 import { handleMembershipClick, isMembershipAction, membershipSlack, parseMemberButton } from '../../src/server/membership-slack.ts';
 
@@ -62,7 +65,7 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
     else await open;
     return new Response(null, { status: 200 });
   }
-  if (payload.type === 'block_actions' && action && isMembershipAction(action.action_id) && payload.channel && payload.message) {
+  if (payload.type === 'block_actions' && action && (isMembershipAction(action.action_id) || isMemberAction(action.action_id)) && payload.channel && payload.message) {
     const env = process.env;
     const { memberId, fromAgent } = parseMemberButton(action.value);
     const click = {
@@ -76,7 +79,8 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
     };
     const review = (async () => {
       try {
-        const result = await handleMembershipClick(click, { env, store: memberStore(env), slack: membershipSlack(env), origin: siteOrigin(env) });
+        const deps = { env, store: memberStore(env), slack: membershipSlack(env), origin: siteOrigin(env) };
+        const result = isMemberAction(click.action) ? await handleMemberAction(click, deps) : await handleMembershipClick(click, deps);
         console.log(`[membership] ${click.action} on ${click.memberId} by ${click.user}: ${result}`);
       } catch (err) {
         console.error('[membership] review click failed', err);

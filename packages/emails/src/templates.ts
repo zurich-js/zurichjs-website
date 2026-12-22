@@ -186,6 +186,43 @@ function membershipInvite(p: MembershipProps): EmailContent {
   };
 }
 
+export interface AutomaticPaymentReminderProps extends MembershipProps {
+  /** "30th September 2027": the last day they already paid for. */
+  paidThrough: string;
+  /** "1st October 2027": the first automatic payment. Null when it is taken at once, because the paid term is over or about to be. */
+  firstPayment: string | null;
+}
+
+/** The board reminds a member who pays by cash or bank transfer to set up automatic payment (owner, 22nd December 2026). */
+function automaticPaymentReminder(p: AutomaticPaymentReminderProps): EmailContent {
+  const when = p.firstPayment ? `Nothing is charged before ${p.firstPayment}.` : `The first payment of ${p.feeLabel} is taken when you set it up.`;
+  return {
+    subject: 'Set up automatic payment for your ZurichJS membership',
+    preheader: when,
+    heading: `Hi ${firstName(p.name)}`,
+    blocks: [
+      {
+        kind: 'p',
+        text: 'You pay your membership by cash or bank transfer. With automatic payment it renews by itself, and you get your certificate of membership by email with every payment.',
+      },
+      {
+        kind: 'plan',
+        title: p.levelName,
+        price: p.price,
+        per: p.per,
+        rows: [
+          ...(p.organisationName ? ([['Organisation', p.organisationName]] as [string, string][]) : []),
+          ['Paid until', p.paidThrough],
+          ['First automatic payment', p.firstPayment ?? 'When you set it up'],
+        ],
+      },
+      { kind: 'p', text: `Sign in with this email address, accept the membership terms and add a card with Stripe. ${when}` },
+      { kind: 'button', label: 'Set up automatic payment', url: p.accountUrl },
+      { kind: 'small', text: 'Would you rather keep paying by cash or bank transfer, or leave? Reply to this email and the board will sort it out with you.' },
+    ],
+  };
+}
+
 /** A member who paid manually (cash/bank) switched to automatic payment; nothing is charged until their paid term ends. */
 export interface AutomaticPaymentProps extends MembershipProps {
   /** "30th September 2027": the last day they already paid for. */
@@ -521,6 +558,7 @@ const TEMPLATES = {
   'membership-manual-payment': membershipManualPayment,
   'membership-email-changed': membershipEmailChanged,
   'membership-invite': membershipInvite,
+  'automatic-payment-reminder': automaticPaymentReminder,
   'automatic-payment-set-up': automaticPaymentSetUp,
   'payment-failed': paymentFailed,
   'membership-lapsed': membershipLapsed,

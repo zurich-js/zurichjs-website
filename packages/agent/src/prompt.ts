@@ -16,7 +16,7 @@ const HELP_LINES = [
 const MEMBERSHIP_LINES = [
   [
     'Membership',
-    'member counts by status; find members; a member list with email addresses; resignations waiting for the board, with Confirm and Undo buttons; a form to migrate a member who pays by cash or bank transfer',
+    'member counts by status; find members; a member list with email addresses; resignations waiting for the board, with Confirm and Undo buttons; a form to migrate a member who pays by cash or bank transfer; remind them to set up automatic payment; delete a sign-up that never paid (approvers confirm each)',
   ],
   ['Sponsors', 'sponsor counts by status and tier; find a sponsor, its plan, payment status, open proposal and logo (read only)'],
 ] as const;

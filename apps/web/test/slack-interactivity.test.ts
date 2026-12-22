@@ -67,6 +67,13 @@ describe('slack-interactivity: membership button', () => {
     expect((note?.body as { text?: string } | undefined)?.text ?? '').toContain('DATABASE_URL is not set');
   });
 
+  it.each(['member_send_reminder', 'member_delete_pending'])('sends %s to the membership side too', async (action) => {
+    const res = await handler(signed(click('CAGENT', action)), {});
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c.url)).toEqual(['https://slack.com/api/chat.postEphemeral']);
+    expect(calls[0]!.body).toMatchObject({ channel: 'CAGENT', user: NADJA, text: expect.stringContaining('DATABASE_URL is not set') });
+  });
+
   it('sends Send email on a talk card to the speaker-email handler, and answers in the thread when Sanity is not set up', async () => {
     const res = await handler(signed({ ...click('CAGENT', 'talk_email_send'), actions: [{ action_id: 'talk_email_send', value: '{"s":"p1","e":"evt-nov"}' }] }), {});
     expect(res.status).toBe(200);

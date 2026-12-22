@@ -278,6 +278,29 @@ describe('only the thread owner can change or submit', () => {
     expect(sent[0]!.data.title).toBe('Testing without mocks');
   });
 
+  it('a stalled draft stays locked when the Slack profile lost its email or name, and takes an email so it can still be sent', async () => {
+    const { store, drafts, d } = await adaThread();
+    const mine = { team: T, user: ADA_ID };
+    drafts.get(d.id)!.status = 'stalled';
+    const locked = async () => {
+      expect((await store.byId(d.id))?.status).toBe('stalled');
+      expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    };
+    const noName = fakeSlack([], { [ADA_ID]: { ...ADA, name: '' } });
+    expect(await handleCfpMessage(job({ text: 'hello?' }), deps({ store, slack: noName.slack }))).toBe('invalid');
+    await locked();
+    const noEmail = fakeSlack([], { [ADA_ID]: { ...ADA, email: null } });
+    const sent: { data: { title?: string; email?: string } }[] = [];
+    const dp = deps({ store, slack: noEmail.slack, submit: async (p) => (sent.push(p), { id: 'sub-1' }) });
+    expect(await handleCfpMessage(job({ text: 'hello?' }), dp)).toBe('needs email');
+    expect(JSON.stringify(noEmail.calls.find((c) => c.method === 'ephemeral')?.blocks)).toContain(CFP_ACTIONS.email);
+    await locked();
+    expect(await saveCfpEmail({ ...mine, email: 'ada@new.example', meta: JSON.stringify({ draftId: d.id }) }, dp)).toBe('email saved');
+    await locked();
+    expect(await handleCfpMessage(job({ text: 'done' }), dp)).toBe('submitted');
+    expect(sent[0]!.data).toMatchObject({ title: 'Testing without mocks', email: 'ada@new.example' });
+  });
+
   it('a model that fails halfway: what the tools did is said, and every call counts', async () => {
     const { store, usage, d } = await adaThread();
     const failsAfter = (tool: string, input: object) => {

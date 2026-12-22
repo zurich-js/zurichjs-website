@@ -37,7 +37,7 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
     },
     async update(id, o, p) {
       const d = drafts.get(id);
-      if (!d || !mine(d, o) || d.status !== 'draft') return null;
+      if (!d || !mine(d, o) || d.status === 'submitting' || (d.status === 'stalled' && (p.fields || 'photo' in p))) return null;
       if (p.fields) d.fields = { ...d.fields, ...structuredClone(p.fields) };
       if ('email' in p) d.email = p.email ?? null;
       if ('photo' in p) d.photo = p.photo ?? null;

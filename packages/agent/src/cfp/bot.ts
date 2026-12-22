@@ -219,19 +219,21 @@ async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 're
     await answer(CFP_MESSAGES.sending);
     return 'already submitting';
   }
+  const giveBack = () => (maybeSent ? store.stall(claimed.id, who) : store.release(claimed.id, who));
   let id: string;
   try {
     const profile = await slack.profile(claimed.user);
     const email = claimed.email ?? profile.email;
     if (!email) {
-      await store.release(claimed.id, who);
+      await giveBack();
       if (a.triggerId) await slack.openView(a.triggerId, emailView({ draftId: claimed.id, channel: claimed.channel, threadTs: claimed.threadTs, responseUrl: a.responseUrl }));
+      else await showConfirmation(claimed, deps);
       return 'needs email';
     }
     const f = claimed.fields;
     const parsed = schemas.cfp.safeParse({ ...f, name: profile.name, email, ...(f.jobTitle || profile.jobTitle ? { jobTitle: f.jobTitle ?? profile.jobTitle } : {}) });
     if (!parsed.success) {
-      await store.release(claimed.id, who);
+      await giveBack();
       const fields = [...new Set(parsed.error.issues.map((i) => String(i.path[0])))];
       await answer(
         fields.includes('name')
@@ -244,7 +246,7 @@ async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 're
     maybeSent = true;
     ({ id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user, draftId: claimed.id }));
   } catch (err) {
-    await (maybeSent ? store.stall(claimed.id, who) : store.release(claimed.id, who)).catch(() => undefined);
+    await giveBack().catch(() => undefined);
     deps.log?.(`submit failed: ${(err as Error).message}`);
     await answer(CFP_MESSAGES.failed).catch(() => undefined);
     return 'failed';

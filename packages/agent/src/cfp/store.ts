@@ -51,7 +51,7 @@ export interface CfpStore {
   openFor(o: CfpOwner): Promise<CfpDraft | null>;
   /** Starts a draft for this thread. Throws OpenDraftExists when the person has one elsewhere. */
   create(t: CfpThread): Promise<CfpDraft>;
-  /** Changes the owner's draft; null when the id is not theirs (or is being submitted). */
+  /** Changes the owner's draft; null when the id is not theirs (or is being submitted). A stalled one only takes an email. */
   update(id: string, owner: CfpOwner, patch: { fields?: CfpFields; email?: string | null; photo?: boolean | null }): Promise<CfpDraft | null>;
   /** draft or stalled → submitting, only for the owner. Null when someone else's, missing or already submitting. */
   claim(id: string, owner: CfpOwner): Promise<CfpDraft | null>;
@@ -137,8 +137,9 @@ export function postgresCfpStore(db: Queryable): CfpStore {
                fields = fields || coalesce($4::jsonb, '{}'::jsonb),
                contact_email = case when $5::boolean then $6 else contact_email end,
                photo_consent = case when $7::boolean then $8 else photo_consent end,
-               updated_at = now()
-             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and status = 'draft'
+               updated_at = case when status = 'draft' then now() else updated_at end
+             where id = $1 and slack_team_id = $2 and slack_user_id = $3
+               and (status = 'draft' or ($4::jsonb is null and not $7::boolean and ${CLAIMABLE}))
              returning *`,
             [id, o.team, o.user, p.fields ? JSON.stringify(p.fields) : null, 'email' in p, p.email ?? null, 'photo' in p, p.photo ?? null],
           )

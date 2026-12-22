@@ -50,9 +50,14 @@ export interface MembershipSlack {
   ephemeral(channel: string, user: string, text: string): Promise<void>;
 }
 
+/** The same app, for the forms it opens (membership-migration.ts). */
+export interface MembershipModals extends MembershipSlack {
+  openView(triggerId: string, view: unknown): Promise<void>;
+}
+
 export class SlackUnavailable extends Error {}
 
-export function membershipSlack(env: Env, fetchImpl: Fetch = fetch): MembershipSlack {
+export function membershipSlack(env: Env, fetchImpl: Fetch = fetch): MembershipModals {
   const token = env.SLACK_AGENT_BOT_TOKEN;
   const channel = membershipChannel(env);
   if (!token || !channel) throw new SlackUnavailable('SLACK_AGENT_BOT_TOKEN and SLACK_MEMBERSHIP_CHANNEL_ID (or SLACK_AGENT_CHANNEL_ID) are needed');
@@ -78,11 +83,12 @@ export function membershipSlack(env: Env, fetchImpl: Fetch = fetch): MembershipS
     update: async (ch, ts, text, blocks) => void (await call('chat.update', { channel: ch, ts, text: mark(text), blocks: markBlocks(blocks) })),
     reply: async (ch, threadTs, text) => void (await call('chat.postMessage', { channel: ch, thread_ts: threadTs, text: mark(text), unfurl_links: false })),
     ephemeral: async (ch, user, text) => void (await call('chat.postEphemeral', { channel: ch, user, text })),
+    openView: async (triggerId, view) => void (await call('views.open', { trigger_id: triggerId, view })),
   };
 }
 
 /** Slack mrkdwn needs &, < and > escaped in user text. */
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export const who = (m: Member) => `*${esc(m.name)}*${m.organisationName ? ` for *${esc(m.organisationName)}*` : ''} (${esc(m.email)})`;
 

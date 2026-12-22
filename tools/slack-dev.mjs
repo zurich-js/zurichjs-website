@@ -42,6 +42,12 @@ export function toRequest(envelope, secret, prefix = APPS.agent.prefix) {
   return null;
 }
 
+/**
+ * The Socket Mode acknowledgement. A submitted form gets the function's answer (its errors or the next
+ * view) as the payload, as the HTTP response would carry it; anything else is acknowledged bare.
+ */
+export const toAck = (envelope, answer = '') => JSON.stringify({ envelope_id: envelope.envelope_id, ...(answer ? { payload: JSON.parse(answer) } : {}) });
+
 async function connect(app, appToken, secret, site, log) {
   const res = await fetch('https://slack.com/api/apps.connections.open', { method: 'POST', headers: { authorization: `Bearer ${appToken}` } });
   const open = await res.json();
@@ -51,11 +57,13 @@ async function connect(app, appToken, secret, site, log) {
     const envelope = JSON.parse(String(msg.data));
     if (envelope.type === 'hello') return log(`[slack-dev] ${app.name} connected; mention it in its channel`);
     if (envelope.type === 'disconnect') return ws.close();
-    if (envelope.envelope_id) ws.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
+    const form = envelope.payload?.type === 'view_submission';
+    if (envelope.envelope_id && !form) ws.send(toAck(envelope));
     const req = toRequest(envelope, secret, app.prefix);
     if (!req) return;
     try {
       const out = await fetch(new URL(req.path, site), { method: 'POST', headers: req.headers, body: req.body });
+      if (form && out.ok) ws.send(toAck(envelope, await out.text()));
       log(`[slack-dev] ${app.prefix} ${envelope.type}${envelope.payload?.event?.type ? ` ${envelope.payload.event.type}` : ''} → ${out.status}`);
     } catch (err) {
       log(`[slack-dev] could not reach ${site} (${err.message}). Is the site running?`);

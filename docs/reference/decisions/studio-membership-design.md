@@ -258,3 +258,8 @@ None.
 
 - The sponsor's page does not list people. A sponsor asks for a person, and the board adds them in the admin area. This replaces the colleagues a sponsor managed itself ("Self-serve sponsorships", 18th November 2026).
 - **Agent's choices:** someone who has access already can be asked for, so the board can email them again; a request while one is open posts another Slack note; declining emails nobody.
+
+## Members who pay by cash or bank transfer are migrated from Slack (owner, 22nd December 2026)
+
+- The organisers' bot migrates a member who has paid by cash or bank transfer: the details are checked, the dates are exact, and the email goes out once a person confirms.
+- **Agent's choices:** the form and its preview are a private Slack modal, not a card in the thread, so the member's email address reaches neither the thread nor the model; only the membership approvers can open it; a paid term that has run out is refused and the board invites the person instead; the admin area's form keeps taking a month.

@@ -75,10 +75,22 @@ Without `RESEND_API_KEY`, Send says email is not set up and changes nothing. Loc
 
 In the same channel the bot answers questions about Verein members ("who is resigning?", "how many members do we have?", "is … paid up?").
 
-- **It only reads** (`membershipOverview`, `findMembers` in `apps/web/src/server/membership-agent.ts`). It cannot change a membership.
+- **The model only reads** (`membershipOverview`, `findMembers` in `apps/web/src/server/membership-agent.ts`). It cannot change a membership; what changes one is plain code behind buttons.
 - **Resigning members it finds get a card** under the reply, with **Confirm resignation** (while it waits for the board) and **Undo resignation**. These are plain code, and only `SLACK_MEMBERSHIP_APPROVER_IDS` can press them. The outcome is posted in the thread.
 - **The model sees little personal data:** name, organisation, level, cycle, status and dates; never email addresses, notes or Stripe ids (the cards, built by code, show the email). Member names do go to the model provider (`LLM_PROVIDER`), which the privacy policy names; if the provider changes, the privacy policy must change too (owner).
 - It needs the membership database (`DATABASE_URL`, or `MEMBERSHIP_DB_URL` locally). Without it, the bot still does content and says nothing about members.
+
+### Migrating a member who pays by cash or bank transfer (owner, 22nd December 2026)
+
+For someone who paid by cash or bank transfer and is not on the website yet: "@ZurichJS Bot migrate a member". The code is `apps/web/src/server/membership-migration.ts`; what it records and sends is `addManualMember`, the same as in the admin area ([Membership](/domains/membership/overview.md)).
+
+1. **The model only offers a button** (`offerMemberMigration`, which takes no details). The form behind it is for `SLACK_MEMBERSHIP_APPROVER_IDS`.
+2. **The form** asks who they are, level, cycle, the exact first day of the latest term they paid for, member since (optional), notes, and whether to email them.
+3. **Check** refuses a start in the future, a term with two days or less left (Stripe would charge at once, and the email promises it does not), a joining day after the term started, and anyone who is a member already. Someone who never finished joining online, or whose membership ended, keeps their record. A similar name on another email is pointed out. The check gives up after 2 seconds, since Slack waits 3, and asks to press Check again.
+4. **The preview** shows the term, the fee and day of the first automatic payment, and the email as it would be sent. Nothing is saved before it.
+5. **Migrate and email** (or **Migrate only**) records them, issues the certificate and posts the outcome in the thread. An email that fails is sent by the daily check. Pressing it twice records and emails once. The member's history names the approver's Slack ID.
+
+The details stay in the approver's modal, so the member's email address does not reach the thread or the model. The note in the membership channel shows it, as for a member added in the admin area.
 
 ### Sponsor questions
 
@@ -116,21 +128,22 @@ To try membership: join on `localhost:4321/membership` with a test card, resign 
 
 ### Where the code lives
 
-| Path                                        | What                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `packages/agent/src/tools.ts`               | the tools (drafts only, field allowlist, change log)                                       |
-| `packages/agent/src/store.ts`               | the only Sanity access; refuses any write that isn't a draft                               |
-| `packages/agent/src/prompt.ts`              | the agent's instructions                                                                   |
-| `packages/agent/src/playbooks.generated.ts` | the playbooks, generated from `agents/skills` by `tools/build-agent-prompt.mjs`            |
-| `packages/agent/src/model.ts`               | picks the model from the environment variables                                             |
-| `packages/agent/src/run.ts`                 | the agent loop                                                                             |
-| `packages/agent/src/slack.ts`               | signatures, the Slack API, Block Kit                                                       |
-| `packages/agent/src/publish.ts`             | the Publish and Discard buttons                                                            |
-| `packages/agent/src/speaker-email.ts`       | the "your talk is scheduled" card, Send email and Not now                                  |
-| `apps/web/src/server/talk-scheduled.ts`     | renders and sends that email (Resend, idempotency key, profile link)                       |
-| `apps/web/src/server/membership-agent.ts`   | the read-only membership tools                                                             |
-| `apps/web/src/server/sponsor-agent.ts`      | the read-only sponsorship tools                                                            |
-| `packages/agent/test`                       | tests with an in-memory Sanity and a scripted model, so CI makes no network or model calls |
+| Path                                          | What                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `packages/agent/src/tools.ts`                 | the tools (drafts only, field allowlist, change log)                                       |
+| `packages/agent/src/store.ts`                 | the only Sanity access; refuses any write that isn't a draft                               |
+| `packages/agent/src/prompt.ts`                | the agent's instructions                                                                   |
+| `packages/agent/src/playbooks.generated.ts`   | the playbooks, generated from `agents/skills` by `tools/build-agent-prompt.mjs`            |
+| `packages/agent/src/model.ts`                 | picks the model from the environment variables                                             |
+| `packages/agent/src/run.ts`                   | the agent loop                                                                             |
+| `packages/agent/src/slack.ts`                 | signatures, the Slack API, Block Kit                                                       |
+| `packages/agent/src/publish.ts`               | the Publish and Discard buttons                                                            |
+| `packages/agent/src/speaker-email.ts`         | the "your talk is scheduled" card, Send email and Not now                                  |
+| `apps/web/src/server/talk-scheduled.ts`       | renders and sends that email (Resend, idempotency key, profile link)                       |
+| `apps/web/src/server/membership-agent.ts`     | the read-only membership tools                                                             |
+| `apps/web/src/server/membership-migration.ts` | the form, preview and Migrate button for a member who pays by cash or bank transfer        |
+| `apps/web/src/server/sponsor-agent.ts`        | the read-only sponsorship tools                                                            |
+| `packages/agent/test`                         | tests with an in-memory Sanity and a scripted model, so CI makes no network or model calls |
 
 ## Related concepts
 

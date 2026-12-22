@@ -15,7 +15,7 @@ import { cardClass, chipClass, cx, optionClass, optionInput } from '@zurichjs/de
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import type { AdminMember } from '../../server/admin-views.ts';
-import { CYCLES, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, manualTerm, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
+import { CYCLES, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, manualTerm, termStart, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
 import { lastDay, longDate, shortDate, shortDateTime } from '../../server/dates.ts';
 import type { CertificateView } from '../../server/membership.ts';
 import { UNREACHABLE, api } from './admin-api.ts';
@@ -727,7 +727,7 @@ function AddMember({ onAdded, onOpen, onSignedOut }: { onAdded: (id: string) => 
   const [error, setError] = useState<{ field?: string; message: string; memberId?: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const term = /^\d{4}-\d{2}$/.test(f.startMonth) ? manualTerm(f.startMonth, f.cycle) : null;
+  const term = /^\d{4}-\d{2}$/.test(f.startMonth) ? manualTerm(termStart(f.startMonth), f.cycle) : null;
   const err = (field: string) => (error?.field === field ? error.message : undefined);
 
   return (
@@ -906,7 +906,7 @@ function RecordPayment({ id, m, onDone, onSignedOut }: { id: string; m: AdminMem
   const [sendEmail, setSendEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
-  const term = /^\d{4}-\d{2}$/.test(startMonth) ? manualTerm(startMonth, m.cycle) : null;
+  const term = /^\d{4}-\d{2}$/.test(startMonth) ? manualTerm(termStart(startMonth, m.paidUntil), m.cycle) : null;
   const ran = m.paidUntil && m.paidUntil <= new Date().toISOString().slice(0, 10);
   return (
     <div class="flex flex-col gap-3">

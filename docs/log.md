@@ -1,5 +1,10 @@
 # Knowledge updates
 
+## 2026-12-22
+
+- **Update**: the membership approvers can migrate a member who pays by cash or bank transfer from Slack, with a form, a preview and the exact first day of the paid term (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).
+- **Correction**: recording the next cash or bank payment starts that term on the day the paid one ends. It started on the 1st of that month, which cost a member whose term ends mid-month the days in between ([Membership frontend](/domains/membership/frontend.md)).
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").

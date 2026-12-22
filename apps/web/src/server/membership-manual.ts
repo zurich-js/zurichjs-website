@@ -1,7 +1,8 @@
 /**
  * Adding a member who paid manually (cash/bank) from the admin area (owner, 11th
- * November 2026), instead of a CSV import. The board gives who they are, the level and cycle, and
- * the month their paid term started; the term runs one cycle from there.
+ * November 2026) or from Slack (membership-migration.ts), instead of a CSV import. The board gives
+ * who they are, the level and cycle, and when their paid term started (a month in the admin area,
+ * the exact day in Slack); the term runs one cycle from there.
  *
  *   1. The member is recorded as paid manually, cash/bank (imported_manual) until the end of that term.
  *   2. They get the certificate of membership for that term.
@@ -11,8 +12,19 @@
  *      membership-stripe.ts), and the first Stripe payment renews them as usual.
  *   4. The board gets a Slack note.
  */
-import { DuplicateEmail, isCycle, isLevel, normaliseEmail, type Category, type Certificate, type Member, type MemberKind, type MemberStore } from '@zurichjs/membership';
-import { manualTerm } from '../lib/membership.ts';
+import {
+  DuplicateEmail,
+  isCycle,
+  isLevel,
+  normaliseEmail,
+  type Actor,
+  type Category,
+  type Certificate,
+  type Member,
+  type MemberKind,
+  type MemberStore,
+} from '@zurichjs/membership';
+import { manualTerm, termStart } from '../lib/membership.ts';
 import { lastDay, longDate } from './dates.ts';
 import { isEmail, type Env } from './http.ts';
 import { tryMembershipNotices } from './membership-delivery.ts';
@@ -27,8 +39,10 @@ export interface ManualMemberInput {
   email: string;
   level: Member['level'];
   cycle: Member['cycle'];
-  /** The month the paid term started, YYYY-MM. */
-  startMonth: string;
+  /** The first day of the paid term, YYYY-MM-DD. */
+  startDay: string;
+  /** Member since, YYYY-MM-DD, when that was before this term. */
+  joinedAt?: string | null;
   category: Category;
   notes: string | null;
   /** Email them the certificate and the link to set up automatic payment. */
@@ -73,7 +87,7 @@ export function parseManualMember(body: Record<string, unknown>): Parsed<ManualM
   const startMonth = parseStartMonth(body);
   if (!startMonth) return { ok: false, field: 'startMonth', error: 'Choose the month their paid term started.' };
   const category = body.category === 'active' ? 'active' : 'passive';
-  return { ok: true, value: { ...details.value, startMonth, category, sendEmail: body.sendEmail !== false } };
+  return { ok: true, value: { ...details.value, startDay: termStart(startMonth), category, sendEmail: body.sendEmail !== false } };
 }
 
 export interface ManualDeps {
@@ -84,6 +98,8 @@ export interface ManualDeps {
   slack?: MembershipSlack;
   log?: (m: string) => void;
   signature?: () => Promise<Uint8Array | null>;
+  /** Who on the board adds the member; the admin area has one shared sign-in. */
+  actor?: Actor;
 }
 
 export type AddResult = { result: 'added'; member: Member; certificate: Certificate; emailed: boolean } | { result: 'exists'; member: Member };
@@ -99,24 +115,33 @@ export async function addManualMember(input: ManualMemberInput, deps: ManualDeps
     if (!(error instanceof DuplicateEmail)) throw error;
     result = await save();
   }
-  const pending = await tryMembershipNotices(manualOperation(result.member.id, input.startMonth), deps);
+  const pending = await tryMembershipNotices(manualOperation(result.member.id, input.startDay), deps);
   if (result.result === 'added' && pending.some((d) => d.payload.kind === 'certificate')) return { ...result, emailed: false };
   return result;
 }
 
-const manualOperation = (id: string, month: string) => `manual:${id}:${month}`;
+const manualOperation = (id: string, start: string) => `manual:${id}:${start}`;
 
 async function addManualTerm(input: ManualMemberInput, deps: ManualDeps): Promise<AddResult> {
-  const { store } = deps;
-  const term = manualTerm(input.startMonth, input.cycle);
+  const { store, actor = BOARD } = deps;
+  const term = manualTerm(input.startDay, input.cycle);
   const details = { kind: input.kind, name: input.name, organisationName: input.organisationName, level: input.level, cycle: input.cycle, category: input.category };
   const existing = await store.byEmail(input.email);
-  if (existing && (await existingTerm(store, existing, term, input.startMonth))) return { result: 'exists', member: existing };
+  if (existing && (await existingTerm(store, existing, term, input.startDay))) return { result: 'exists', member: existing };
   let member: Member;
   if (!existing) {
     member = await store.create(
-      { ...details, email: input.email, status: 'imported_manual', source: 'imported', joinedAt: term.start, paidUntil: term.end, paymentMode: 'manual', notes: input.notes },
-      BOARD,
+      {
+        ...details,
+        email: input.email,
+        status: 'imported_manual',
+        source: 'imported',
+        joinedAt: input.joinedAt ?? term.start,
+        paidUntil: term.end,
+        paymentMode: 'manual',
+        notes: input.notes,
+      },
+      actor,
     );
   } else if (existing.status === 'imported_manual' && existing.paidUntil === term.end) {
     member = existing;
@@ -125,14 +150,21 @@ async function addManualTerm(input: ManualMemberInput, deps: ManualDeps): Promis
     await store.retireSubscription(existing.id);
     await store.update(
       existing.id,
-      { ...details, paidUntil: term.end, paymentMode: 'manual', source: 'imported', joinedAt: existing.joinedAt ?? term.start, ...(input.notes ? { notes: input.notes } : {}) },
-      BOARD,
+      {
+        ...details,
+        paidUntil: term.end,
+        paymentMode: 'manual',
+        source: 'imported',
+        joinedAt: input.joinedAt ?? existing.joinedAt ?? term.start,
+        ...(input.notes ? { notes: input.notes } : {}),
+      },
+      actor,
     );
-    member = await store.transition(existing.id, { from: existing.status, to: 'imported_manual', actor: BOARD, payload: { paidFrom: term.start } });
+    member = await store.transition(existing.id, { from: existing.status, to: 'imported_manual', actor, payload: { paidFrom: term.start } });
   } else return { result: 'exists', member: existing };
 
-  const operation = manualOperation(member.id, input.startMonth);
-  const certificate = await store.issueCertificate(member.id, { periodStart: term.start, periodEnd: term.end, stripeInvoiceId: null }, BOARD);
+  const operation = manualOperation(member.id, input.startDay);
+  const certificate = await store.issueCertificate(member.id, { periodStart: term.start, periodEnd: term.end, stripeInvoiceId: null }, actor);
   if (input.sendEmail)
     await store.enqueue(member.id, operation, `member-certificate:${certificate.id}`, { kind: 'certificate', certificateId: certificate.id, template: 'membership-ported' });
   await store.enqueue(member.id, operation, `board:${operation}`, {
@@ -142,13 +174,13 @@ async function addManualTerm(input: ManualMemberInput, deps: ManualDeps): Promis
   return { result: 'added', member, certificate, emailed: input.sendEmail };
 }
 
-async function existingTerm(store: MemberStore, m: Member, term: ReturnType<typeof manualTerm>, startMonth: string) {
+async function existingTerm(store: MemberStore, m: Member, term: ReturnType<typeof manualTerm>, start: string) {
   const certs = await store.certificates(m.id);
   const issued = certs.find((c) => c.periodStart === term.start && c.periodEnd === term.end);
   if (issued?.stripeInvoiceId) {
     const observed = (await store.events(m.id)).some((e) => e.type === 'manual_payment_overlap' && e.payload.invoice === issued.stripeInvoiceId);
     if (!observed) await store.logEvent(m.id, 'manual_payment_overlap', BOARD, { invoice: issued.stripeInvoiceId, periodStart: term.start, periodEnd: term.end });
-    await store.enqueue(m.id, manualOperation(m.id, startMonth), `board:overlap:${issued.id}`, {
+    await store.enqueue(m.id, manualOperation(m.id, start), `board:overlap:${issued.id}`, {
       kind: 'board',
       text: `:warning: A cash or bank payment was reported for ${who(m)} for a term already paid on invoice ${issued.stripeInvoiceId}. Reconcile both payments.`,
     });
@@ -167,7 +199,9 @@ export async function recordManualPayment(memberId: string, input: { startMonth:
   const result = await deps.store.transaction(async (store): Promise<PaymentResult> => {
     const m = await store.get(memberId);
     if (!m) return { result: 'not_found' };
-    const term = manualTerm(input.startMonth, m.cycle);
+    // At most one manual term starts in a month: sent again, the month is the term already recorded.
+    const recorded = (await store.certificates(m.id)).find((c) => !c.stripeInvoiceId && c.periodStart.startsWith(input.startMonth));
+    const term = recorded ? { start: recorded.periodStart, end: recorded.periodEnd } : manualTerm(termStart(input.startMonth, m.paidUntil), m.cycle);
     const issued = await existingTerm(store, m, term, input.startMonth);
     if (issued) return { result: 'exists', member: m, certificate: issued };
     if (m.status !== 'imported_manual' || m.paymentMode !== 'manual') return { result: 'not_manual', member: m };

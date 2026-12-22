@@ -232,7 +232,7 @@ describe.skipIf(!db)('membership payments on Postgres', () => {
         cycle: 'yearly',
         category: 'passive',
         notes: null,
-        startMonth: '2026-01',
+        startDay: '2026-01-01',
         sendEmail: false,
       },
       deps,
@@ -257,7 +257,7 @@ describe.skipIf(!db)('membership payments on Postgres', () => {
     const paid = invoice(m, 'sub_readmission', 2027);
     expect(await w.send(event('invoice.paid', paid))).toBe(200);
     await store.transition(m.id, { from: 'active', to: 'ended', reason: 'resigned', actor: { kind: 'board', id: 'fixture' } });
-    const enter = () => addManualMember({ ...m, startMonth: '2027-01', sendEmail: true }, { ...w.deps, origin: 'https://fixture.invalid' });
+    const enter = () => addManualMember({ ...m, startDay: '2027-01-01', sendEmail: true }, { ...w.deps, origin: 'https://fixture.invalid' });
     const results = await Promise.all([enter(), enter()]);
     expect(results.map((r) => r.result)).toEqual(['exists', 'exists']);
     expect(await store.get(m.id)).toMatchObject({ status: 'ended', paidUntil: '2028-01-01' });
@@ -273,7 +273,7 @@ describe.skipIf(!db)('membership payments on Postgres', () => {
     const deps = { ...w.deps, origin: 'https://fixture.invalid' };
     await store.linkStripe(original.id, { subscriptionId: 'sub_retired' }, actor);
     await store.transition(original.id, { from: 'active', to: 'ended', reason: 'lapsed', actor });
-    const added = await addManualMember({ ...original, startMonth: '2027-01', sendEmail: false }, deps);
+    const added = await addManualMember({ ...original, startDay: '2027-01-01', sendEmail: false }, deps);
     expect(added.member.stripeSubscriptionId).toBeNull();
     await w.send(event('invoice.paid', invoice(original, 'sub_retired', 2029)));
     expect(await store.get(original.id)).toMatchObject({ status: 'imported_manual', paidUntil: '2028-01-01' });
@@ -312,7 +312,7 @@ describe.skipIf(!db)('membership payments on Postgres', () => {
       cycle: 'yearly',
       category: 'passive',
       notes: null,
-      startMonth: '2030-01',
+      startDay: '2030-01-01',
       sendEmail: true,
     } as const;
     await expect(addManualMember(input, { ...deps, store: loseFirstCommit() })).rejects.toThrow('Lost committed response');

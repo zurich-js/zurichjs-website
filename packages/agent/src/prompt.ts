@@ -14,7 +14,10 @@ const HELP_LINES = [
   ['Speakers', 'find profiles; spot and merge duplicate profiles of the same person (old URLs keep working)'],
 ] as const;
 const MEMBERSHIP_LINES = [
-  ['Membership', 'member counts by status; find members; resignations waiting for the board, with Confirm and Undo buttons'],
+  [
+    'Membership',
+    'member counts by status; find members; resignations waiting for the board, with Confirm and Undo buttons; a form to migrate a member who pays by cash or bank transfer',
+  ],
   ['Sponsors', 'sponsor counts by status and tier; find a sponsor, its plan, payment status, open proposal and logo (read only)'],
 ] as const;
 const HELP_TOPICS = [...HELP_LINES, ...MEMBERSHIP_LINES].map(([k, v]) => `  - ${k}: ${v}`).join('\n');
@@ -31,7 +34,7 @@ export function helpText(membership: boolean): string {
     '',
     'Everything I change is a draft: nothing is live until an organiser presses *Publish* under my message. I cannot publish, delete, change a URL, or see Meetup RSVPs.',
     'Try: _what are the talks at the next meetup?_ · _put the Signals proposal on the December meetup as the second talk_ · _which speakers have duplicate profiles?_ · _how many talk proposals are pending?_' +
-      (membership ? ' · _who is resigning?_ · _which sponsors are behind on payment?_' : ''),
+      (membership ? ' · _who is resigning?_ · _migrate a member who pays by bank transfer_ · _which sponsors are behind on payment?_' : ''),
   ].join('\n');
 }
 

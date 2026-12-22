@@ -8,6 +8,9 @@
  * the member cards under the agent's replies: a Slack app has one interactivity URL, so all land
  * here. Only SLACK_MEMBERSHIP_APPROVER_IDS can press them.
  *
+ * And the form that migrates a member who pays by cash or bank transfer: its button and its two
+ * views (src/server/membership-migration.ts), for the same approvers.
+ *
  * After a Publish that put a talk proposal on a meetup, it posts a "your talk is scheduled" card per
  * talk; its Send email (SLACK_PUBLISHER_IDS only) and Not now land here too
  * (packages/agent/src/speaker-email.ts, src/server/talk-scheduled.ts; RESEND_API_KEY, JWT_SECRET).
@@ -29,6 +32,7 @@ import {
 import { siteOrigin } from '../../src/server/auth.ts';
 import { sendTalkScheduledEmails } from '../../src/server/talk-scheduled.ts';
 import { memberStore } from '../../src/server/membership-db.ts';
+import { handleMigrationSubmission, isMigrationView, OPEN_MIGRATION, openMigration, type ViewSubmission } from '../../src/server/membership-migration.ts';
 import { handleMembershipClick, isMembershipAction, membershipSlack, parseMemberButton } from '../../src/server/membership-slack.ts';
 
 interface Payload {
@@ -36,14 +40,28 @@ interface Payload {
   user: { id: string };
   channel?: { id: string };
   message?: { ts: string; thread_ts?: string };
+  trigger_id?: string;
   actions?: { action_id: string; value: string }[];
+  view?: { callback_id: string; private_metadata: string; state: { values: ViewSubmission['values'] } };
 }
 
 export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>) => void }) => {
   const raw = await req.text();
   if (!(await verifySlackRequest(req.headers, raw, process.env.SLACK_SIGNING_SECRET))) return new Response('Invalid signature', { status: 401 });
   const payload = JSON.parse(new URLSearchParams(raw).get('payload') ?? '{}') as Payload;
+  if (payload.type === 'view_submission' && payload.view && isMigrationView(payload.view.callback_id)) return migrationSubmission(payload.user.id, payload.view, context);
   const action = payload.actions?.[0];
+  if (payload.type === 'block_actions' && action?.action_id === OPEN_MIGRATION && payload.channel && payload.message && payload.trigger_id) {
+    const env = process.env;
+    const click = { user: payload.user.id, channel: payload.channel.id, threadTs: payload.message.thread_ts ?? payload.message.ts, triggerId: payload.trigger_id };
+    const open = openMigration(click, { env, slack: membershipSlack(env) }).then(
+      (result) => console.log(`[membership] migration form for ${click.user}: ${result}`),
+      (err) => console.error('[membership] migration form not opened', err),
+    );
+    if (context?.waitUntil) context.waitUntil(open);
+    else await open;
+    return new Response(null, { status: 200 });
+  }
   if (payload.type === 'block_actions' && action && isMembershipAction(action.action_id) && payload.channel && payload.message) {
     const env = process.env;
     const { memberId, fromAgent } = parseMemberButton(action.value);
@@ -115,6 +133,19 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
   else await work;
   return new Response(null, { status: 200 });
 };
+
+/** The migration form and its preview: Slack shows the answer in the modal, and migrating goes on after it. */
+async function migrationSubmission(user: string, view: NonNullable<Payload['view']>, context: { waitUntil?: (p: Promise<unknown>) => void }) {
+  const env = process.env;
+  const { answer, work } = await handleMigrationSubmission(
+    { user, callbackId: view.callback_id, metadata: view.private_metadata, values: view.state.values },
+    { env, store: () => memberStore(env), slack: membershipSlack(env), origin: siteOrigin(env) },
+  );
+  const done = work?.().catch((err) => console.error('[membership] migration outcome not posted', err));
+  if (done && context?.waitUntil) context.waitUntil(done);
+  else await done;
+  return Response.json(answer);
+}
 
 /** Send email / Not now on a "your talk is scheduled" card: rewrites the card, or says why not in the thread. */
 async function talkEmailClick(payload: Payload, action: { action_id: string; value: string }) {

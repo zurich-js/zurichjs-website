@@ -295,16 +295,21 @@ function storageUrl(location: string, from: URL): URL {
  * so later ones may be any public https host. Our key and cookies go to none of them.
  */
 async function fetchPdf(raw: string | null | undefined, fetchImpl: typeof fetch): Promise<ArrayBuffer> {
+  // Its address opens without a sign-in, and a failed call can name it: the error never goes on to the logs.
+  const quietly = <T>(p: Promise<T>) =>
+    p.catch((e: unknown) => {
+      throw new Error(`Stripe's invoice PDF could not be read (${e instanceof Error ? e.name : 'unknown'}).`);
+    });
   let url = stripeUrl(raw);
   for (let hop = 0; hop < 4; hop++) {
-    const res = await fetchImpl(url.href, { redirect: 'manual', signal: AbortSignal.timeout(PDF_TIMEOUT_MS) });
+    const res = await quietly(fetchImpl(url.href, { redirect: 'manual', signal: AbortSignal.timeout(PDF_TIMEOUT_MS) }));
     const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
     if (next) {
       url = storageUrl(next, url);
       continue;
     }
     if (!res.ok || Number(res.headers.get('content-length') ?? 0) > PDF_LIMIT) throw new Error(`Stripe's invoice PDF: HTTP ${res.status}`);
-    const data = await res.arrayBuffer();
+    const data = await quietly(res.arrayBuffer());
     if (data.byteLength > PDF_LIMIT || Buffer.from(data.slice(0, 5)).toString('latin1') !== '%PDF-') throw new Error('Stripe did not answer a PDF.');
     return data;
   }
@@ -398,7 +403,8 @@ export async function sponsorCard(s: Sponsor, deps: InvoiceDeps): Promise<CardVi
   const transfer = s.paymentMode === 'manual' && !s.stripeSubscriptionId;
   if (isRecurring(s.cycle)) {
     if (transfer) return { kind: 'transfer' };
-    if (!s.stripeSubscriptionId) return { kind: s.status === 'ended' ? 'none' : 'unknown' };
+    if (s.status === 'ended') return { kind: 'none' };
+    if (!s.stripeSubscriptionId) return { kind: 'unknown' };
     const sub = await readSubscriptionCard(s.stripeSubscriptionId, deps);
     const customer = sub.customer && typeof sub.customer === 'object' ? sub.customer.invoice_settings?.default_payment_method : null;
     const card = cardOf(sub.default_payment_method ?? customer);

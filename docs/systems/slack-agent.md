@@ -90,7 +90,7 @@ For someone who paid by cash or bank transfer and is not on the website yet: "@Z
 4. **The preview** shows the term, the fee and day of the first automatic payment, and the email as it would be sent. Nothing is saved before it.
 5. **Migrate and email** (or **Migrate only**) records them, issues the certificate and posts the outcome in the thread. An email that fails is sent by the daily check. Pressing it twice records and emails once. The member's history names the approver's Slack ID.
 
-The details stay in the approver's modal, so the member's email address does not reach the thread or the model. The note in the membership channel shows it, as for a member added in the admin area.
+The details stay in the approver's modal, so the member's email address does not reach the thread or the model. The note in the membership channel shows it, as for a member added in the admin area. The form does not ask for the member register (date of birth, address, phone), which never goes to Slack: the board adds it in the admin area.
 
 ### Sponsor questions
 

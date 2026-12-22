@@ -4,7 +4,7 @@
  * of its sections. Memberships (/admin, /admin/memberships): members with search and
  * filters, one member's details, terms, certificates and audit log, confirming
  * resignations, inviting people who asked to join, adding members who paid manually
- * (cash/bank), and CSV export.
+ * (cash/bank), the member register details (date of birth, address, phone), and CSV export.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
@@ -21,6 +21,7 @@ import type { CertificateView } from '../../server/membership.ts';
 import { UNREACHABLE, api } from './admin-api.ts';
 import { clearDrafts, stay } from './admin-drafts.ts';
 import { ChoiceGroup, SubmitButton } from './forms/shared.tsx';
+import { MemberRegisterForm } from './MemberRegisterForm.tsx';
 import { PartnersAdmin } from './PartnersAdmin.tsx';
 import { SponsorsAdmin } from './SponsorsAdmin.tsx';
 
@@ -44,6 +45,9 @@ const FILTERS: { value: '' | Status; label: string }[] = [
   { value: '', label: 'All' },
   ...(Object.keys(STATUS_LABEL) as Status[]).map((s) => ({ value: s, label: STATUS_LABEL[s] })),
 ];
+
+/** Only the register details from a save: status, history and the rest stay as currently loaded. */
+const pickContact = (m: AdminMember) => ({ birthDate: m.birthDate, street: m.street, postalCode: m.postalCode, city: m.city, phone: m.phone });
 
 const date = (iso: string | null) => (iso ? shortDate(iso) : '–');
 const dateTime = shortDateTime;
@@ -462,6 +466,13 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
         </p>
       )}
       {m.notes && <p class="m-0 text-compact bg-white rounded-(--radius-nested) p-card-sm">{m.notes}</p>}
+      {/* Keyed by member, so the form starts from that member's saved details. */}
+      <MemberRegisterForm
+        key={m.id}
+        member={m}
+        onSaved={(saved) => setD((cur) => (cur && cur.member.id === saved.id ? { ...cur, member: { ...cur.member, ...pickContact(saved) } } : cur))}
+        onSignedOut={onSignedOut}
+      />
       {m.status !== 'ended' && (
         <ChangeEmail
           id={id}

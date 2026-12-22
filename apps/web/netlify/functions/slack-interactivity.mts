@@ -13,15 +13,19 @@
  * And the form that migrates a member who pays by cash or bank transfer: its button and its two
  * views (src/server/membership-migration.ts), for the same approvers.
  *
+ * Open to copy opens the text of its message in a window (packages/agent/src/copyable.ts), for anyone in the channel.
+ *
  * After a Publish that put a talk proposal on a meetup, it posts a "your talk is scheduled" card per
  * talk; its Send email (SLACK_PUBLISHER_IDS only) and Not now land here too
  * (packages/agent/src/speaker-email.ts, src/server/talk-scheduled.ts; RESEND_API_KEY, JWT_SECRET).
  */
 import {
   allowlist,
+  copyView,
   handleButton,
   handleTalkEmailClick,
   isTalkEmailAction,
+  OPEN_COPY,
   sanityStore,
   scheduledTalks,
   slackApi,
@@ -42,7 +46,7 @@ interface Payload {
   type: string;
   user: { id: string };
   channel?: { id: string };
-  message?: { ts: string; thread_ts?: string };
+  message?: { ts: string; thread_ts?: string; blocks?: unknown[] };
   trigger_id?: string;
   actions?: { action_id: string; value: string }[];
   view?: { callback_id: string; private_metadata: string; state: { values: ViewSubmission['values'] } };
@@ -94,6 +98,16 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
     return new Response(null, { status: 200 });
   }
   if (payload.type !== 'block_actions' || !action || payload.channel?.id !== process.env.SLACK_AGENT_CHANNEL_ID) return new Response(null, { status: 200 });
+  if (action.action_id === OPEN_COPY) {
+    const view = copyView(payload.message?.blocks);
+    if (!view || !payload.trigger_id) return new Response(null, { status: 200 });
+    const open = membershipSlack(process.env)
+      .openView(payload.trigger_id, view)
+      .catch((err) => console.error('[slack-interactivity] copy window not opened', err));
+    if (context?.waitUntil) context.waitUntil(open);
+    else await open;
+    return new Response(null, { status: 200 });
+  }
   if (isTalkEmailAction(action.action_id)) {
     const work = talkEmailClick(payload, action);
     if (context?.waitUntil) context.waitUntil(work);

@@ -4,6 +4,7 @@
  * membership channel; other buttons stay with the content agent.
  */
 import { createHmac } from 'node:crypto';
+import { OPEN_COPY, copyMessages, copyableText } from '@zurichjs/agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import handler from '../netlify/functions/slack-interactivity.mts';
 
@@ -72,6 +73,20 @@ describe('slack-interactivity: membership button', () => {
     expect(res.status).toBe(200);
     expect(calls.map((c) => c.url)).toEqual(['https://slack.com/api/chat.postEphemeral']);
     expect(calls[0]!.body).toMatchObject({ channel: 'CAGENT', user: NADJA, text: expect.stringContaining('DATABASE_URL is not set') });
+  });
+
+  it('opens the text of the message in a window to copy, for anyone in the channel', async () => {
+    const [message] = copyMessages(copyableText('Emails', 'ada@example.com, grace@example.com'));
+    const pressed = { ...click('CAGENT', OPEN_COPY), user: { id: 'U-ANYONE' }, trigger_id: 't1', message: { ts: '1.1', blocks: message!.blocks } };
+    expect((await handler(signed(pressed), {})).status).toBe(200);
+    expect(calls.map((c) => c.url)).toEqual(['https://slack.com/api/views.open']);
+    expect(JSON.stringify(calls[0]!.body)).toContain('"initial_value":"ada@example.com, grace@example.com"');
+    calls = [];
+    await handler(signed({ ...pressed, channel: { id: 'C-ELSEWHERE' } }), {});
+    expect(calls).toEqual([]);
+    // Done closes the window.
+    const done = await handler(signed({ type: 'view_submission', user: { id: NADJA }, view: { callback_id: '', private_metadata: '', state: { values: {} } } }), {});
+    expect([done.status, await done.text()]).toEqual([200, '']);
   });
 
   it('sends Send email on a talk card to the speaker-email handler, and answers in the thread when Sanity is not set up', async () => {

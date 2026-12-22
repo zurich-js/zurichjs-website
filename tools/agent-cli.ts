@@ -19,8 +19,9 @@ try {
   console.error(`Could not run the agent: ${(err as Error).message}`);
   process.exit(1);
 }
-const { text, changes } = result;
+const { text, changes, copies } = result;
 console.log(text);
+for (const c of copies) console.log(`\n${c.title}\n${c.pieces.join('')}`);
 for (const c of changes) {
   console.log(`\n${c.created ? 'New draft' : 'Draft changes'}: ${c.title}${c.slug ? ` (/events/${c.slug})` : ''}`);
   for (const f of c.fields) console.log(`  ${f.field}: ${JSON.stringify(f.before)} → ${JSON.stringify(f.after)}`);

@@ -26,6 +26,14 @@ describe('one agent turn (scripted model, no network)', () => {
     expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).toContain('You only ever write DRAFTS');
   });
 
+  it('hands back a text to copy, in the format the model wrote', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: [step([call('1', 'postCopyable', { title: 'Talks', text: 'a,b\n1,2' })], 'tool-calls'), step([{ type: 'text', text: 'The talks as CSV.' }], 'stop')] as never,
+    });
+    const r = await runTurn({ model, store: fakeStore([NOV]).store, messages: [{ role: 'user', content: 'talks as csv' }] });
+    expect(r.copies.map((c) => [c.title, c.pieces.join('')])).toEqual([['Talks', 'a,b\n1,2']]);
+  });
+
   it('stops after the step limit', async () => {
     const model = new MockLanguageModelV4({ doGenerate: () => Promise.resolve(step([call('x', 'findEvents', { when: 'all' })], 'tool-calls')) as never });
     const r = await runTurn({ model, store: fakeStore([NOV]).store, messages: [{ role: 'user', content: 'loop' }], maxSteps: 3 });

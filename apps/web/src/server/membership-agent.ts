@@ -19,6 +19,7 @@
 import { tool, z, type ToolSet } from '@zurichjs/agent';
 import { LEVEL_KEYS, isMember, levelInfo, resignationState, type Member, type MemberStore, type Status } from '@zurichjs/membership';
 import { lastDay, longDate, shortDateTime } from './dates.ts';
+import { FORMAT_FIELDS, formatProblem, formattedMemberMessages, statusText, type MemberFormat } from './membership-format.ts';
 import { whyNot, type MemberAction } from './membership-actions.ts';
 import { resignationLabel } from './membership.ts';
 import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, esc, type SlackBlock } from './membership-slack.ts';
@@ -36,6 +37,7 @@ export const MEMBERSHIP_INSTRUCTIONS = `Membership (the Swiss JavaScript Group, 
 - To remind a member who pays by cash or bank transfer to set up automatic payment, or to delete a pending sign-up that never paid, find the member first, then call offerMemberAction with their ref, once per member. It puts a card with a button under your reply; a membership approver presses and confirms it. Only offer what was asked for, and if more than one person fits, ask which one. Say the button is there, never that anyone was emailed or deleted: the outcome is posted in the thread. Members who paid cannot be deleted.
 - Statuses: pending (signed up, not paid yet), active, past due (a payment failed; Stripe retries), paid manually (cash/bank; pays outside Stripe), resignation with the board (waiting for the board to confirm), resignation confirmed (ends with the paid period), ended.
 - When someone asks for a list of members, for email addresses or for one member's email, call postMemberList. It posts name, organisation, email, level, status and dates in this thread, right after your reply. This is allowed: the channel is private. Without statuses it lists current members. Do not refuse, and do not repeat the list in your reply: say in one line what it contains, with the count the tool gave you.
+- When they want to copy or paste member data, or ask for it in some format ("a list of the emails", "comma separated", "name and email", CSV, JSON, a table), call postMemberList with a format. You write the template for one member and code fills in the addresses, so you can deliver every format. Never answer that they can copy from the list above, or send them to the admin area instead. Choose the obvious format and do not ask: for only email addresses, row "{email}" with a comma and a space between, which pastes into an email. For "as CSV" or a new format of a list posted before, call it again with the same filters.
 - You do not see the email addresses yourself, on purpose, so never write one or guess one. Notes, payment details, dates of birth, postal addresses and phone numbers are not on the list: they are in the admin area at /admin/memberships, which also exports all members as CSV.
 - Keep member answers short: names, status and the relevant date. Do not name more members than asked for. Membership data is personal: only discuss it here, in the organisers' channel.`;
 
@@ -61,6 +63,8 @@ export class MemberCards {
   migration = false;
   found = (id: string) => this.seen.get(id);
   private readonly listed = new Map<string, Member>();
+  /** The same data as text to copy, in the format asked for. */
+  readonly formatted: ReturnType<typeof formattedMemberMessages> = [];
   private readonly offers = new Map<string, { action: MemberAction; member: Member }>();
   /** Offers a reminder or a deletion; false when the reply is full. */
   offer(action: MemberAction, member: Member): boolean {
@@ -125,17 +129,43 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
     }),
     postMemberList: tool({
       description:
-        'Posts a list of members with their email addresses in the thread, after your reply: all current members, or only those matching the filters. You get the count, not the addresses.',
+        'Posts members with their email addresses in the thread, after your reply: all current members, or only those matching the filters. As a list to read, or with `format` as text to copy in any format. You get the count, not the addresses.',
       inputSchema: z.object({
         query: z.string().min(2).optional().describe('Part of a name, organisation or email address'),
         statuses: z.array(z.enum(STATUSES)).min(1).optional().describe('Only these statuses. Default: current members (active, past due, paid manually, resigning)'),
         levels: z.array(z.enum(LEVEL_KEYS)).min(1).optional().describe('Only these membership levels'),
+        format: z
+          .object({
+            row: z
+              .string()
+              .min(1)
+              .max(500)
+              .describe(
+                `Template for one member. Placeholders: ${FORMAT_FIELDS.map((f) => `{${f}}`).join(', ')}. Examples: "{email}", "{name} <{email}>", "- {firstName}: {level}"`,
+              ),
+            separator: z.string().max(20).default('\n').describe('Between two members, e.g. a line break or ", "'),
+            before: z.string().max(500).default('').describe('Before the first member, e.g. a CSV header line with its line break, or "["'),
+            after: z.string().max(500).default('').describe('After the last member, e.g. "]"'),
+            escape: z
+              .enum(['none', 'csv', 'json'])
+              .default('none')
+              .describe('csv quotes values where needed. json writes each value as a JSON string with its quotes, or null: write {"email": {email}}'),
+          })
+          .optional()
+          .describe('Posts text to copy in exactly this format, instead of the list'),
+        sortBy: z.enum(['name', 'paidUntil', 'memberSince']).default('name').describe('Only with format; the list is by name'),
       }),
-      execute: async ({ query, statuses, levels }) => {
+      execute: async ({ query, statuses, levels, format, sortBy }) => {
+        const problem = format && formatProblem(format as MemberFormat);
+        if (problem) return { posted: false, why: problem };
         // One query per status, since the store returns at most 1000 rows per query.
         const perStatus = await Promise.all([...new Set(statuses ?? STATUSES.filter(isMember))].map((status) => store.search({ q: query, status, limit: 1000 })));
         const found = perStatus.flat().filter((m) => !levels || levels.includes(m.level));
-        cards.addToList(found);
+        if (format) {
+          const key = (m: Member) => (sortBy === 'paidUntil' ? m.paidUntil : sortBy === 'memberSince' ? m.joinedAt : null) ?? '';
+          found.sort((a, b) => key(a).localeCompare(key(b)) || a.name.localeCompare(b.name));
+          cards.formatted.push(...formattedMemberMessages(found, format as MemberFormat));
+        } else cards.addToList(found);
         return { count: found.length, posted: found.length > 0 };
       },
     }),
@@ -165,7 +195,7 @@ export function memberListMessages(members: Member[]): { text: string; blocks: S
       m.organisationName ? esc(m.organisationName) : null,
       esc(m.email),
       `${levelInfo(m.level).name} ${m.cycle}`,
-      resignationLabel(m) ?? m.status.replace('_', ' '),
+      statusText(m),
       m.paidUntil ? `paid until ${longDate(lastDay(m.paidUntil))}` : null,
     ].filter(Boolean);
     const line = `• *${esc(m.name)}*: ${about.join(', ')}`;

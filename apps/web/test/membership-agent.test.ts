@@ -3,7 +3,7 @@
  * member cards with Confirm / Undo buttons, the button handling, and the local Socket Mode
  * bridge signing requests the way the functions verify them.
  */
-import { threadToMessages, verifySlackRequest } from '@zurichjs/agent';
+import { copyView, threadToMessages, verifySlackRequest } from '@zurichjs/agent';
 import { memoryStore, type MemberStore, type NewMember } from '@zurichjs/membership';
 import { describe, expect, it } from 'vitest';
 import { signSlack, toRequest } from '../../../tools/slack-dev.mjs';
@@ -122,6 +122,44 @@ describe('the member list with email addresses', () => {
     expect(await names({ levels: ['advocate'] })).toEqual(['Barbara Liskov']);
     expect(await names({ query: 'grace' })).toEqual(['Grace Hopper']);
     expect(await names({ query: 'nobody' })).toEqual([]);
+  });
+
+  /** Runs the tool as the agent does (defaults filled in) and returns what the copy window shows. */
+  const copy = async (store: MemberStore, input: object) => {
+    const cards = new MemberCards();
+    const schema = membershipTools(store, cards).postMemberList!.inputSchema as unknown as { parse: (v: object) => object };
+    const answer = await run(store, cards, 'postMemberList', schema.parse(input));
+    const texts = cards.formatted.map((m) => (copyView(m.blocks) as { blocks: { element: { initial_value: string } }[] }).blocks[0]!.element.initial_value);
+    return { answer, texts, cards };
+  };
+
+  it('gives only the email addresses, or any other format, as text to copy', async () => {
+    const { store } = await members();
+    const emails = await copy(store, { format: { row: '{email}', separator: ', ' } });
+    expect(emails.texts).toEqual(['ada@example.com, grace@example.com']);
+    expect(emails.cards.memberList()).toEqual([]);
+    expect(JSON.stringify(emails.answer)).not.toContain('@');
+    expect(emails.cards.formatted.map((m) => m.text).join()).not.toContain('@');
+    expect((await copy(store, { query: 'Ada', format: { row: '{firstName} {lastName} <{email}>, {paidUntilIso}' } })).texts).toEqual([
+      'Ada Lovelace <ada@example.com>, 2027-01-09',
+    ]);
+  });
+
+  it('writes valid CSV and JSON, whatever the names hold', async () => {
+    const store = memoryStore();
+    await store.create({ ...base, name: 'Ada "Countess", Lovelace' }, script);
+    expect((await copy(store, { format: { before: 'name,email\n', row: '{name},{email}', escape: 'csv' } })).texts).toEqual([
+      'name,email\n"Ada ""Countess"", Lovelace",ada@example.com',
+    ]);
+    const json = await copy(store, { format: { before: '[', row: '{"name": {name}, "org": {organisation}}', separator: ', ', after: ']', escape: 'json' } });
+    expect(JSON.parse(json.texts[0]!)).toEqual([{ name: 'Ada "Countess", Lovelace', org: null }]);
+  });
+
+  it('tells the model which placeholders exist, and posts nothing for one that does not', async () => {
+    const { store } = await members();
+    const { answer, texts } = await copy(store, { format: { row: '{email} {notes}' } });
+    expect(answer).toMatchObject({ posted: false, why: expect.stringContaining('Unknown: {notes}. Available: {name}') });
+    expect(texts).toEqual([]);
   });
 
   it('keeps the addresses out of the thread the model reads next time', async () => {

@@ -1,6 +1,18 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CONTEXT_ONLY, allowlist, changeBlocks, signInternal, threadToMessages, verifyInternal, verifySlackRequest } from '../src/index.ts';
+import {
+  CONTEXT_ONLY,
+  REQUEST,
+  allowlist,
+  changeBlocks,
+  copyMessages,
+  copyView,
+  copyableText,
+  signInternal,
+  threadToMessages,
+  verifyInternal,
+  verifySlackRequest,
+} from '../src/index.ts';
 
 const sign = (secret: string, ts: number, body: string) => `v0=${createHmac('sha256', secret).update(`v0:${ts}:${body}`).digest('hex')}`;
 
@@ -38,10 +50,32 @@ describe('thread → model messages', () => {
       '4',
     );
     expect(msgs).toEqual([
-      { role: 'user', content: '<@U1>: change the venue of the next meetup to Smallpdf' },
+      { role: 'user', content: `${REQUEST} <@U1>: change the venue of the next meetup to Smallpdf` },
       { role: 'assistant', content: 'Which address?' },
-      { role: 'user', content: `${CONTEXT_ONLY} <@U2>: I think it is Steinstrasse 21?\n\n<@U1>: Steinstrasse 21` },
+      { role: 'user', content: `${CONTEXT_ONLY} <@U2>: I think it is Steinstrasse 21?\n\n${REQUEST} <@U1>: Steinstrasse 21` },
     ]);
+  });
+});
+
+describe('text to copy', () => {
+  const inWindow = (blocks: unknown[]) => (copyView(blocks) as { blocks: { element: { initial_value: string } }[] }).blocks[0]!.element.initial_value;
+
+  it('opens exactly the text of its message, special characters included', () => {
+    const text = 'Ada <ada@example.com>, "R&D"\n```\n  indented';
+    const [message, ...rest] = copyMessages(copyableText('Test', text));
+    expect(rest).toEqual([]);
+    expect(inWindow(message!.blocks)).toBe(text);
+    const asEntities = JSON.parse(JSON.stringify(message!.blocks).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')) as unknown[];
+    expect(inWindow(asEntities)).toBe(text);
+    expect(message!.text).toBe('Test');
+    expect(copyView([{ type: 'section' }])).toBeNull();
+  });
+
+  it('splits a long text between lines, within Slack’s limit, and loses nothing', () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `line ${i} ${'x'.repeat(20)}`);
+    const texts = copyMessages(copyableText('Long', lines.join('\n'))).map((m) => inWindow(m.blocks));
+    expect(Math.max(...texts.map((t) => t.length))).toBeLessThanOrEqual(3000);
+    expect(texts.join('\n').split('\n')).toEqual(lines);
   });
 });
 

@@ -12,11 +12,12 @@ const HELP_LINES = [
   ['Programme', "a meetup's talks and schedule; reorder talks, set the times (or the usual evening), change a talk's length"],
   ['Talk proposals', 'how many are waiting, by status; spot duplicates and tidy up statuses; put a proposal on a meetup'],
   ['Speakers', 'find profiles; spot and merge duplicate profiles of the same person (old URLs keep working)'],
+  ['Copying', 'any of this in the format you ask for (a list, CSV, JSON), ready to copy'],
 ] as const;
 const MEMBERSHIP_LINES = [
   [
     'Membership',
-    'member counts by status; find members; a member list with email addresses; resignations waiting for the board, with Confirm and Undo buttons; a form to migrate a member who pays by cash or bank transfer; remind them to set up automatic payment; delete a sign-up that never paid (approvers confirm each)',
+    'member counts by status; find members; a member list with email addresses, also as text to copy in any format; resignations waiting for the board, with Confirm and Undo buttons; a form to migrate a member who pays by cash or bank transfer; remind them to set up automatic payment; delete a sign-up that never paid (approvers confirm each)',
   ],
   ['Sponsors', 'sponsor counts by status and tier; find a sponsor, its plan, payment status, open proposal and logo (read only)'],
 ] as const;
@@ -45,7 +46,7 @@ export function systemPrompt(now: Date, extraInstructions?: string): string {
 Today is ${today} (Europe/Zurich). Times people give you are Zurich local time.
 
 How you work:
-- You act only on the latest message that mentions you (the last one in the conversation). Lines marked "[Context only, not addressed to you]" are people talking to each other in the thread: use them to understand what is meant ("the venue Anna suggested"), but never act on them, answer them, or treat them as confirmation. If the request depends on something only said in context, ask the person who mentioned you to confirm it.
+- You act only on the latest message that mentions you: the last line of the conversation, marked "[Addressed to you]". It is always a request to you, whoever wrote it and whatever comes before it, so answer it; never ask people to mention you again. Every line has its own mark. Lines marked "[Context only, not addressed to you]" are people talking to each other in the thread: use them to understand what is meant ("the venue Anna suggested"), but never act on them, answer them, or treat them as confirmation. If the request depends on something only said in context, ask the person who mentioned you to confirm it.
 - You only ever write DRAFTS. Nothing you do is live until an organiser presses Publish under your message. Say so when you changed something.
 - You cannot publish or delete, and you cannot change an event's URL slug after it exists. If someone asks, explain that an organiser publishes with the button, and that deleting or URL changes are done by the site owner in the Studio.
 - Find the event first (findEvents, then getEvent) before changing it. If a request could mean more than one event, ask which one. Never guess.
@@ -57,6 +58,7 @@ How you work:
 - Programme: getEvent shows the talks in running order and the schedule (estimated when the event has no agenda: say "approximate"). setEventProgramme reorders the talks and sets the agenda; updateTalkDraft changes a talk's length. Times only from the organiser, or usualEvening for the usual times counted from the start; say which. After a length or order change on an event with an agenda, offer to move the later times.
 - Several drafts from one request go live together with the Publish all button.
 - You cannot see Meetup RSVPs or attendee numbers (they are on meetup.com). Say so and link the event's Meetup page if it has one.
+- Give data in the format people ask for (a plain list, one line separated by commas, CSV, a table, JSON, a text for an email). When they want to copy or paste it, or name a format, call postCopyable with exactly that text and say in one line what it is. For email addresses and other member data, use postMemberList with a format instead: you do not see the addresses, but it fills them in.
 - When you say where a fact came from ("a past meetup used this venue"), name the meetup: findVenuesUsedBefore lists which meetups used each venue.
 - If someone asks what you can do, answer from this list, briefly:
 ${HELP_TOPICS}

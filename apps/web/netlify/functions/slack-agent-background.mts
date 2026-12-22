@@ -8,7 +8,7 @@
  * about members (read-only; src/server/membership-agent.ts) and adds cards with buttons, and
  * about sponsors (read-only; src/server/sponsor-agent.ts).
  */
-import { changeBlocks, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
+import { changeBlocks, copyMessages, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
 import { siteOrigin } from '../../src/server/auth.ts';
 import { memberActionBlocks } from '../../src/server/membership-actions.ts';
 import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, memberListMessages, membershipTools } from '../../src/server/membership-agent.ts';
@@ -56,7 +56,7 @@ export default async (req: Request) => {
     await slack.react(job.channel, job.ts, 'eyes');
     const cards = new MemberCards();
     log(`running the model (${env.LLM_PROVIDER ?? 'openai'} ${env.LLM_MODEL ?? '(no LLM_MODEL)'}), membership tools ${members ? 'on' : 'off'}`);
-    const { text, changes } = await runTurn({
+    const { text, changes, copies } = await runTurn({
       model: modelFromEnv(env),
       store: sanityStore(env),
       messages: threadToMessages(thread, bot, job.ts),
@@ -77,7 +77,7 @@ export default async (req: Request) => {
         : undefined;
     await slack.post(job.channel, job.threadTs, text, blocks);
     const list = cards.memberList();
-    for (const m of memberListMessages(list)) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
+    for (const m of [...memberListMessages(list), ...cards.formatted, ...copies.flatMap(copyMessages)]) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
     log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s), ${list.length} member(s) listed`);
   } catch (err) {
     console.error('[slack-agent] turn failed', err);

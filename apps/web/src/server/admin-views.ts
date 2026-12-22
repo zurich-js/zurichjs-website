@@ -58,7 +58,7 @@ const CSV_COLUMNS = [
 ] as const;
 
 /** RFC 4180; a leading = + - @ is prefixed with ' so spreadsheets do not run it as a formula. */
-const cell = (v: unknown) => {
+export const csvCell = (v: unknown) => {
   let s = v === null || v === undefined ? '' : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -69,6 +69,6 @@ export const membersCsv = (members: Member[]) =>
     CSV_COLUMNS.join(','),
     ...members.map((m) => {
       const v = adminMember(m);
-      return CSV_COLUMNS.map((c) => cell(v[c])).join(',');
+      return CSV_COLUMNS.map((c) => csvCell(v[c])).join(',');
     }),
   ].join('\r\n') + '\r\n';

@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+- **Update**: the organisers' bot gives data in the format asked for, as text to copy; code fills in member data, so the model still sees no email address (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).
+- **Correction**: a message that mentions the bot is marked as addressed to it. After a context-only message, the bot took the next request for context and did not act on it.
 - **Update**: the membership approvers can remind a member who pays by cash or bank transfer to set up automatic payment, and delete a sign-up that never paid, from Slack (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md), [Membership](/domains/membership/overview.md)).
 - **Update**: the organisers' bot posts member lists with email addresses in the private channel; the model still never sees an address (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).
 - **Update**: the membership approvers can migrate a member who pays by cash or bank transfer from Slack, with a form, a preview and the exact first day of the paid term (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).

@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+- **Update**: the membership approvers can migrate a member who pays by cash or bank transfer from Slack, with a form, a preview and the exact first day of the paid term (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).
+- **Correction**: recording the next cash or bank payment starts that term on the day the paid one ends. It started on the 1st of that month, which cost a member whose term ends mid-month the days in between ([Membership frontend](/domains/membership/frontend.md)).
 - **Update**: Enthusiast and Advocate have the same perks as Supporter; their higher fee is extra support for the community. The workshop vouchers and the other extra perks are gone ([Membership](/domains/membership/overview.md), [decision](/reference/decisions/studio-membership-design.md)).
 
 ## 2026-12-01

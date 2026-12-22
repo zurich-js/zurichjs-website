@@ -5,6 +5,8 @@
  *   - Read-only tools. The model can look members up; it cannot change a membership.
  *     Changes are buttons on member cards (Confirm resignation, Undo), deterministic
  *     code in membership-slack.ts that only the approvers can press.
+ *   - Migrating a member who pays by cash or bank transfer is a form behind a button
+ *     (membership-migration.ts). The model only offers it, with no details.
  *   - What the model sees is kept small, because it goes to the model provider: name,
  *     organisation, level, cycle, status and dates. No email addresses, no notes, no
  *     Stripe ids. The cards under the reply (built here, not by the model) show the email.
@@ -13,7 +15,7 @@ import { tool, z, type ToolSet } from '@zurichjs/agent';
 import { isMember, levelInfo, resignationState, type Member, type MemberStore, type Status } from '@zurichjs/membership';
 import { lastDay, longDate, shortDateTime } from './dates.ts';
 import { resignationLabel } from './membership.ts';
-import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, type SlackBlock } from './membership-slack.ts';
+import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, esc, type SlackBlock } from './membership-slack.ts';
 
 const STATUSES = ['pending', 'active', 'past_due', 'imported_manual', 'resigning', 'ended'] as const satisfies readonly Status[];
 const MAX_RESULTS = 15;
@@ -22,6 +24,7 @@ const MAX_CARDS = 5;
 
 export const MEMBERSHIP_INSTRUCTIONS = `Membership (the Swiss JavaScript Group, the association behind ZurichJS):
 - You can also answer organisers' questions about members with membershipOverview and findMembers. These only read. You cannot change a membership: confirming or undoing a resignation is done with the buttons on the member cards that appear under your reply, and only the membership approvers can press them. Never claim you changed a membership.
+- When someone wants to migrate, move or add a member who pays by cash, on paper or by bank transfer, call offerMemberMigration. It puts a button to a form under your reply, for the membership approvers. The form asks for everything and shows a preview before anything is saved or sent. Never ask for the member's details in the thread and never repeat an email address from it. Do not say anyone was migrated: the outcome is posted in the thread.
 - Statuses: pending (signed up, not paid yet), active, past due (a payment failed; Stripe retries), paid manually (cash/bank; pays outside Stripe), resignation with the board (waiting for the board to confirm), resignation confirmed (ends with the paid period), ended.
 - You do not see email addresses or notes, on purpose. If someone asks for an email, say it is on the member card under your reply, or in the admin area at /admin/memberships.
 - Keep member answers short: names, status and the relevant date. Do not list more members than asked for. Membership data is personal: only discuss it here, in the organisers' channel.`;
@@ -44,6 +47,8 @@ const forModel = (m: Member) => ({
 /** Members the tools surfaced, for the cards under the reply (resigning ones get the buttons). */
 export class MemberCards {
   private readonly seen = new Map<string, Member>();
+  /** The migration form's button goes under the reply. */
+  migration = false;
   add(members: Member[]) {
     for (const m of members) this.seen.set(m.id, m);
   }
@@ -69,6 +74,14 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
         };
       },
     }),
+    offerMemberMigration: tool({
+      description: 'Puts a button under your reply that opens the form to move a member who pays by cash or bank transfer onto the website. Takes no details; it changes nothing.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        cards.migration = true;
+        return { offered: true };
+      },
+    }),
     findMembers: tool({
       description: `Finds members by name, organisation or email (query), and/or by status. Newest first, at most ${MAX_RESULTS}. Resigning members found here get a card with Confirm and Undo buttons under your reply.`,
       inputSchema: z.object({
@@ -83,9 +96,6 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
     }),
   };
 }
-
-/** Slack mrkdwn needs &, < and > escaped in user text. */
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
  * The cards under the agent's reply: one per resigning member, with Confirm resignation

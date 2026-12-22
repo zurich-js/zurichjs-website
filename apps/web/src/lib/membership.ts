@@ -141,15 +141,20 @@ export function parseResignReasons(body: unknown): {
 export const resignReasonLabels = (reasons: readonly ResignReason[]) => reasons.map((r) => RESIGN_REASONS.find((x) => x.value === r)!.label);
 
 /**
- * A term paid manually, cash/bank (owner, 11th November 2026): from the first of the start month (YYYY-MM),
- * one cycle long. `end` is the first unpaid day (paid_until); the last paid day is the day before.
+ * A term paid manually, cash/bank: from `start` (YYYY-MM-DD), one cycle long. `end` is the first unpaid
+ * day (paid_until); the last paid day is the day before. A start day the end month does not have
+ * (31st January plus 3 months) ends on that month's last day.
  */
-export function manualTerm(startMonth: string, cycle: Cycle): { start: string; end: string } {
-  const [y, m] = startMonth.split('-').map(Number);
-  const start = new Date(Date.UTC(y!, m! - 1, 1));
-  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + (cycle === 'yearly' ? 12 : 3), 1));
-  return {
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
-  };
+export function manualTerm(start: string, cycle: Cycle): { start: string; end: string } {
+  const [y, m, d] = start.split('-').map(Number);
+  const months = m! - 1 + (cycle === 'yearly' ? 12 : 3);
+  const daysInEndMonth = new Date(Date.UTC(y!, months + 1, 0)).getUTCDate();
+  const end = new Date(Date.UTC(y!, months, Math.min(d!, daysInEndMonth)));
+  return { start, end: end.toISOString().slice(0, 10) };
 }
+
+/**
+ * The first day of a term the admin area gives as a month (YYYY-MM; owner, 11th November 2026): the 1st,
+ * or the day the paid term ends when that is in the same month, so no paid day is counted twice.
+ */
+export const termStart = (month: string, paidUntil: string | null = null) => (paidUntil?.startsWith(month) ? paidUntil : `${month}-01`);

@@ -88,3 +88,23 @@ describe('slack-interactivity: membership button', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('slack-interactivity: migrating a member', () => {
+  const open = (user: string) => ({ ...click('CAGENT', 'member_migration_open'), user: { id: user }, trigger_id: 'trigger-1' });
+
+  it('opens the form for an approver', async () => {
+    expect((await handler(signed(open(NADJA)), {})).status).toBe(200);
+    expect(calls).toEqual([{ url: 'https://slack.com/api/views.open', body: expect.objectContaining({ trigger_id: 'trigger-1' }) }]);
+  });
+
+  it('tells anyone else who can, privately', async () => {
+    await handler(signed(open('U-SOMEONE')), {});
+    expect(calls.map((c) => c.url)).toEqual(['https://slack.com/api/chat.postEphemeral']);
+  });
+
+  it('answers a submitted form with its errors', async () => {
+    const view = { callback_id: 'member_migration_form', private_metadata: '{"channel":"CAGENT","threadTs":"1.0"}', state: { values: { name: { value: { value: '' } } } } };
+    const res = await handler(signed({ type: 'view_submission', user: { id: NADJA }, view }), {});
+    expect(await res.json()).toEqual({ response_action: 'errors', errors: { name: 'Add their name.' } });
+  });
+});

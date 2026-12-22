@@ -87,7 +87,7 @@ export const accountUrl = (origin: string) => new URL('/membership/account', ori
 
 const cycleOf = (c: Member['cycle']) => CYCLES.find((x) => x.value === c)!;
 
-export function membershipProps(m: Member, origin: string): MembershipProps {
+export function membershipProps(m: Pick<Member, 'name' | 'organisationName' | 'level' | 'cycle'>, origin: string): MembershipProps {
   return {
     name: m.name,
     organisationName: m.organisationName,

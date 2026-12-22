@@ -11,6 +11,7 @@
 import { changeBlocks, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
 import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, membershipTools } from '../../src/server/membership-agent.ts';
 import { memberStore } from '../../src/server/membership-db.ts';
+import { migrationOfferBlocks } from '../../src/server/membership-migration.ts';
 import { sponsorStore } from '../../src/server/sponsor.ts';
 import { SPONSORSHIP_INSTRUCTIONS, sponsorshipTools } from '../../src/server/sponsor-agent.ts';
 
@@ -62,7 +63,7 @@ export default async (req: Request) => {
         : undefined,
     });
     const studioUrl = env.SANITY_STUDIO_URL ?? 'https://zurichjs.sanity.studio';
-    const memberBlocks = memberCardBlocks(cards.list());
+    const memberBlocks = [...memberCardBlocks(cards.list()), ...(cards.migration ? migrationOfferBlocks() : [])];
     const blocks = changes.length
       ? [...changeBlocks(text, changes, { studioUrl, previewUrl: env.DRAFT_PREVIEW_URL }), ...memberBlocks]
       : memberBlocks.length

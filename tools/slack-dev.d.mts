@@ -12,3 +12,4 @@ export interface BridgeApp {
 }
 export const APPS: { agent: BridgeApp; cfp: BridgeApp };
 export function toRequest(envelope: { type: string; envelope_id?: string; payload?: unknown }, secret: string, prefix?: string): BridgeRequest | null;
+export function toAck(envelope: Record<string, unknown>, answer?: string): string;

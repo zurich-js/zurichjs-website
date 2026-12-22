@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CONTEXT_ONLY, allowlist, changeBlocks, signInternal, threadToMessages, verifyInternal, verifySlackRequest } from '../src/index.ts';
+import { CONTEXT_ONLY, allowlist, changeBlocks, decodeButton, signInternal, threadToMessages, verifyInternal, verifySlackRequest } from '../src/index.ts';
 
 const sign = (secret: string, ts: number, body: string) => `v0=${createHmac('sha256', secret).update(`v0:${ts}:${body}`).digest('hex')}`;
 
@@ -69,7 +69,7 @@ describe('Block Kit summary', () => {
     expect(section.text!.text).not.toContain('legacy');
     const actions = blocks.find((b) => b.type === 'actions')!;
     expect(actions.elements!.map((e) => e.action_id)).toEqual(['publish', 'discard']);
-    expect(JSON.parse(actions.elements![0]!.value!)).toEqual({ id: 'evt-nov', type: 'events' });
+    expect(decodeButton(actions.elements![0]!.value!)).toEqual({ items: [{ id: 'evt-nov', type: 'events' }] });
     expect(JSON.stringify(blocks)).toContain('https://preview.example/events/nov');
   });
   it('parses the publisher allowlist', () => {

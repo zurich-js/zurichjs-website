@@ -34,6 +34,7 @@ export async function runCfpTurn({ model, store, draft, messages, maxSteps = 5 }
     tools: buildCfpTools(store, state),
     stopWhen: stepCountIs(maxSteps),
     maxOutputTokens: 800,
+    timeout: { totalMs: 3 * 60_000 },
   });
   const text =
     result.text.trim() ||

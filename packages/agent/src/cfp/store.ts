@@ -37,10 +37,8 @@ export type UsageKind = 'message' | 'submission' | 'model_call';
 
 /** The person already has an open draft in another thread (one open draft per person). */
 export class OpenDraftExists extends Error {
-  readonly draft: CfpDraft;
-  constructor(draft: CfpDraft) {
+  constructor() {
     super('An open CFP draft exists for this person');
-    this.draft = draft;
   }
 }
 
@@ -83,6 +81,11 @@ interface Row {
   updated_at: Date;
 }
 
+/** A Submit that never finished (the function was stopped) gives the draft back after this long. */
+export const CFP_SUBMIT_STALE_MINUTES = 5;
+const isStale = (r: Row) => r.status === 'submitting' && Date.now() - new Date(r.updated_at).getTime() > CFP_SUBMIT_STALE_MINUTES * 60_000;
+const OPEN = `(status = 'draft' or updated_at < now() - interval '${CFP_SUBMIT_STALE_MINUTES} minutes')`;
+
 const toDraft = (r: Row): CfpDraft => ({
   id: r.id,
   team: r.slack_team_id,
@@ -92,7 +95,7 @@ const toDraft = (r: Row): CfpDraft => ({
   fields: r.fields ?? {},
   email: r.contact_email,
   photo: r.photo_consent,
-  status: r.status,
+  status: isStale(r) ? 'draft' : r.status,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
 });
@@ -118,7 +121,7 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       );
       if (made) return made;
       const mine = await store.openFor(t);
-      if (mine && (mine.channel !== t.channel || mine.threadTs !== t.threadTs)) throw new OpenDraftExists(mine);
+      if (mine && (mine.channel !== t.channel || mine.threadTs !== t.threadTs)) throw new OpenDraftExists();
       if (mine) return mine;
       throw new Error('This thread already holds someone else’s draft');
     },
@@ -126,11 +129,12 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       UUID.test(id)
         ? one(
             `update cfp_drafts set
-               fields = coalesce($4::jsonb, fields),
+               fields = fields || coalesce($4::jsonb, '{}'::jsonb),
                contact_email = case when $5::boolean then $6 else contact_email end,
                photo_consent = case when $7::boolean then $8 else photo_consent end,
+               status = 'draft',
                updated_at = now()
-             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and status = 'draft'
+             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and ${OPEN}
              returning *`,
             [id, o.team, o.user, p.fields ? JSON.stringify(p.fields) : null, 'email' in p, p.email ?? null, 'photo' in p, p.photo ?? null],
           )
@@ -139,7 +143,7 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       UUID.test(id)
         ? one(
             `update cfp_drafts set status = 'submitting', updated_at = now()
-             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and status = 'draft' returning *`,
+             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and ${OPEN} returning *`,
             [id, o.team, o.user],
           )
         : Promise.resolve(null),

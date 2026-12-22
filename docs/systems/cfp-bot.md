@@ -3,7 +3,7 @@ type: System
 title: CFP bot
 description: The second Slack app, ZurichJS CFP, which lets anyone in the ZurichJS Slack write and send their own talk proposal in #cfp, and how it is kept apart from the organisers' bot.
 tags: [automation, slack, talk-proposals, llm, security]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-12-22T00:00:00Z'
 ---
 
 # CFP bot
@@ -27,11 +27,11 @@ Anyone in the ZurichJS Slack, guests included, can propose a talk by chatting wi
 
 ## What happens
 
-1. **Slack sends the mention** to `slack-cfp-events`. It checks the CFP app's signature, keeps to `SLACK_CFP_CHANNEL_ID`, ignores bots, edits and people from other workspaces, and hands the message to `slack-cfp-background`. Replies in the thread need no mention.
+1. **Slack sends the mention** to `slack-cfp-events`. It checks the CFP app's signature, keeps to `SLACK_CFP_CHANNEL_ID`, ignores bots, edits and people from other workspaces, and hands the message to `slack-cfp-background`. If the hand-off fails, Slack sends the message again. Replies in the thread need no mention.
 2. **The background function** starts a draft for the person who mentioned the bot (one open draft per person, one per thread) and runs one model turn with **exactly four tools**: `getMyDraft`, `updateMyDraft`, `submitMyDraft`, `discardMyDraft`. The tools are bound to that person's draft; the Slack user and thread come from the verified event, never from the model. Other people's messages in the thread reach the model marked as context only, and their mentions do nothing.
 3. **The bot asks short questions** (lightning talk, 10 minutes, or full talk, 20 minutes; beginner, intermediate or advanced) and shows the draft in the thread: title, what people will learn, length and level, topics.
 4. **When the draft is complete,** a confirmation only the speaker sees (`chat.postEphemeral`): their name and their email, masked ("from your Slack profile"), "Use your Slack photo on your speaker page?" (Yes / No), the speaker terms from the website form, and **Submit** and **Keep editing**. If the profile shows no email, an **Add email** button opens a private field (a modal). Pressing Submit accepts the terms, as the website's checkbox does.
-5. **Submit** (`slack-cfp-interactivity`) is plain code, not the model. Only the person who started the draft can press it. It checks the draft with `schemas.cfp`, downloads the Slack photo only if they said Yes, and sends it through `forwardForm('cfp', …)`: the same speaker and pending `talkSubmission` as the website form, with "Submitted via Slack by <@U…>" in the review notes, and the usual organiser note saying "via Slack". The draft is deleted and the thread gets "Proposal received. The organisers will be in touch."
+5. **Submit** (`slack-cfp-interactivity`) is plain code, not the model. Only the person who started the draft can press it. It checks the draft with `schemas.cfp`, downloads the Slack photo only if they said Yes, and sends it through `forwardForm('cfp', …)`: the same speaker and pending `talkSubmission` as the website form, with "Submitted via Slack by <@U…>" in the review notes, and the usual organiser note saying "via Slack". The draft is deleted and the thread gets "Proposal received. The organisers will be in touch." Once the proposal is stored, a failure at Slack never brings the draft back. The proposal's Sanity id comes from the draft (`cfp-<draft id>`), so sending the same draft again stores nothing new.
 
 Organisers review the proposal like any other: the organiser bot's `talkProposals`, the Studio's convert-to-talk action, Publish.
 
@@ -39,7 +39,7 @@ Organisers review the proposal like any other: the organiser bot's `talkProposal
 
 ## Safety, in code
 
-- **Isolation:** the CFP code never imports the organiser bot (the rest of `packages/agent/src`: its tools, programme, loop, store, publish, prompt and Slack code) or the membership code. An oxlint `no-restricted-imports` rule (`.oxlintrc.json`) blocks direct imports, and `packages/agent/test/cfp-boundary.test.ts` follows every import from the CFP code and the `slack-cfp-*` functions and pins the four tool names.
+- **Isolation:** the CFP code never imports the organiser bot (the rest of `packages/agent/src`: its tools, programme, loop, store, publish, prompt and Slack code) or the membership code. It shares only small files that import nothing of it: `packages/agent/src/signatures.ts`, `packages/agent/src/mrkdwn.ts`, `packages/agent/src/slack-http.ts` and the model picker. An oxlint `no-restricted-imports` rule (`.oxlintrc.json`) blocks direct imports, and `packages/agent/test/cfp-boundary.test.ts` follows every import from the CFP code and the `slack-cfp-*` functions and pins the four tool names.
 - **No organiser credentials** on this path: no `SANITY_AGENT_TOKEN`, no organiser Slack token. Drafts live in Postgres, not Sanity; only Submit writes to Sanity, with the website form's token.
 - **Owner only:** every draft write names its owner in SQL; buttons pressed by anyone else are refused.
 - **Output escaped:** everything the model or a person wrote is escaped before it is posted (`verbatim` text, `&lt;`/`&gt;`, broken `@channel`/`@here` and URLs), so the bot cannot post a broadcast, a mention or a link.
@@ -49,7 +49,7 @@ Organisers review the proposal like any other: the organiser bot's `talkProposal
 
 ## Data
 
-`cfp_drafts` and `cfp_usage` live in the membership Neon database (`DATABASE_URL`), through their own pool. A draft holds the Slack user, team and thread, the fields as `jsonb`, a status (`draft`, or `submitting` while a Submit is in progress, so a double click sends once) and timestamps. Submitted and expired drafts are deleted rather than kept. There is no separate database role; the CFP code only touches its own two tables.
+`cfp_drafts` and `cfp_usage` live in the membership Neon database (`DATABASE_URL`), through their own pool. A draft holds the Slack user, team and thread, the fields as `jsonb`, a status (`draft`, or `submitting` while a Submit is in progress, so a double click sends once; one that never finished opens again after 5 minutes) and timestamps. Submitted and expired drafts are deleted rather than kept. There is no separate database role; the CFP code only touches its own two tables.
 
 ## Switch it on (owner, once)
 

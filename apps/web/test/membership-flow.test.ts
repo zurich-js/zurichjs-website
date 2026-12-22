@@ -621,6 +621,18 @@ describe('resigning (bylaws Art. 5)', () => {
     expect((await undo(store, w)).status).toBe(409);
   });
 
+  it('an undo is saved when Stripe is down: the answer says so, and is not an error', async () => {
+    const { store, w } = await activeMember();
+    await resign(store, w);
+    const stripeDown = (async (url: string, init: RequestInit = {}) =>
+      init.method === 'POST' && url.includes('subscriptions/') ? new Response('{"error":{"message":"down"}}', { status: 500 }) : w.f(url, init)) as typeof fetch;
+    const m = (await store.search({ q: 'ada' }))[0]!;
+    const res = await undo(store, { ...w, f: stripeDown });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, renewalPending: true });
+    expect((await store.get(m.id))?.status).toBe('active');
+  });
+
   it('undoes a confirmed resignation: the subscription renews again', async () => {
     const { store, w, id } = await activeMember();
     await resign(store, w);

@@ -30,7 +30,7 @@ describe('one agent turn (scripted model, no network)', () => {
     const model = new MockLanguageModelV4({ doGenerate: () => Promise.resolve(step([call('x', 'findEvents', { when: 'all' })], 'tool-calls')) as never });
     const r = await runTurn({ model, store: fakeStore([NOV]).store, messages: [{ role: 'user', content: 'loop' }], maxSteps: 3 });
     expect(model.doGenerateCalls).toHaveLength(3);
-    expect(r.text).toMatch(/could not finish/);
+    expect(r.text).toMatch(/stopped before I was finished/);
   });
 });
 

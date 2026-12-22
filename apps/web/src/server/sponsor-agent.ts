@@ -26,8 +26,12 @@ export const SPONSORSHIP_INSTRUCTIONS = `Sponsorships (companies sponsoring Zuri
 - You do not see contact names or emails, on purpose. Point people to /admin/sponsors for those.
 - Sponsor details are business-confidential: only discuss them here, in the organisers' channel.`;
 
-/** Self-serve sponsorships nobody paid are strangers' text: not for the model. */
-const visible = (s: Sponsor) => !(s.status === 'pending' && s.source === 'self_serve');
+/** Without self-serve sponsorships nobody ever paid, also once they ended: they are strangers' text, not for the model. */
+async function known(store: SponsorStore, found: Sponsor[]): Promise<Sponsor[]> {
+  const unsure = found.filter((s) => s.source === 'self_serve' && s.status === 'ended').map((s) => s.id);
+  const ran = unsure.length ? await store.everRan(unsure) : new Set<string>();
+  return found.filter((s) => s.source !== 'self_serve' || (s.status === 'ended' ? ran.has(s.id) : s.status !== 'pending'));
+}
 
 const forModel = async (s: Sponsor, store: SponsorStore) => {
   const [logos, meetups, documents] = await Promise.all([store.logos(s.id), s.cycle === 'once' ? store.meetups(s.id) : [], store.documents(s.id)]);
@@ -52,7 +56,7 @@ export function sponsorshipTools(store: SponsorStore): ToolSet {
       description: 'How many sponsors there are, by status and by tier (running ones).',
       inputSchema: z.object({}),
       execute: async () => {
-        const all = (await store.search({ limit: 5000 })).filter(visible);
+        const all = await known(store, await store.search({ limit: 5000 }));
         const running = all.filter((s) => isRunning(s.status));
         return {
           running: running.length,
@@ -71,7 +75,7 @@ export function sponsorshipTools(store: SponsorStore): ToolSet {
         status: z.enum(STATUSES).optional().describe('Only sponsors in this status'),
       }),
       execute: async ({ query, status }) => {
-        const found = (await store.search({ q: query, status, limit: 200 })).filter(visible);
+        const found = await known(store, await store.search({ q: query, status, limit: 200 }));
         const shown = found.slice(0, MAX_RESULTS);
         return { count: shown.length, more: found.length > MAX_RESULTS, sponsors: await Promise.all(shown.map((s) => forModel(s, store))) };
       },

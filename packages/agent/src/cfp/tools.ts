@@ -12,7 +12,7 @@ import { schemas } from '@zurichjs/forms';
 import { MAX_TOPICS, TALK_LENGTHS, TALK_LEVELS, TALK_TOPICS, missingFields, type CfpFields } from './fields.ts';
 import type { CfpDraft, CfpStore } from './store.ts';
 
-/** Pinned by test/cfp-tools.test.ts: adding a tool here is a decision, not a side effect. */
+/** Pinned by test/cfp-boundary.test.ts: adding a tool here is a decision, not a side effect. */
 export const CFP_TOOL_NAMES = ['getMyDraft', 'updateMyDraft', 'submitMyDraft', 'discardMyDraft'] as const;
 
 /** What the tools did during one turn, for the host to act on. */
@@ -28,9 +28,6 @@ export class CfpTurnState {
 
 const shape = schemas.cfp.shape;
 
-/** The talk fields the model may see: never the email, the photo answer or any Slack id. */
-const visible = (f: CfpFields) => ({ ...f });
-
 export function buildCfpTools(store: CfpStore, state: CfpTurnState): ToolSet & Record<(typeof CFP_TOOL_NAMES)[number], unknown> {
   const owner = () => {
     const d = state.draft;
@@ -43,7 +40,7 @@ export function buildCfpTools(store: CfpStore, state: CfpTurnState): ToolSet & R
       inputSchema: z.object({}),
       execute: async () => {
         if (!state.draft) return { error: 'There is no draft any more. The speaker can start again by mentioning the bot in a new message.' };
-        return { draft: visible(state.draft.fields), missing: missingFields(state.draft.fields) };
+        return { draft: state.draft.fields, missing: missingFields(state.draft.fields) };
       },
     }),
     updateMyDraft: tool({
@@ -63,7 +60,7 @@ export function buildCfpTools(store: CfpStore, state: CfpTurnState): ToolSet & R
       }),
       execute: async (input) => {
         if (!state.draft) return { error: 'There is no draft any more.' };
-        const next: CfpFields = { ...state.draft.fields };
+        const next: CfpFields = {};
         const errors: Record<string, string> = {};
         for (const [k, v] of Object.entries(input) as [keyof CfpFields, unknown][]) {
           if (v === undefined) continue;
@@ -79,7 +76,7 @@ export function buildCfpTools(store: CfpStore, state: CfpTurnState): ToolSet & R
         if (!saved) return { error: 'This draft cannot be changed right now (it is being sent, or is gone).' };
         state.draft = saved;
         state.changed = true;
-        return { draft: visible(saved.fields), ...(Object.keys(errors).length ? { rejected: errors } : {}), missing: missingFields(saved.fields) };
+        return { draft: saved.fields, ...(Object.keys(errors).length ? { rejected: errors } : {}), missing: missingFields(saved.fields) };
       },
     }),
     submitMyDraft: tool({

@@ -40,6 +40,8 @@ export interface TalkProposal {
   firstTalk?: boolean;
   /** Sent with the CFP bot in Slack: their Slack member ID, kept only in the review notes. */
   slackUserId?: string;
+  /** A fixed Sanity id: sending the same proposal again stores nothing new. */
+  documentId?: string;
 }
 
 /** Seam for talk proposals. Today: Sanity `talkSubmission`. Later: Sane (docs/domains/events/specs/sane-ticketing.md). */
@@ -182,7 +184,7 @@ export const sanityTalkProposals = (client: SanityClient, now = () => new Date()
     const notes =
       [reviewNotes(p, !!existing), existing && asset ? `New photo sent with this proposal (not on the speaker page yet): ${asset.url}` : undefined].filter(Boolean).join('\n') ||
       undefined;
-    const doc = await client.create({
+    const submission = {
       _type: 'talkSubmission',
       id: { _type: 'slug', current: `${slug(p.title)}-${now().getTime().toString(36)}` },
       title: p.title,
@@ -195,7 +197,8 @@ export const sanityTalkProposals = (client: SanityClient, now = () => new Date()
       firstTalk: p.firstTalk === true,
       ...(notes ? { reviewNotes: notes } : {}),
       submittedAt: now().toISOString(),
-    });
+    };
+    const doc = p.documentId ? await client.createIfNotExists({ _id: p.documentId, ...submission }) : await client.create(submission);
     return { id: doc._id };
   },
 });
@@ -460,7 +463,7 @@ export interface ForwardDeps {
    * A talk proposal from the CFP bot in Slack (packages/agent/src/cfp). Set by our code from the
    * verified Slack payload, never from form data, so the public form cannot claim it.
    */
-  via?: { slackUserId: string };
+  via?: { slackUserId: string; draftId?: string };
   /** Who sent it, hashed before storing; used to refuse a second rating of the same talk. */
   client?: { ip?: string; headers?: Record<string, string | undefined> };
 }
@@ -521,6 +524,7 @@ export async function forwardForm<K extends FormKind>(kind: K, data: FormData<K>
         returning: flag(d.returning),
         firstTalk: flag(d.firstTalk),
         ...(deps.via && /^[UW][A-Z0-9]{2,30}$/.test(deps.via.slackUserId) ? { slackUserId: deps.via.slackUserId } : {}),
+        ...(deps.via?.draftId ? { documentId: `cfp-${deps.via.draftId}` } : {}),
       };
       const saved = sink ? await sink.submit(proposal) : (log('[forms] SANITY_WRITE_TOKEN missing; talk proposal not stored'), { id });
       const facts = [`${minutesFor(proposal.format)} min`, proposal.level, proposal.topics?.join(', ')].filter(Boolean).join(', ');
@@ -528,7 +532,11 @@ export async function forwardForm<K extends FormKind>(kind: K, data: FormData<K>
         env,
         `New talk proposal${proposal.slackUserId ? ' via Slack' : ''}: “${proposal.title}” by ${proposal.name} (${facts})${proposal.returning ? ', has spoken at ZurichJS before' : ''}${proposal.firstTalk ? ', their first talk: offer help preparing' : ''}${proposal.photo ? ', with a photo' : ''}`,
         log,
-      );
+      ).catch((err: Error) => {
+        // Stored already: an error here would make the speaker send it again.
+        if (!sink) throw err;
+        log(`[forms] talk proposal ${saved.id} is stored, but Slack was not told: ${err.message}`);
+      });
       return { ok: true, id: saved.id };
     }
     case 'partners': {

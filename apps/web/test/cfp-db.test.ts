@@ -66,6 +66,19 @@ const local: Pg | null = url ? null : startPg();
     expect(await store.byId(d.id)).toBeNull();
   });
 
+  it('merges fields, so two turns at once keep both answers; a Submit that never finished opens again', async () => {
+    const d = await store.create({ team: 'T1', user: 'UMERGE', channel: 'C', threadTs: '7.1' });
+    const mine = { team: 'T1', user: 'UMERGE' };
+    await Promise.all([store.update(d.id, mine, { fields: { title: 'Merged' } }), store.update(d.id, mine, { fields: { level: 'advanced' } })]);
+    expect((await store.byId(d.id))?.fields).toEqual({ title: 'Merged', level: 'advanced' });
+    await store.claim(d.id, mine);
+    expect(await store.claim(d.id, mine)).toBeNull();
+    await sql(`update cfp_drafts set updated_at = now() - interval '6 minutes' where id = $1`, [d.id]);
+    expect((await store.byId(d.id))?.status).toBe('draft');
+    expect((await store.claim(d.id, mine))?.status).toBe('submitting');
+    await store.remove(d.id, mine);
+  });
+
   it('counts usage per person and for everyone, in a time window', async () => {
     await store.record('submission', 'T1', 'UADA');
     await store.record('submission', 'T1', 'UADA');

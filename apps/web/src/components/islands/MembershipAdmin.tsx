@@ -549,12 +549,15 @@ function MemberDetail({ id, onClose, onChanged, onSignedOut }: { id: string; onC
               onClick={async () => {
                 setBusy(true);
                 setError('');
-                const { status, body } = await api<{ emailFailed: boolean }>(`/api/membership/admin/members/${id}/undo-resignation`, { method: 'POST', body: '{}' });
+                const { status, body } = await api<{ emailFailed: boolean; renewalPending: boolean }>(`/api/membership/admin/members/${id}/undo-resignation`, {
+                  method: 'POST',
+                  body: '{}',
+                });
                 setBusy(false);
                 if (status === 401) return onSignedOut();
                 if (status !== 200) return setError(body.error ?? 'Could not undo the resignation.');
                 setNotice(
-                  `Resignation undone. The membership continues.${body.emailFailed ? ' The email to the member failed: write to them by hand.' : ' The member was emailed.'}`,
+                  `Resignation undone. The membership continues.${body.renewalPending ? ' Stripe does not renew it yet: the site tries again every day, so check Stripe if it ends soon.' : ''}${body.emailFailed ? ' The email to the member failed: write to them by hand.' : ' The member was emailed.'}`,
                 );
                 onChanged();
                 void load();

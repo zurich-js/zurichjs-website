@@ -21,7 +21,7 @@ export const handleAdminUndoResignation = (request: Request, id: string, deps: A
       const r = await withdrawResignation(id, { kind: 'board', id: 'admin' }, { env, store, origin, fetch: deps.fetch, log: deps.log });
       if (r.result === 'not_found') return fail(404, 'No such member.');
       if (r.result === 'not_resigning') return fail(409, `This member is not resigning. Their membership is ${label(r.member.status)}.`);
-      return json(200, { ok: true, member: adminMember(r.member), emailFailed: r.emailFailed });
+      return json(200, { ok: true, member: adminMember(r.member), emailFailed: r.emailFailed, renewalPending: r.renewalPending });
     },
     'undo the resignation',
   );

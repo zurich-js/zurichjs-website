@@ -15,6 +15,7 @@
  * time or venue is said as "We'll confirm the details soon", never guessed.
  */
 import { dateLong, inferKind, time, venueAddress, zoneLabel } from '@zurichjs/events';
+import { escMrkdwn, maskEmail } from './mrkdwn.ts';
 import type { PublishedDoc } from './publish.ts';
 import { draftIdOf, publishedIdOf, type ContentStore, type SanityDoc } from './store.ts';
 import { formatZurich } from './time.ts';
@@ -57,16 +58,6 @@ export interface ScheduledTalk {
 type Ref = { _ref?: string };
 const refs = (v: unknown): string[] => (Array.isArray(v) ? (v as Ref[]).map((r) => r?._ref).filter((r): r is string => typeof r === 'string') : []);
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-
-/** Slack mrkdwn needs &, < and > escaped in text that came from people. */
-export const escMrkdwn = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** "ada@example.com" → "a•••@example.com". The only form of an email Slack ever sees. */
-export function maskEmail(email: string): string {
-  const at = email.lastIndexOf('@');
-  if (at < 1) return '•••';
-  return `${email[0]}•••${email.slice(at)}`;
-}
 
 /** "Ada", "Ada and Grace", "Ada, Grace and Linus". */
 export const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
@@ -153,6 +144,11 @@ export async function scheduledTalks(published: PublishedDoc[], store: ContentSt
 /** The review-notes line once the email went out; also how a second Send is recognised. */
 const SENT_NOTE = 'Scheduled email sent on';
 const sentNote = (t: ScheduledTalk, user: string, when: string) => `${SENT_NOTE} ${when} by <@${user}> for ${t.eventTitle}`;
+/** Written when some of a talk's speakers got it and others did not, so Send only goes to the ones left. */
+const PART_NOTE = 'Scheduled email sent to';
+const partNote = (t: ScheduledTalk, s: ScheduledSpeaker, user: string, when: string) => `${PART_NOTE} ${s.name} (${s.id}) on ${when} by <@${user}> for ${t.eventTitle}`;
+const gotIt = (t: ScheduledTalk, s: ScheduledSpeaker) =>
+  t.reviewNotes.split('\n').some((l) => l.startsWith(PART_NOTE) && l.includes(` (${s.id}) on `) && l.endsWith(` for ${t.eventTitle}`));
 const alreadySent = (t: ScheduledTalk) => t.reviewNotes.split('\n').some((l) => l.startsWith(SENT_NOTE) && l.endsWith(` for ${t.eventTitle}`));
 
 export interface SlackCard {
@@ -204,10 +200,11 @@ export function talkEmailCard(t: ScheduledTalk): SlackCard {
 /** The card after a button: the question and preview stay, the buttons become one line. */
 const closed = (t: ScheduledTalk, outcome: string): SlackCard => ({ text: outcome, blocks: [head(t), preview(t), note(outcome)] });
 
-/** One speaker's email went out (`sent`), or was not sent because email is not set up here. */
+/** One speaker's email went out (`sent`), failed (`error`), or was not sent because email is not set up here. */
 export interface SendOutcome {
   speaker: ScheduledSpeaker;
   sent: boolean;
+  error?: string;
 }
 
 export interface TalkEmailClick {
@@ -258,10 +255,20 @@ export async function handleTalkEmailClick(c: TalkEmailClick): Promise<TalkEmail
   const reachable = t.speakers.filter((sp) => sp.email);
   if (!reachable.length) return { card: talkEmailCard(t) };
 
-  const results = await c.send(t, reachable);
-  const sent = new Set(results.filter((r) => r.sent).map((r) => r.speaker.id));
-  if (!sent.size) return { message: 'Not sent: email is not set up on this site (RESEND_API_KEY). Nothing changed.' };
+  const before = reachable.filter((sp) => gotIt(t, sp));
+  const left = reachable.filter((sp) => !before.includes(sp));
+  const results = left.length ? await c.send(t, left) : [];
+  const now = results.filter((r) => r.sent).map((r) => r.speaker);
+  const sent = new Set([...before, ...now].map((sp) => sp.id));
+  const failed = results.filter((r) => r.error);
   const when = formatZurich((c.now?.() ?? new Date()).toISOString());
+  if (failed.length) {
+    if (now.length) await appendReviewNote(c.store, t.submissionId, now.map((sp) => partNote(t, sp, c.user, when)).join('\n'));
+    return {
+      message: `${now.length ? `Sent to ${escMrkdwn(names(now.map((sp) => sp.name)))}, but the` : 'The'} email to ${escMrkdwn(names(failed.map((r) => r.speaker.name)))} did not go out (${escMrkdwn(failed[0]!.error!)}). Press Send email again: it goes only to who is left.`,
+    };
+  }
+  if (!sent.size) return { message: 'Not sent: email is not set up on this site (RESEND_API_KEY). Nothing changed.' };
   await appendReviewNote(c.store, t.submissionId, sentNote(t, c.user, when));
   const to = t.speakers.filter((sp) => sent.has(sp.id)).map((sp) => sp.name);
   const missing = t.speakers.filter((sp) => !sent.has(sp.id)).map((sp) => sp.name);

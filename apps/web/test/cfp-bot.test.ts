@@ -108,6 +108,7 @@ describe('the whole flow through the functions', () => {
     const sanity = {
       fetch: async () => null,
       create: async (doc: Record<string, unknown>) => (docs.push(doc), { _id: `${String(doc._type)}-${docs.length}` }),
+      createIfNotExists: async (doc: Record<string, unknown>) => (docs.push(doc), doc),
       assets: { upload: async () => ({ _id: 'image-1', url: 'https://cdn.sanity.io/images/x.png' }) },
     } as unknown as Parameters<typeof sanityTalkProposals>[0];
     let model = scripted([]);

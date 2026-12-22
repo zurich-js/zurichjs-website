@@ -8,7 +8,20 @@
  * about members (read-only; src/server/membership-agent.ts) and adds cards with buttons, and
  * about sponsors (read-only; src/server/sponsor-agent.ts).
  */
-import { changeBlocks, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
+import {
+  changeBlocks,
+  escMrkdwn,
+  helpText,
+  isHelpRequest,
+  modelFromEnv,
+  runTurn,
+  sanityStore,
+  slackApi,
+  textBlocks,
+  threadToMessages,
+  verifyInternal,
+  withAsked,
+} from '@zurichjs/agent';
 import { siteOrigin } from '../../src/server/auth.ts';
 import { memberActionBlocks } from '../../src/server/membership-actions.ts';
 import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, memberListMessages, membershipTools } from '../../src/server/membership-agent.ts';
@@ -39,10 +52,11 @@ export default async (req: Request) => {
   log(`mention in ${job.channel} (thread ${job.threadTs}) from ${job.user}`);
   // Everything is inside the try: a failure anywhere is logged and, when Slack is reachable, said in the thread.
   let slack: ReturnType<typeof slackApi> | undefined;
+  let drafts = 0;
   try {
     slack = slackApi(env);
     const bot = await slack.botUserId();
-    const thread = await slack.replies(job.channel, job.threadTs);
+    const thread = withAsked(await slack.replies(job.channel, job.threadTs), { ts: job.ts, user: job.user, text: job.text });
     log(`thread has ${thread.length} message(s)`);
 
     const members = membersOrNull(env);
@@ -56,7 +70,7 @@ export default async (req: Request) => {
     await slack.react(job.channel, job.ts, 'eyes');
     const cards = new MemberCards();
     log(`running the model (${env.LLM_PROVIDER ?? 'openai'} ${env.LLM_MODEL ?? '(no LLM_MODEL)'}), membership tools ${members ? 'on' : 'off'}`);
-    const { text, changes } = await runTurn({
+    const { text, changes, error } = await runTurn({
       model: modelFromEnv(env),
       store: sanityStore(env),
       messages: threadToMessages(thread, bot, job.ts),
@@ -64,6 +78,8 @@ export default async (req: Request) => {
         ? { tools: { ...membershipTools(members, cards), ...sponsorshipTools(sponsorStore(env)) }, instructions: `${MEMBERSHIP_INSTRUCTIONS}\n\n${SPONSORSHIP_INSTRUCTIONS}` }
         : undefined,
     });
+    drafts = changes.length;
+    if (error) console.error(`[slack-agent] the model failed after ${drafts} draft change(s)`, error);
     const studioUrl = env.SANITY_STUDIO_URL ?? 'https://zurichjs.sanity.studio';
     const memberBlocks = [
       ...memberCardBlocks(cards.list()),
@@ -73,7 +89,7 @@ export default async (req: Request) => {
     const blocks = changes.length
       ? [...changeBlocks(text, changes, { studioUrl, previewUrl: env.DRAFT_PREVIEW_URL }), ...memberBlocks]
       : memberBlocks.length
-        ? [{ type: 'section', text: { type: 'mrkdwn', text } }, ...memberBlocks]
+        ? [...textBlocks(text), ...memberBlocks]
         : undefined;
     await slack.post(job.channel, job.threadTs, text, blocks);
     const list = cards.memberList();
@@ -82,7 +98,11 @@ export default async (req: Request) => {
   } catch (err) {
     console.error('[slack-agent] turn failed', err);
     await slack
-      ?.post(job.channel, job.threadTs, `Sorry, something went wrong (${(err as Error).message}). Nothing was published; check the Studio for any half-finished draft.`)
+      ?.post(
+        job.channel,
+        job.threadTs,
+        `Sorry, something went wrong (${escMrkdwn((err as Error).message)}). ${drafts ? `I had changed ${drafts} draft(s) already: find them in the Studio. Nothing was published.` : 'Nothing was changed.'}`,
+      )
       .catch((e: Error) => log(`could not post the error to Slack either: ${e.message}`));
   }
   return new Response(null, { status: 204 });

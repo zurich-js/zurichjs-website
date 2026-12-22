@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blueskyUrl, forwardForm, postSlack, sanityWriteClient, volunteerMessage, type TalkProposalSink } from '../src/index.ts';
+import { blueskyUrl, forwardForm, postSlack, sanityTalkProposals, sanityWriteClient, volunteerMessage, type TalkProposalSink } from '../src/index.ts';
 
 describe('volunteer applications', () => {
   const now = () => new Date('2026-11-02T10:00:00Z');
@@ -170,6 +170,21 @@ describe('talk proposals in Sanity (stubbed client, nothing is written)', () => 
     const s = fake(null);
     await forwardForm('cfp', { ...full, firstTalk: false, returning: true }, { env: {}, sanity: s.client, now, log: () => {} });
     expect(s.create.mock.calls[1]![0].reviewNotes).toContain('no speaker has this email');
+  });
+  it('the same Slack draft sent twice is one proposal', async () => {
+    const s = { fetch: vi.fn(async () => 'spk-1'), create: vi.fn(), createIfNotExists: vi.fn(async (d: { _id: string }) => d) };
+    const deps = { env: {}, proposals: sanityTalkProposals(s as never), sanity: null, now, log: () => {}, via: { slackUserId: 'U08ADA', draftId: 'd-1' } };
+    for (let i = 0; i < 2; i++) expect(await forwardForm('cfp', full, deps)).toEqual({ ok: true, id: 'cfp-d-1' });
+    expect(s.create).not.toHaveBeenCalled();
+  });
+  it('a stored proposal is accepted even when Slack is down, so nobody sends it twice', async () => {
+    vi.stubGlobal('fetch', async () => new Response('no', { status: 500 }));
+    const log = vi.fn();
+    const sink: TalkProposalSink = { submit: async () => ({ id: 'sub-1' }) };
+    const r = await forwardForm('cfp', full, { env: { SLACK_WEBHOOK_URL: 'https://hooks.slack.invalid/x' }, proposals: sink, sanity: null, now, log });
+    vi.unstubAllGlobals();
+    expect(r).toEqual({ ok: true, id: 'sub-1' });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('is stored, but Slack was not told'));
   });
   it('tells Slack the length, level and topics (Slack stubbed)', async () => {
     const log = vi.fn();

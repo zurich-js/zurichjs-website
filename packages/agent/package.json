@@ -6,7 +6,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./cfp": "./src/cfp/index.ts"
+    "./cfp": "./src/cfp/index.ts",
+    "./mrkdwn": "./src/mrkdwn.ts",
+    "./slack-http": "./src/slack-http.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

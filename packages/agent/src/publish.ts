@@ -3,7 +3,9 @@
  * publish, a draft must pass the readiness check first, and discarding removes only the draft.
  * Publishing fires the normal Sanity webhook → debounced Netlify rebuild (src/server/rebuild.ts).
  */
+import { z } from 'zod';
 import { readiness, type EventDocumentForReadiness } from '@zurichjs/events';
+import { escMrkdwn } from './mrkdwn.ts';
 import { draftIdOf, publishedIdOf, type ContentStore, type SanityDoc } from './store.ts';
 
 export type ButtonAction = 'publish' | 'discard';
@@ -34,6 +36,24 @@ export interface ButtonResult {
 /** Referenced documents go live before the documents that point at them. */
 const ORDER = ['speaker', 'talk', 'talkSubmission', 'events', 'siteSettings'];
 const rank = (t: string) => (ORDER.includes(t) ? ORDER.indexOf(t) : ORDER.length);
+export const byPublishOrder = <T extends { type: string }>(items: T[]): T[] => items.toSorted((a, b) => rank(a.type) - rank(b.type));
+
+/** A button value: ids by type, since Slack allows only 2000 characters. */
+export function encodeButton(items: ButtonValue[]): string {
+  const docs: Record<string, string[]> = {};
+  for (const i of items) (docs[i.type] ??= []).push(i.id);
+  return JSON.stringify({ docs });
+}
+const item = z.object({ id: z.string().min(1), type: z.string().min(1) });
+/** The other two shapes are on buttons posted before December 2026, which still work. */
+const buttonValue = z.union([
+  z
+    .object({ docs: z.record(z.string(), z.array(z.string().min(1))) })
+    .transform(({ docs }) => ({ items: Object.entries(docs).flatMap(([type, ids]) => ids.map((id) => ({ id, type }))) })),
+  z.object({ items: z.array(item) }),
+  item.transform((i) => ({ items: [i] })),
+]);
+export const decodeButton = (value: string): ButtonValues => buttonValue.parse(JSON.parse(value));
 
 /** Turns weak references made while the target was only a draft into normal ones, once the target is live. */
 async function strengthen(value: unknown, store: ContentStore): Promise<unknown> {
@@ -51,7 +71,7 @@ async function strengthen(value: unknown, store: ContentStore): Promise<unknown>
 }
 
 export async function handleButton(action: ButtonAction, value: ButtonValue | ButtonValues, user: string, publishers: Set<string>, store: ContentStore): Promise<ButtonResult> {
-  const items = ('items' in value ? value.items : [value]).slice().sort((a, b) => rank(a.type) - rank(b.type));
+  const items = byPublishOrder('items' in value ? value.items : [value]);
   const drafts = (await Promise.all(items.map(async (i) => ({ ...i, draft: await store.getDocument(draftIdOf(i.id)) })))).filter((d) => d.draft);
   if (!drafts.length) return { ok: false, message: 'There is no draft any more (already published or discarded).' };
   if (action === 'discard') {
@@ -69,18 +89,27 @@ export async function handleButton(action: ButtonAction, value: ButtonValue | Bu
         message:
           drafts.length === 1
             ? `Not published: the page still needs ${missing.map((c) => c.label).join(', ')}.`
-            : `Not published: ${String(d.draft!.title ?? 'the event')} still needs ${missing.map((c) => c.label).join(', ')}. Nothing was published.`,
+            : `Not published: ${escMrkdwn(String(d.draft!.title ?? 'the event'))} still needs ${missing.map((c) => c.label).join(', ')}. Nothing was published.`,
       };
   }
   const published: PublishedDoc[] = [];
   for (const d of drafts) {
     const draftId = draftIdOf(d.id);
-    const before = await store.getDocument(publishedIdOf(d.id));
-    const fixed = (await strengthen(d.draft, store)) as Record<string, unknown>;
-    const set = Object.fromEntries(Object.entries(fixed).filter(([k, v]) => !k.startsWith('_') && JSON.stringify(v) !== JSON.stringify(d.draft![k])));
-    if (Object.keys(set).length) await store.patchDraft(draftId, set);
-    await store.publish(draftId, d.id);
-    published.push({ id: publishedIdOf(d.id), type: d.type, before, after: { ...(fixed as SanityDoc), _id: publishedIdOf(d.id) } });
+    try {
+      const before = await store.getDocument(publishedIdOf(d.id));
+      const fixed = (await strengthen(d.draft, store)) as Record<string, unknown>;
+      const set = Object.fromEntries(Object.entries(fixed).filter(([k, v]) => !k.startsWith('_') && JSON.stringify(v) !== JSON.stringify(d.draft![k])));
+      if (Object.keys(set).length) await store.patchDraft(draftId, set);
+      await store.publish(draftId, d.id);
+      published.push({ id: publishedIdOf(d.id), type: d.type, before, after: { ...(fixed as SanityDoc), _id: publishedIdOf(d.id) } });
+    } catch (err) {
+      if (!published.length) throw err;
+      return {
+        ok: false,
+        published,
+        message: `Published ${published.length} of ${drafts.length}, then it stopped (${escMrkdwn((err as Error).message)}). The rest are still drafts: press the button again to publish them.`,
+      };
+    }
   }
   return {
     ok: true,

@@ -225,6 +225,18 @@ describe('only the thread owner can change or submit', () => {
     expect(results.sort()).toEqual(['already submitting', 'submitted'].sort());
   });
 
+  it('is sent once even when Slack fails right after: the draft does not come back', async () => {
+    const { store, d } = await adaThread();
+    const s = fakeSlack();
+    s.slack.post = async () => {
+      throw new Error('Slack chat.postMessage: ratelimited');
+    };
+    const a = { team: T, user: ADA_ID, channel: C, action: CFP_ACTIONS.submit, value: d.id };
+    const dp = deps({ store, slack: s.slack });
+    expect(await handleCfpAction(a, dp)).toBe('submitted');
+    expect(await handleCfpAction(a, dp)).toBe('gone');
+  });
+
   it('one open draft per person: a second thread points back to the first', async () => {
     const { store } = await adaThread();
     const s = fakeSlack();

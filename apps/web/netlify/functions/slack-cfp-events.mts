@@ -58,8 +58,9 @@ export default async (req: Request) => {
   }
   const body = JSON.parse(raw) as Body;
   if (body.type === 'url_verification') return Response.json({ challenge: body.challenge });
-  // Slack retries when we are slow; the first delivery is already being handled.
-  if (req.headers.get('x-slack-retry-num')) return new Response(null, { status: 200 });
+  // Slack retries when we are slow, and then the first delivery is already being handled. After an
+  // error (our 500 below) nothing was, so that retry is worked on.
+  if (req.headers.get('x-slack-retry-num') && req.headers.get('x-slack-retry-reason') === 'http_timeout') return new Response(null, { status: 200 });
 
   const why = ignoreReason(body, process.env.SLACK_CFP_CHANNEL_ID);
   if (why) {
@@ -77,7 +78,13 @@ export default async (req: Request) => {
     mention: ev.type === 'app_mention',
   });
   const url = new URL('/.netlify/functions/slack-cfp-background', process.env.URL ?? req.url);
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-signature': await signInternal(secret!, job) }, body: job });
-  log(`${ev.type} handed to the CFP bot (${url.pathname} → ${res.status})`);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-signature': await signInternal(secret!, job) }, body: job });
+    if (!res.ok) throw new Error(`${url.pathname} answered ${res.status}`);
+  } catch (err) {
+    console.error('[slack-cfp-events] not handed over; Slack sends it again', err);
+    return new Response(null, { status: 500 });
+  }
+  console.log(`[slack-cfp-events] ${ev.type} handed to the CFP bot`);
   return new Response(null, { status: 200 });
 };

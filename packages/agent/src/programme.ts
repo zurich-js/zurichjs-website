@@ -15,14 +15,10 @@ import { z } from 'zod';
 import { buildSchedule, type TalkRef } from '@zurichjs/events';
 import { draftIdOf, isDraftId, publishedIdOf, type ContentStore, type SanityDoc } from './store.ts';
 import { formatZurich } from './time.ts';
-import type { ChangeLog, FieldChange } from './tools.ts';
+import { HHMM, eventBySlug, key, preferDrafts, same, writeDraft, type ChangeLog, type Current } from './drafts.ts';
 
 type Ref = { _type?: 'reference'; _ref: string; _key?: string; _weak?: boolean; _strengthenOnPublish?: { type: string } };
-type Doc = SanityDoc & { _id: string };
 
-const key = () => Math.random().toString(36).slice(2, 10);
-const strip = ({ _rev, _createdAt, _updatedAt, ...rest }: SanityDoc) => rest as SanityDoc;
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const slugify = (s: string) =>
   s
     .normalize('NFKD')
@@ -33,20 +29,23 @@ const slugify = (s: string) =>
     .slice(0, 60);
 /** "Nicolò  Ribaudo" and "nicolo ribaudo" are the same name. */
 const norm = (s: string | undefined) => slugify(s ?? '').replace(/-/g, ' ');
-const HHMM = /^\d{2}:\d{2}$/;
 export const PROPOSAL_STATUSES = ['pending', 'under_review', 'approved', 'scheduled', 'completed', 'rejected'] as const;
 
-/** Draft wins over published, like in the Studio. Returns one doc per published id. */
-async function current(store: ContentStore, ids: string[]): Promise<Map<string, Doc & { hasDraft: boolean }>> {
+/** The current version of each document, by published id. */
+async function current(store: ContentStore, ids: string[]): Promise<Map<string, Current>> {
   const pub = [...new Set(ids.map(publishedIdOf))];
-  const docs = pub.length ? await store.query<Doc[]>(`*[_id in $ids]`, { ids: [...pub, ...pub.map(draftIdOf)] }) : [];
-  const out = new Map<string, Doc & { hasDraft: boolean }>();
-  for (const d of docs) {
-    const id = publishedIdOf(d._id);
-    const prev = out.get(id);
-    if (!prev || isDraftId(d._id)) out.set(id, { ...d, hasDraft: isDraftId(d._id) || !!prev?.hasDraft });
-  }
-  return out;
+  const docs = pub.length ? await store.query<SanityDoc[]>(`*[_id in $ids]`, { ids: [...pub, ...pub.map(draftIdOf)] }) : [];
+  return new Map(preferDrafts(docs).map((d) => [publishedIdOf(d._id), d]));
+}
+
+/** For each speaker, the profile to use: a merged duplicate's place is taken by the profile it was merged into. */
+async function speakersToUse(store: ContentStore, ids: string[]): Promise<Current<SpeakerDoc>[]> {
+  const docs = [...(await current(store, ids)).values()].filter((d) => d._type === 'speaker') as Current<SpeakerDoc>[];
+  if (docs.every((d) => d.isVisible === true)) return docs;
+  const everyone = preferDrafts(await store.query<SpeakerDoc[]>(`*[_type == "speaker"]`));
+  const kept = (d: Current<SpeakerDoc>) =>
+    d.isVisible === true ? undefined : everyone.find((o) => publishedIdOf(o._id) !== publishedIdOf(d._id) && o.legacySlugs?.includes(d.id?.current ?? ''));
+  return [...new Map(docs.map((d) => kept(d) ?? d).map((d) => [publishedIdOf(d._id), d])).values()];
 }
 
 /** True when a published version exists (a strong reference to it is allowed). */
@@ -59,33 +58,6 @@ async function refTo(store: ContentStore, id: string, type: string, withKey = tr
   const pub = publishedIdOf(id);
   const base: Ref = { _type: 'reference', _ref: pub, ...(withKey ? { _key: key() } : {}) };
   return (await isPublished(store, pub)) ? base : { ...base, _weak: true, _strengthenOnPublish: { type } };
-}
-
-/**
- * Writes `set` to the document's draft (made from the published one if there is none) and logs
- * what changed, with readable before/after values from `shown` when given. Returns the fields that
- * changed (empty when nothing did).
- */
-async function writeDraft(
-  store: ContentStore,
-  log: ChangeLog,
-  doc: Doc & { hasDraft: boolean },
-  type: string,
-  title: string,
-  set: Record<string, unknown>,
-  shown: Record<string, { before: unknown; after: unknown }> = {},
-  slug?: string,
-): Promise<string[]> {
-  const changed = Object.entries(set).filter(([f, v]) => !same(doc[f], v));
-  if (!changed.length) return [];
-  const publishedId = publishedIdOf(doc._id);
-  const draftId = draftIdOf(publishedId);
-  const patch = Object.fromEntries(changed);
-  if (doc.hasDraft) await store.patchDraft(draftId, patch);
-  else await store.saveDraft({ ...strip(doc), _id: draftId, ...patch });
-  const fields: FieldChange[] = changed.map(([field, after]) => ({ field, before: shown[field]?.before ?? doc[field] ?? null, after: shown[field]?.after ?? after }));
-  log.record({ id: publishedId, type, title, created: false, ...(slug ? { slug } : {}) }, fields);
-  return changed.map(([f]) => f);
 }
 
 /** Replaces references to `from` with `to` anywhere in a value; drops duplicates this creates in arrays. */
@@ -113,7 +85,7 @@ function repoint(value: unknown, from: Set<string>, to: Ref): unknown {
   return value;
 }
 
-interface SpeakerDoc extends Doc {
+interface SpeakerDoc extends SanityDoc {
   id?: { current?: string };
   name?: string;
   email?: string;
@@ -131,7 +103,7 @@ const SPEAKERS = /* groq */ `*[_type == "speaker"]{ ..., "talkCount": count(*[_t
 /** Fields copied from a duplicate into the profile kept, only where the kept one is empty. */
 const FILLABLE = ['email', 'title', 'company', 'location', 'tagline', 'image', 'bio', 'twitter', 'bluesky', 'linkedin', 'github', 'website'] as const;
 
-interface ProposalDoc extends Doc {
+interface ProposalDoc extends SanityDoc {
   title?: string;
   status?: (typeof PROPOSAL_STATUSES)[number];
   submittedAt?: string;
@@ -148,7 +120,7 @@ interface ProposalDoc extends Doc {
 }
 const PROPOSALS = /* groq */ `*[_type == "talkSubmission"]{ _id, title, status, submittedAt, durationMinutes, level, tags, firstTalk, speakers, "speakerNames": speakers[]->name, convertedToTalk, talkReference }`;
 
-interface TalkDoc extends Doc {
+interface TalkDoc extends SanityDoc {
   id?: { current?: string };
   title?: string;
   durationMinutes?: number;
@@ -157,24 +129,12 @@ interface TalkDoc extends Doc {
   speakers?: Ref[];
   speakerNames?: string[];
 }
-interface EventDoc extends Doc {
+interface EventDoc extends SanityDoc {
   id?: { current?: string };
   title?: string;
   datetime?: string;
   talks?: Ref[];
   agenda?: { _key?: string; time?: string; kind?: string; title?: string; note?: string; talk?: Ref }[];
-}
-
-async function eventBySlug(store: ContentStore, slug: string) {
-  const [hit] = [
-    ...(
-      await current(
-        store,
-        (await store.query<{ _id: string }[]>(`*[_type == "events" && id.current == $slug]{ _id }`, { slug })).map((d) => d._id),
-      )
-    ).values(),
-  ];
-  return (hit as (EventDoc & { hasDraft: boolean }) | undefined) ?? null;
 }
 
 async function talksById(store: ContentStore, ids: string[]) {
@@ -237,14 +197,7 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
         limit: z.number().int().min(1).max(60).default(15),
       }),
       execute: async ({ status, text, limit }) => {
-        const rows = await store.query<ProposalDoc[]>(PROPOSALS);
-        const byId = new Map<string, ProposalDoc & { hasDraft: boolean }>();
-        for (const r of rows) {
-          const id = publishedIdOf(r._id);
-          const prev = byId.get(id);
-          if (!prev || isDraftId(r._id)) byId.set(id, { ...r, hasDraft: isDraftId(r._id) || !!prev?.hasDraft });
-        }
-        const all = [...byId.values()];
+        const all = preferDrafts(await store.query<ProposalDoc[]>(PROPOSALS));
         const named = new Map(all.map((p) => [publishedIdOf(p._id), p.speakerNames ?? []]));
         const byStatus = Object.fromEntries(PROPOSAL_STATUSES.map((s) => [s, all.filter((p) => (p.status ?? 'pending') === s).length]));
         // Same title, or same speaker with nearly the same title: likely sent twice.
@@ -322,21 +275,15 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
         'Speaker profiles by name, or (duplicates: true) the profiles that look like the same person: same name, same email, or the same GitHub or LinkedIn. Each profile has its ref, URL slug, whether it is shown on the site, and how many talks and proposals point at it. Emails are compared but never shown.',
       inputSchema: z.object({ name: z.string().optional(), duplicates: z.boolean().default(false), limit: z.number().int().min(1).max(50).default(20) }),
       execute: async ({ name, duplicates, limit }) => {
-        const rows = await store.query<(SpeakerDoc & { talkCount: number; proposalCount: number })[]>(SPEAKERS);
-        const byId = new Map<string, (typeof rows)[number] & { hasDraft: boolean }>();
-        for (const r of rows) {
-          const id = publishedIdOf(r._id);
-          const prev = byId.get(id);
-          if (!prev || isDraftId(r._id)) byId.set(id, { ...r, hasDraft: isDraftId(r._id) || !!prev?.hasDraft });
-        }
-        const all = [...byId.values()];
+        const all = preferDrafts(await store.query<(SpeakerDoc & { talkCount: number; proposalCount: number })[]>(SPEAKERS));
+        const byId = new Map(all.map((s) => [publishedIdOf(s._id), s]));
         const view = (s: (typeof all)[number]) => ({
           ref: publishedIdOf(s._id),
           name: s.name,
           slug: s.id?.current ?? null,
           company: s.company ?? null,
           title: s.title ?? null,
-          shownOnSite: s.isVisible !== false,
+          shownOnSite: s.isVisible === true,
           hasPhoto: !!s.image,
           hasBio: !!s.bio?.trim(),
           talks: s.talkCount,
@@ -389,9 +336,9 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
         const dupIds = [...new Set(duplicates.map(publishedIdOf))].filter((d) => d !== keepId);
         if (!dupIds.length) return { error: 'Name at least one other profile to merge.' };
         const docs = await current(store, [keepId, ...dupIds]);
-        const kept = docs.get(keepId) as (SpeakerDoc & { hasDraft: boolean }) | undefined;
+        const kept = docs.get(keepId) as Current<SpeakerDoc> | undefined;
         if (!kept || kept._type !== 'speaker') return { error: `No speaker profile ${keep}.` };
-        const dups = dupIds.map((d) => docs.get(d) as (SpeakerDoc & { hasDraft: boolean }) | undefined);
+        const dups = dupIds.map((d) => docs.get(d) as Current<SpeakerDoc> | undefined);
         if (dups.some((d) => !d || d._type !== 'speaker')) return { error: `Not all of ${duplicates.join(', ')} are speaker profiles.` };
         const target = await refTo(store, keepId, 'speaker', false);
         const from = new Set(dupIds);
@@ -493,7 +440,7 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
 
     scheduleProposal: tool({
       description:
-        'Put a talk proposal on a meetup: makes the talk from the proposal (title, abstract, length, level, topics, speakers), adds it to the event’s talks at a position, and marks the proposal scheduled. Drafts. Then show the new running order; if the event has an agenda with times, update it with setEventProgramme.',
+        'Put a talk proposal on a meetup: makes the talk from the proposal (title, abstract, length, level, topics, speakers), adds it to the event’s talks at a position, shows a speaker profile that was still hidden, and marks the proposal scheduled. Drafts. Then show the new running order; if the event has an agenda with times, update it with setEventProgramme.',
       inputSchema: z.object({
         proposal: z.string().describe('Proposal ref from talkProposals'),
         event: z.string().describe('Event URL slug from findEvents'),
@@ -501,10 +448,16 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
         minutes: z.number().int().min(5).max(90).optional().describe('Length, if the organiser changes it'),
       }),
       execute: async ({ proposal, event, position, minutes }) => {
-        const p = (await current(store, [proposal])).get(publishedIdOf(proposal)) as (ProposalDoc & { hasDraft: boolean }) | undefined;
+        const p = (await current(store, [proposal])).get(publishedIdOf(proposal)) as Current<ProposalDoc> | undefined;
         if (!p || p._type !== 'talkSubmission') return { error: `No proposal ${proposal}.` };
-        const ev = await eventBySlug(store, event);
+        const ev = await eventBySlug<EventDoc>(store, event);
         if (!ev) return { error: `No event with slug "${event}".` };
+
+        const speakers = await speakersToUse(
+          store,
+          (p.speakers ?? []).map((r) => r._ref),
+        );
+        const speakerRefs = speakers.map((s): Ref => ({ _type: 'reference', _ref: publishedIdOf(s._id), _key: key() }));
 
         // The talk: the one made from this proposal before, or a new draft.
         let talkId = p.talkReference?._ref;
@@ -523,21 +476,26 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
             ...(p.level ? { level: p.level[0]!.toUpperCase() + p.level.slice(1) } : {}),
             language: 'English',
             tags: p.tags ?? [],
-            speakers: (p.speakers ?? []).map((r) => ({ _type: 'reference', _ref: r._ref, _key: key() })),
+            speakers: speakerRefs,
           };
-          // Proposals do not carry the abstract in the list query; read it from the document.
-          const full = await store.getDocument(p.hasDraft ? draftIdOf(p._id) : publishedIdOf(p._id));
-          if (full?.description) talk.description = String(full.description);
           await store.saveDraft(talk);
           createdTalk = true;
           log.record({ id: talkId, type: 'talk', title: `Talk: ${p.title}`, created: true }, [
             { field: 'title', before: null, after: p.title },
             { field: 'durationMinutes', before: null, after: `${len} min` },
-            { field: 'speakers', before: null, after: (await store.query<string[]>(`*[_id in $ids].name`, { ids: (p.speakers ?? []).map((r) => r._ref) })).join(', ') },
+            { field: 'speakers', before: null, after: speakers.map((s) => s.name).join(', ') },
           ]);
         } else if (minutes) {
           const t = (await current(store, [talkId])).get(publishedIdOf(talkId));
           if (t) await writeDraft(store, log, t, 'talk', `Talk: ${String(t.title)}`, { durationMinutes: minutes, type: minutes <= 10 ? 'lightning' : 'talk' });
+        }
+
+        // A new speaker's profile is hidden until they are on a meetup.
+        const shownSpeakers: string[] = [];
+        for (const s of speakers) {
+          if (s.isVisible === true) continue;
+          await writeDraft(store, log, s, 'speaker', `Speaker: ${String(s.name)}`, { isVisible: true }, { isVisible: { before: 'hidden', after: 'shown' } });
+          shownSpeakers.push(String(s.name));
         }
 
         // The event: the talk in the running order.
@@ -559,13 +517,21 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
           p,
           'talkSubmission',
           `Proposal: ${p.title}`,
-          { status: 'scheduled', convertedToTalk: true, talkReference: await refTo(store, talkId, 'talk', false), reviewedAt: now().toISOString() },
+          {
+            status: 'scheduled',
+            convertedToTalk: true,
+            talkReference: await refTo(store, talkId, 'talk', false),
+            reviewedAt: now().toISOString(),
+            // Only when a merged duplicate was replaced.
+            ...(speakerRefs.some((r) => !p.speakers?.some((old) => old._ref === r._ref)) ? { speakers: speakerRefs } : {}),
+          },
           { talkReference: { before: null, after: p.title } },
         );
         return {
           event,
           talk: publishedIdOf(talkId),
           createdTalk,
+          ...(shownSpeakers.length ? { speakerProfilesNowShown: shownSpeakers } : {}),
           runningOrder: talks.map((r, i) => `${i + 1}. ${titles.get(r._ref)?.title ?? p.title}`),
           agendaNeedsUpdate: (ev.agenda ?? []).length > 0,
           draft: true,
@@ -595,7 +561,7 @@ export function buildProgrammeTools(store: ContentStore, log: ChangeLog, now: ()
         clearAgenda: z.boolean().optional(),
       }),
       execute: async ({ event, talks, agenda, usualEvening, clearAgenda }) => {
-        const ev = await eventBySlug(store, event);
+        const ev = await eventBySlug<EventDoc>(store, event);
         if (!ev) return { error: `No event with slug "${event}".` };
         const set: Record<string, unknown> = {};
         const shown: Record<string, { before: unknown; after: unknown }> = {};

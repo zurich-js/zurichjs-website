@@ -104,7 +104,10 @@ async function confirmLocked(memberId: string, by: string, deps: ConfirmDeps): P
   return { result: 'confirmed', member: confirmed, lastPaidDay, emailFailed: false };
 }
 
-export type WithdrawResult = { result: 'withdrawn'; member: Member; emailFailed: boolean } | { result: 'not_found' } | { result: 'not_resigning'; member: Member };
+export type WithdrawResult =
+  | { result: 'withdrawn'; member: Member; emailFailed: boolean; /** Stripe was not reached: the daily check turns the renewal back on. */ renewalPending: boolean }
+  | { result: 'not_found' }
+  | { result: 'not_resigning'; member: Member };
 
 export interface WithdrawDeps {
   env: Env;
@@ -123,8 +126,9 @@ export interface WithdrawDeps {
 export async function withdrawResignation(memberId: string, actor: Actor, deps: WithdrawDeps): Promise<WithdrawResult> {
   const result = await deps.store.transaction((store) => withdrawLocked(memberId, actor, { ...deps, store }));
   const pending = await tryMembershipNotices(`withdraw:${memberId}`, deps);
-  if (pending.some((d) => d.payload.kind === 'renewal')) throw new Error('Subscription renewal update is pending.');
-  if (result.result === 'withdrawn') return { ...result, emailFailed: pending.some((d) => d.payload.kind === 'email') };
+  // The undo is saved either way, so an unfinished delivery is part of the answer, not an error.
+  if (result.result === 'withdrawn')
+    return { ...result, emailFailed: pending.some((d) => d.payload.kind === 'email'), renewalPending: pending.some((d) => d.payload.kind === 'renewal') };
   return result;
 }
 
@@ -166,7 +170,7 @@ async function withdrawLocked(memberId: string, actor: Actor, deps: WithdrawDeps
     to: member.email,
     ...renderEmail('resignation-withdrawn', membershipProps(restored, deps.origin)),
   });
-  return { result: 'withdrawn', member: restored, emailFailed: false };
+  return { result: 'withdrawn', member: restored, emailFailed: false, renewalPending: false };
 }
 
 /**

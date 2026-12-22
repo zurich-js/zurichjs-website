@@ -4,7 +4,7 @@
  * confirmed it, the subscription renews again. The member and the board are told.
  *
  * POST /api/membership/resign/undo   (session cookie)
- *   200 { ok: true, member } · 409 not resigning · 401 · 503 · 502
+ *   200 { ok: true, member, renewalPending } · 409 not resigning · 401 · 503 · 502
  */
 import type { APIRoute } from 'astro';
 import { fail, json, methodNotAllowed } from '../../../../server/http.ts';
@@ -22,7 +22,7 @@ export const handleUndoResignation = (request: Request, deps: RouteDeps = {}) =>
       if (!member || member.status !== 'resigning') return fail(409, 'Your membership is not ending, so there is nothing to resubscribe to.');
       const r = await withdrawResignation(member.id, { kind: 'member', id: user.id }, { env, store, origin, fetch: deps.fetch, slack: deps.slack, log: deps.log });
       if (r.result !== 'withdrawn') return fail(409, 'Your membership changed in the meantime. Reload the page.');
-      return json(200, { ok: true, member: memberView(r.member) });
+      return json(200, { ok: true, member: memberView(r.member), renewalPending: r.renewalPending });
     },
     'resubscribe',
   );

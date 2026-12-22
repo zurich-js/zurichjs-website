@@ -1,5 +1,8 @@
 export * from './store.ts';
 export * from './time.ts';
+export * from './mrkdwn.ts';
+export * from './slack-http.ts';
+export { ChangeLog, type DraftChange, type EarlierChanges, type FieldChange } from './drafts.ts';
 export * from './tools.ts';
 export * from './model.ts';
 export * from './prompt.ts';

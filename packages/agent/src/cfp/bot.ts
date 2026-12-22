@@ -11,6 +11,7 @@
  */
 import type { LanguageModel } from 'ai';
 import { schemas } from '@zurichjs/forms';
+import { withAsked } from '../slack-http.ts';
 import { missingFields } from './fields.ts';
 import { CFP_DRAFT_RETENTION_DAYS, CFP_MAX_SUBMISSIONS_PER_DAY, submissionsToday, turnLimit } from './limits.ts';
 import { CFP_HELP, isCfpHelp } from './prompt.ts';
@@ -28,7 +29,12 @@ export interface CfpPhoto {
 }
 
 /** Sends a checked proposal: the host passes it to forwardForm('cfp', …), as the website form does. */
-export type SubmitCfpProposal = (p: { data: Record<string, unknown>; photo?: CfpPhoto; slackUserId: string }) => Promise<{ id: string }>;
+export type SubmitCfpProposal = (p: {
+  data: Record<string, unknown>;
+  photo?: CfpPhoto;
+  slackUserId: string;
+  /** Makes a second Submit of the same draft the same proposal. */ draftId: string;
+}) => Promise<{ id: string }>;
 
 export interface CfpDeps {
   store: CfpStore;
@@ -114,7 +120,7 @@ export async function handleCfpMessage(job: CfpJob, deps: CfpDeps): Promise<stri
   await store.record('message', job.team, job.user);
 
   const bot = await slack.botUserId();
-  const thread = await slack.replies(job.channel, job.threadTs);
+  const thread = withAsked(await slack.replies(job.channel, job.threadTs), { ts: job.ts, user: job.user, text: job.text });
   let messages = cfpThreadToMessages(thread, bot, job.user, job.ts);
   if (!messages.length) messages = [{ role: 'user', content: job.text.replace(/<[@#!][^>]*>/g, '').trim() || 'Hi' }];
 
@@ -209,6 +215,7 @@ async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer:
     await answer(CFP_MESSAGES.sending);
     return 'already submitting';
   }
+  let id: string;
   try {
     const profile = await slack.profile(claimed.user);
     const email = claimed.email ?? profile.email;
@@ -230,19 +237,21 @@ async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer:
       return 'invalid';
     }
     const photo = claimed.photo ? await downloadSlackPhoto(profile.photoUrls, deps.fetch ?? fetch, deps.log) : undefined;
-    const { id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user });
-    await store.record('submission', claimed.team, claimed.user);
-    await store.remove(claimed.id, who);
-    await slack.post(claimed.channel, claimed.threadTs, CFP_MESSAGES.received);
-    await answer(CFP_MESSAGES.sent).catch(() => undefined);
-    deps.log?.(`submitted ${id}`);
-    return 'submitted';
+    ({ id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user, draftId: claimed.id }));
   } catch (err) {
     await store.release(claimed.id, who).catch(() => undefined);
     deps.log?.(`submit failed: ${(err as Error).message}`);
     await answer(CFP_MESSAGES.failed).catch(() => undefined);
     return 'failed';
   }
+  // The organisers have it. Nothing below may give the draft back, or a second press would send it twice.
+  deps.log?.(`submitted ${id}`);
+  const tidy = (what: string, done: Promise<unknown>) => done.catch((err: Error) => deps.log?.(`after submit, ${what} failed: ${err.message}`));
+  await tidy('removing the draft', store.remove(claimed.id, who));
+  await tidy('counting it', store.record('submission', claimed.team, claimed.user));
+  await tidy('the thread message', slack.post(claimed.channel, claimed.threadTs, CFP_MESSAGES.received));
+  await tidy('the private answer', answer(CFP_MESSAGES.sent));
+  return 'submitted';
 }
 
 /** The email typed in the private field. Returns an error message for the field, or null. */
@@ -293,7 +302,7 @@ const isSlackImageHost = (u: string) => {
 export async function downloadSlackPhoto(urls: string[], fetchImpl: typeof fetch, log?: (m: string) => void): Promise<CfpPhoto | undefined> {
   for (const url of urls.filter(isSlackImageHost)) {
     try {
-      const res = await fetchImpl(url);
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
       const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim();
       if (!res.ok || !PHOTO_TYPES.includes(type)) continue;
       const bytes = new Uint8Array(await res.arrayBuffer());

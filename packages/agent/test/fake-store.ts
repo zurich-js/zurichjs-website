@@ -4,6 +4,7 @@ import { isDraftId, publishedIdOf, type ContentStore, type SanityDoc } from '../
 export function fakeStore(docs: SanityDoc[] = []) {
   const db = new Map(docs.map((d) => [d._id, structuredClone(d)]));
   const calls: string[] = [];
+  let revision = 100;
   const all = () => [...db.values()];
   const store: ContentStore = {
     async query<T>(groq: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -59,13 +60,15 @@ export function fakeStore(docs: SanityDoc[] = []) {
     },
     async saveDraft(doc) {
       if (!isDraftId(doc._id)) throw new Error('not a draft');
+      if (db.has(doc._id)) throw new Error(`${doc._id} already exists`);
       calls.push(`saveDraft ${doc._id}`);
       db.set(doc._id, structuredClone(doc));
     },
-    async patchDraft(id, set) {
+    async patchDraft(id, set, ifRevisionId) {
       if (!isDraftId(id)) throw new Error('not a draft');
+      if (ifRevisionId && db.get(id)?._rev !== ifRevisionId) throw new Error(`${id} changed in the meantime`);
       calls.push(`patchDraft ${id}`);
-      db.set(id, { ...db.get(id)!, ...structuredClone(set) });
+      db.set(id, { ...db.get(id)!, ...structuredClone(set), _rev: `r${++revision}` });
     },
     async publish(draftId, publishedId) {
       calls.push(`publish ${draftId}`);

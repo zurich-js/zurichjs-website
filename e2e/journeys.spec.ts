@@ -269,9 +269,10 @@ test.describe('donations and membership', () => {
     await page.goto('/membership');
     await hydrated(page);
     await expect(page.getByText('Coming to meetups is free and never needs a membership.')).toBeVisible();
-    // Workshops left Supporter (owner, 19th November 2026): they are a voucher from Enthusiast up.
-    await expect(page.getByText('Free or discounted workshops')).toHaveCount(0);
-    await expect(page.getByText('A CHF 50 voucher a year for ZurichJS workshops')).toBeVisible();
+    // No level promises workshops, and Supporter, Enthusiast and Advocate have the same benefits (owner, 22nd December 2026).
+    await expect(page.getByText(/workshop/i)).toHaveCount(0);
+    await expect(page.getByText('Priority event access')).toHaveCount(3);
+    await expect(page.getByText('Voting rights')).toHaveCount(3);
     // The tier cards are the choice: selecting one is a radio, not a button.
     await expect(page.getByRole('button', { name: /^Choose / })).toHaveCount(0);
     await page.locator('label', { has: page.getByRole('radio', { name: /^Supporter, CHF/ }) }).click();

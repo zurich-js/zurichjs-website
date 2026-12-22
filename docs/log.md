@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-12-22
+
+- **Update**: Enthusiast and Advocate have the same perks as Supporter; their higher fee is extra support for the community. The workshop vouchers and the other extra perks are gone ([Membership](/domains/membership/overview.md), [decision](/reference/decisions/studio-membership-design.md)).
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").

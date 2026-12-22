@@ -42,7 +42,7 @@ Fees are one table, `apps/web/src/lib/membership.ts`, used by the page, the Stri
 
 The monthly option is gone (owner, 3rd November 2026). Basic and Supporter cost less paying yearly; Enthusiast and Advocate cost the same either way, so their cards say "The same as paying quarterly." instead of a saving (`cycleNote`, unit-tested).
 
-Each level includes everything in the level below. From Enthusiast up, perks scale (owner, 19th November 2026): a yearly voucher for ZurichJS workshops (Enthusiast CHF 50, Advocate CHF 100), and first dibs on partner conference tickets and discounts when partners offer them, Advocates before Enthusiasts. Partner offers are ad hoc. No free or discounted ZurichJS Conf tickets and no speaker dinner are promised. Supporter has priority event access and voting rights; "Free or discounted workshops" was removed from it. The benefit wording comes from the old production page; what each level may vote on is an open question ([Content sources](/reference/content-sources.md)).
+Supporter has everything in Basic, plus priority event access and voting rights. Enthusiast and Advocate have exactly the same benefits as Supporter: their higher fee is extra support for the community (owner, 22nd December 2026). No level promises workshops, partner offers or ZurichJS Conf tickets. The benefit wording comes from the old production page; what each level may vote on is an open question ([Content sources](/reference/content-sources.md)).
 
 ## Status machine
 
@@ -119,7 +119,6 @@ The Swiss JavaScript Group bylaws (Statuten, approved at the founding meeting on
 
 - **Board:** what the "basic discount" is, and which paid events are included each year (Art. 4).
 - **Accounting records:** Swiss law most likely requires keeping bookkeeping records for 10 years (OR Art. 958f), longer than the one-year member data rule. Stripe's invoices and payouts are those records, so the anonymisation never touches Stripe. To confirm with whoever keeps the books.
-- **Workshop vouchers:** how they are issued and redeemed once workshops are back, and whether an unused voucher expires with the membership year (board).
 - **Privacy policy:** it should name the member register fields and why the association keeps them (owner; `apps/web/src/content/policies`).
 - **Voting wording** on `/membership`: Basic says "vote on small decisions" without the attendance condition; change only with the owner.
 

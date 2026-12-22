@@ -50,15 +50,16 @@ describe('membership fees', () => {
     expect(TIERS.advocate.perMonth).toBe(50);
   });
 
-  it('keeps production benefits and the voting wording; workshops are a voucher from Enthusiast up', () => {
+  it('keeps production benefits and the voting wording', () => {
     expect(TIERS.basic.benefits).toContain('Stay informed and vote on small decisions');
     expect(TIERS.supporter.benefits).toEqual(['Priority event access', 'Voting rights']);
   });
 
-  it('builds each higher level on the one below, with perks of its own', () => {
-    expect(TIERS.enthusiast.benefitsTitle).toBe('Everything in Supporter, and you also get');
-    expect(TIERS.advocate.benefitsTitle).toBe('Everything in Enthusiast, and you also get');
-    for (const k of ['enthusiast', 'advocate'] as const) expect(TIERS[k].benefits.length).toBeGreaterThan(0);
+  it('gives Enthusiast and Advocate exactly the Supporter benefits, and says the rest is support', () => {
+    for (const k of ['enthusiast', 'advocate'] as const) {
+      expect(TIERS[k].benefits).toEqual(TIERS.supporter.benefits);
+      expect(TIERS[k].benefitsTitle).toBe('The same as Supporter, with more support for the community');
+    }
   });
 });
 

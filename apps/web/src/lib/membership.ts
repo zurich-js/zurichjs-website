@@ -6,8 +6,9 @@
  * Members pay quarterly or yearly (owner, 3rd November 2026: the monthly option
  * is gone). `perMonth` is only the "That's CHF … a month" line on each card.
  *
- * Enthusiast and Advocate (bylaws Art. 4) were added by the owner on 19th November 2026; each
- * level's benefits build on the level below (docs/reference/decisions/studio-membership-design.md).
+ * Enthusiast and Advocate (bylaws Art. 4) were added by the owner on 19th November 2026. They have
+ * Supporter's benefits and nothing more: the higher fee is extra support for the community
+ * (owner, 22nd December 2026, docs/reference/decisions/studio-membership-design.md).
  */
 export type TierKey = 'basic' | 'supporter' | 'enthusiast' | 'advocate';
 export type Cycle = 'quarterly' | 'yearly';
@@ -26,6 +27,10 @@ export interface Tier {
   benefits: string[];
 }
 
+/** The same from Supporter up. */
+const SUPPORTER_BENEFITS = ['Priority event access', 'Voting rights'];
+const SAME_AS_SUPPORTER = 'The same as Supporter, with more support for the community';
+
 export const TIERS: Record<TierKey, Tier> = {
   basic: {
     name: 'Basic Member',
@@ -43,7 +48,7 @@ export const TIERS: Record<TierKey, Tier> = {
     perMonth: 21,
     comparisons: ['still cheaper than Netflix in 4K', 'one takeaway lunch', '30% less than what we pay for meetup.com'],
     benefitsTitle: 'Everything in Basic, and you also get',
-    benefits: ['Priority event access', 'Voting rights'],
+    benefits: SUPPORTER_BENEFITS,
   },
   enthusiast: {
     name: 'Enthusiast',
@@ -51,13 +56,8 @@ export const TIERS: Record<TierKey, Tier> = {
     fees: { quarterly: 100, yearly: 400 },
     perMonth: 33,
     comparisons: ['a cinema ticket and popcorn in Zurich', 'a pizza and a drink in Zurich', 'two AI tool subscriptions'],
-    benefitsTitle: 'Everything in Supporter, and you also get',
-    benefits: [
-      'A CHF 50 voucher a year for ZurichJS workshops',
-      'First dibs on partner conference tickets and discounts, when partners offer them',
-      'Early access to ZurichJS Conf tickets',
-      'Propose a topic for an upcoming meetup',
-    ],
+    benefitsTitle: SAME_AS_SUPPORTER,
+    benefits: SUPPORTER_BENEFITS,
   },
   advocate: {
     name: 'Advocate',
@@ -65,12 +65,8 @@ export const TIERS: Record<TierKey, Tier> = {
     fees: { quarterly: 150, yearly: 600 },
     perMonth: 50,
     comparisons: ['dinner for two at a Zurich pizzeria', 'more than half a monthly ZVV pass for the city', 'less than a month at a Zurich gym'],
-    benefitsTitle: 'Everything in Enthusiast, and you also get',
-    benefits: [
-      'A CHF 100 workshop voucher a year, instead of CHF 50',
-      'First pick of partner conference tickets and discounts, ahead of Enthusiasts',
-      'Thanks by name in the meetup opening slides, if you like',
-    ],
+    benefitsTitle: SAME_AS_SUPPORTER,
+    benefits: SUPPORTER_BENEFITS,
   },
 };
 

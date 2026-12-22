@@ -226,12 +226,18 @@ None.
 ## Enthusiast and Advocate, perks that scale (owner, 19th November 2026)
 
 - **Four levels:** Basic Member CHF 50 a quarter or CHF 175 a year, Supporter CHF 75 or CHF 250, Enthusiast CHF 100 or CHF 400, Advocate CHF 150 or CHF 600. Still only quarterly and yearly. Enthusiast and Advocate cost the same either way, so their cards say "The same as paying quarterly." instead of "Save CHF 0".
-- **Perks build on the level below.** Supporter: priority event access (was "Exclusive events access") and voting rights; "Free or discounted workshops" is removed, since Supporter is a contribution, not a workshop benefit. Enthusiast adds a CHF 50 voucher a year for ZurichJS workshops, first dibs on partner conference tickets and discounts when partners offer them, early access to ZurichJS Conf tickets, and proposing a topic for an upcoming meetup. Advocate adds a CHF 100 voucher instead of CHF 50, first pick of partner offers ahead of Enthusiasts, and thanks by name in the meetup opening slides if they want it.
+- **Perks build on the level below** (replaced on 22nd December 2026, see the next section). Supporter: priority event access (was "Exclusive events access") and voting rights; "Free or discounted workshops" is removed, since Supporter is a contribution, not a workshop benefit. Enthusiast adds a CHF 50 voucher a year for ZurichJS workshops, first dibs on partner conference tickets and discounts when partners offer them, early access to ZurichJS Conf tickets, and proposing a topic for an upcoming meetup. Advocate adds a CHF 100 voucher instead of CHF 50, first pick of partner offers ahead of Enthusiasts, and thanks by name in the meetup opening slides if they want it.
 - **Not promised:** free or discounted ZurichJS Conf tickets, and dinner with the speakers. Partner offers are ad hoc and change with each partner. Workshops will come back.
 - **Taglines and comparisons** (proposed by Claude, kept by the owner): "For regulars who never miss a meetup." and "For the people who keep ZurichJS going."; CHF 33 a month is about a cinema ticket and popcorn in Zurich, a pizza and a drink, or two AI tool subscriptions; CHF 50 about dinner for two at a Zurich pizzeria, more than half a monthly ZVV pass for the city, or less than a month at a Zurich gym. Rough Zurich prices, not quotes.
 - **Stripe:** `pnpm membership:stripe-setup --apply` adds the two products and four prices, and now keeps the existing billing portal configuration instead of creating another.
 - **Terms version `2026-11-19`,** since the fee list on `/membership/terms` changed.
 - **Layout:** the tier cards are two by two from the breakpoint, so four levels never leave one card alone on a row.
+
+## Enthusiast and Advocate have Supporter's perks (owner, 22nd December 2026)
+
+- **Replaces the scaling perks above.** The perks differ only between Basic Member and Supporter. Enthusiast and Advocate have exactly the Supporter perks (priority event access and voting rights, with everything in Basic); choosing them is a way to give the community more support.
+- **Dropped:** workshop vouchers, first dibs on partner offers, early access to ZurichJS Conf tickets, proposing a topic, and thanks in the opening slides.
+- **Unchanged:** the four levels, fees, taglines, comparisons, Stripe products and the terms version.
 
 ## The member register (owner, 19th November 2026)
 

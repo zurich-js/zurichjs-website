@@ -73,6 +73,11 @@ export interface MemberStore {
   linkStripe(id: string, ids: { customerId?: string; subscriptionId?: string }, actor: Actor): Promise<Member>;
   transition(id: string, input: TransitionInput): Promise<Member>;
   /**
+   * Deletes a sign-up that never became a membership, with its history and sign-in. A `conflict`
+   * for anyone who is or was a member, or has paid.
+   */
+  deletePending(id: string): Promise<void>;
+  /**
    * The board confirms a resignation (sets `resignationConfirmedAt`). Only while
    * `resigning`, else a `conflict`; confirming again returns the member unchanged.
    */
@@ -317,6 +322,18 @@ export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}):
       const resignedAt = t.to === 'resigning' ? now().toISOString() : t.to === 'ended' ? m.resignedAt : null;
       const resignationConfirmedAt = t.to === 'ended' ? m.resignationConfirmedAt : null;
       return save({ ...m, status: t.to, endedReason: t.endedReason, resignedAt, resignationConfirmedAt });
+    },
+    async deletePending(id) {
+      const m = must(id);
+      const wasMember = log.some((e) => e.memberId === id && e.toStatus !== null && e.toStatus !== 'pending');
+      const paid = certs.some((c) => c.memberId === id) || [...outcomes.values()].some((o) => o.memberId === id);
+      if (m.status !== 'pending' || m.joinedAt || m.paidUntil || m.stripeSubscriptionId || wasMember || paid)
+        throw new TransitionError('Only a sign-up that never paid can be deleted.', 'conflict');
+      members.delete(id);
+      attempts.delete(id);
+      for (const [key, d] of deliveries) if (d.memberId === id) deliveries.delete(key);
+      log.splice(0, log.length, ...log.filter((e) => e.memberId !== id));
+      acceptances.splice(0, acceptances.length, ...acceptances.filter((a) => a.memberId !== id));
     },
     async confirmResignation(id, actor, payload = {}) {
       const m = must(id);

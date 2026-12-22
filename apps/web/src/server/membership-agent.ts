@@ -7,13 +7,19 @@
  *     code in membership-slack.ts that only the approvers can press.
  *   - Migrating a member who pays by cash or bank transfer is a form behind a button
  *     (membership-migration.ts). The model only offers it, with no details.
+ *   - Reminding someone to set up automatic payment and deleting a sign-up that never paid are
+ *     cards with a button (membership-actions.ts). The model only offers them.
  *   - What the model sees is kept small, because it goes to the model provider: name,
  *     organisation, level, cycle, status and dates. No email addresses, no notes, no
  *     Stripe ids. The cards under the reply (built here, not by the model) show the email.
+ *   - Member lists with email addresses (owner, 22nd December 2026) are allowed because the
+ *     organisers' channel is private. The model picks who is on the list; this code posts it
+ *     in the thread. The model gets the count only, also in later turns.
  */
 import { tool, z, type ToolSet } from '@zurichjs/agent';
-import { isMember, levelInfo, resignationState, type Member, type MemberStore, type Status } from '@zurichjs/membership';
+import { LEVEL_KEYS, isMember, levelInfo, resignationState, type Member, type MemberStore, type Status } from '@zurichjs/membership';
 import { lastDay, longDate, shortDateTime } from './dates.ts';
+import { whyNot, type MemberAction } from './membership-actions.ts';
 import { resignationLabel } from './membership.ts';
 import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, esc, type SlackBlock } from './membership-slack.ts';
 
@@ -21,13 +27,17 @@ const STATUSES = ['pending', 'active', 'past_due', 'imported_manual', 'resigning
 const MAX_RESULTS = 15;
 /** Cards under one reply; more would bury the answer. */
 const MAX_CARDS = 5;
+/** Slack refuses a section over 3000 characters; a longer list becomes several messages. */
+const MAX_SECTION = 2900;
 
 export const MEMBERSHIP_INSTRUCTIONS = `Membership (the Swiss JavaScript Group, the association behind ZurichJS):
 - You can also answer organisers' questions about members with membershipOverview and findMembers. These only read. You cannot change a membership: confirming or undoing a resignation is done with the buttons on the member cards that appear under your reply, and only the membership approvers can press them. Never claim you changed a membership.
 - When someone wants to migrate, move or add a member who pays by cash, on paper or by bank transfer, call offerMemberMigration. It puts a button to a form under your reply, for the membership approvers. The form asks for everything and shows a preview before anything is saved or sent. Never ask for the member's details in the thread and never repeat an email address from it. Do not say anyone was migrated: the outcome is posted in the thread.
+- To remind a member who pays by cash or bank transfer to set up automatic payment, or to delete a pending sign-up that never paid, find the member first, then call offerMemberAction with their ref, once per member. It puts a card with a button under your reply; a membership approver presses and confirms it. Only offer what was asked for, and if more than one person fits, ask which one. Say the button is there, never that anyone was emailed or deleted: the outcome is posted in the thread. Members who paid cannot be deleted.
 - Statuses: pending (signed up, not paid yet), active, past due (a payment failed; Stripe retries), paid manually (cash/bank; pays outside Stripe), resignation with the board (waiting for the board to confirm), resignation confirmed (ends with the paid period), ended.
-- You do not see email addresses or notes, on purpose. If someone asks for an email, say it is on the member card under your reply, or in the admin area at /admin/memberships.
-- Keep member answers short: names, status and the relevant date. Do not list more members than asked for. Membership data is personal: only discuss it here, in the organisers' channel.`;
+- When someone asks for a list of members, for email addresses or for one member's email, call postMemberList. It posts name, organisation, email, level, status and dates in this thread, right after your reply. This is allowed: the channel is private. Without statuses it lists current members. Do not refuse, and do not repeat the list in your reply: say in one line what it contains, with the count the tool gave you.
+- You do not see the email addresses yourself, on purpose, so never write one or guess one. Notes, payment details, dates of birth, postal addresses and phone numbers are not on the list: they are in the admin area at /admin/memberships, which also exports all members as CSV.
+- Keep member answers short: names, status and the relevant date. Do not name more members than asked for. Membership data is personal: only discuss it here, in the organisers' channel.`;
 
 /** What the model may see of a member. */
 const forModel = (m: Member) => ({
@@ -49,6 +59,23 @@ export class MemberCards {
   private readonly seen = new Map<string, Member>();
   /** The migration form's button goes under the reply. */
   migration = false;
+  found = (id: string) => this.seen.get(id);
+  private readonly listed = new Map<string, Member>();
+  private readonly offers = new Map<string, { action: MemberAction; member: Member }>();
+  /** Offers a reminder or a deletion; false when the reply is full. */
+  offer(action: MemberAction, member: Member): boolean {
+    const key = `${action}:${member.id}`;
+    if (!this.offers.has(key) && this.offers.size >= MAX_CARDS) return false;
+    this.offers.set(key, { action, member });
+    return true;
+  }
+  offered = () => [...this.offers.values()];
+  /** Members someone asked to see with their email addresses. */
+  addToList(members: Member[]) {
+    for (const m of members) this.listed.set(m.id, m);
+  }
+  /** The member list to post after the reply, by name. */
+  memberList = () => [...this.listed.values()].sort((a, b) => a.name.localeCompare(b.name));
   add(members: Member[]) {
     for (const m of members) this.seen.set(m.id, m);
   }
@@ -82,6 +109,36 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
         return { offered: true };
       },
     }),
+    offerMemberAction: tool({
+      description:
+        'Puts a card with a button under your reply: remind a member who pays by cash or bank transfer to set up automatic payment, or delete a pending sign-up that never paid. It sends and deletes nothing.',
+      inputSchema: z.object({
+        action: z.enum(['remind', 'delete']),
+        ref: z.string().min(1).describe('The ref of the member, from findMembers in this turn'),
+      }),
+      execute: async ({ action, ref }) => {
+        const m = cards.found(ref);
+        if (!m) return { offered: false, why: 'Unknown ref. Find the member with findMembers first.' };
+        const why = whyNot(action, m) ?? (cards.offer(action, m) ? null : `At most ${MAX_CARDS} cards fit under one reply. Offer the rest in the next one.`);
+        return why ? { offered: false, why } : { offered: true, name: m.name };
+      },
+    }),
+    postMemberList: tool({
+      description:
+        'Posts a list of members with their email addresses in the thread, after your reply: all current members, or only those matching the filters. You get the count, not the addresses.',
+      inputSchema: z.object({
+        query: z.string().min(2).optional().describe('Part of a name, organisation or email address'),
+        statuses: z.array(z.enum(STATUSES)).min(1).optional().describe('Only these statuses. Default: current members (active, past due, paid manually, resigning)'),
+        levels: z.array(z.enum(LEVEL_KEYS)).min(1).optional().describe('Only these membership levels'),
+      }),
+      execute: async ({ query, statuses, levels }) => {
+        // One query per status, since the store returns at most 1000 rows per query.
+        const perStatus = await Promise.all([...new Set(statuses ?? STATUSES.filter(isMember))].map((status) => store.search({ q: query, status, limit: 1000 })));
+        const found = perStatus.flat().filter((m) => !levels || levels.includes(m.level));
+        cards.addToList(found);
+        return { count: found.length, posted: found.length > 0 };
+      },
+    }),
     findMembers: tool({
       description: `Finds members by name, organisation or email (query), and/or by status. Newest first, at most ${MAX_RESULTS}. Resigning members found here get a card with Confirm and Undo buttons under your reply.`,
       inputSchema: z.object({
@@ -95,6 +152,31 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
       },
     }),
   };
+}
+
+/**
+ * The member list as Slack messages for the thread. The addresses are only in the blocks:
+ * a later turn reads the thread's `text` (threadToMessages), so they never reach the model.
+ */
+export function memberListMessages(members: Member[]): { text: string; blocks: SlackBlock[] }[] {
+  const chunks: string[] = [];
+  for (const m of members) {
+    const about = [
+      m.organisationName ? esc(m.organisationName) : null,
+      esc(m.email),
+      `${levelInfo(m.level).name} ${m.cycle}`,
+      resignationLabel(m) ?? m.status.replace('_', ' '),
+      m.paidUntil ? `paid until ${longDate(lastDay(m.paidUntil))}` : null,
+    ].filter(Boolean);
+    const line = `• *${esc(m.name)}*: ${about.join(', ')}`;
+    const last = chunks.at(-1);
+    if (last !== undefined && last.length + line.length + 1 <= MAX_SECTION) chunks[chunks.length - 1] = `${last}\n${line}`;
+    else chunks.push(line);
+  }
+  return chunks.map((chunk, i) => ({
+    text: `Member list with email addresses, ${members.length} ${members.length === 1 ? 'member' : 'members'}${chunks.length > 1 ? ` (${i + 1} of ${chunks.length})` : ''}`,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: chunk } }],
+  }));
 }
 
 /**

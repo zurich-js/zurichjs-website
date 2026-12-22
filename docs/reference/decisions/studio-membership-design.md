@@ -287,3 +287,13 @@ None.
 
 - The organisers' bot migrates a member who has paid by cash or bank transfer: the details are checked, the dates are exact, and the email goes out once a person confirms.
 - **Agent's choices:** the form and its preview are a private Slack modal, not a card in the thread, so the member's email address reaches neither the thread nor the model; only the membership approvers can open it; a paid term that has run out is refused and the board invites the person instead; the admin area's form keeps taking a month.
+
+## The Slack bot lists members with their email addresses (owner, 22nd December 2026)
+
+- Member data may be posted in the organisers' channel, because it is private. Before, the bot refused a list with email addresses.
+- **Agent's choices:** code posts the list and the model provider still never gets an email address, as the privacy policy says; anyone in the channel can ask, not only the membership approvers; notes, payment details and the member register stay out of Slack.
+
+## Payment reminders and deleting a sign-up from Slack (owner, 22nd December 2026)
+
+- The organisers' bot can remind a member who pays by cash or bank transfer to switch to automatic payment, and delete a pending sign-up. A person confirms each.
+- **Agent's choices:** only the membership approvers can press the buttons; one reminder per member and day; only someone who never paid and was never a member can be deleted, which removes their history too, and Stripe keeps its customer entry.

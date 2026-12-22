@@ -49,6 +49,32 @@ d('membership database', () => {
     pgdb.stop();
   });
 
+  it('deletes a pending sign-up with its history, terms, checkout and sign-in, and nobody else’s', async () => {
+    user('u-del', 'del@example.com');
+    user('u-sponsor', 'both@example.com');
+    const m = await store.create({ ...person, email: 'del@example.com', userId: 'u-del' }, board);
+    const both = await store.create({ ...person, email: 'both@example.com', userId: 'u-sponsor' }, board);
+    const other = await store.create({ ...person, email: 'stays@example.com' }, board);
+    pgdb.sql(
+      `with s as (insert into sponsors (company_name, tier, cycle, payment_mode, status, source) values ('Acme', 'friend', 'quarterly', 'card', 'pending', 'self_serve') returning id)
+       insert into sponsor_contacts (sponsor_id, email, name, role, user_id) select id, 'both@example.com', 'Both', 'primary', 'u-sponsor' from s`,
+    );
+    await store.acceptTerms(m.id, '2026-11-10', board);
+    await store.saveCheckoutAttempt(m.id, { id: 'a', customer: 'cus_1', price: 'p', trialEnd: null, expiresAt: 1, account: 'https://x', url: null });
+    await store.transaction((tx) => tx.deletePending(m.id));
+    await store.deletePending(both.id);
+    expect(await store.get(m.id)).toBeNull();
+    expect(await store.events(m.id)).toEqual([]);
+    expect(pgdb.sql(`select count(*) from "user" where id = 'u-del'`)).toBe('0');
+    expect(pgdb.sql(`select count(*) from "user" where id = 'u-sponsor'`)).toBe('1');
+    expect(await store.events(other.id)).toHaveLength(1);
+    expect(pgdb.fails(`delete from member_events where member_id = '${other.id}'`)).toMatch(/append-only/);
+    await expect(store.deletePending(m.id)).rejects.toThrow(/No member/);
+    // Leaves the database as the other tests expect it.
+    await store.deletePending(other.id);
+    pgdb.sql(`delete from sponsor_contacts; delete from sponsors; delete from "user" where id = 'u-sponsor'`);
+  });
+
   it('applies the migrations in order: Better Auth tables first, then membership', () => {
     const tables = pgdb.sql(`select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema = 'public'`).split(',');
     for (const t of ['user', 'session', 'account', 'verification', 'rateLimit', 'members', 'member_events', 'terms_acceptances', 'certificates', 'stripe_events'])
@@ -234,6 +260,11 @@ d('membership database', () => {
 
     it('dates the end of a membership', () => {
       expect(pgdb.sql(`select ended_at > now() - interval '1 minute' from members where id = '${id}'`)).toBe('t');
+    });
+
+    it('never deletes someone who was a member, and keeps their history', async () => {
+      await expect(store.deletePending(id)).rejects.toBeInstanceOf(TransitionError);
+      expect(pgdb.fails(`delete from member_events where member_id = '${id}'`)).toMatch(/append-only/);
     });
 
     it('refuses to anonymise before a year has passed, or with a shorter period', () => {

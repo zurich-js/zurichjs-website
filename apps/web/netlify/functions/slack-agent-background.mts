@@ -9,7 +9,9 @@
  * about sponsors (read-only; src/server/sponsor-agent.ts).
  */
 import { changeBlocks, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
-import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, membershipTools } from '../../src/server/membership-agent.ts';
+import { siteOrigin } from '../../src/server/auth.ts';
+import { memberActionBlocks } from '../../src/server/membership-actions.ts';
+import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, memberListMessages, membershipTools } from '../../src/server/membership-agent.ts';
 import { memberStore } from '../../src/server/membership-db.ts';
 import { migrationOfferBlocks } from '../../src/server/membership-migration.ts';
 import { sponsorStore } from '../../src/server/sponsor.ts';
@@ -63,14 +65,20 @@ export default async (req: Request) => {
         : undefined,
     });
     const studioUrl = env.SANITY_STUDIO_URL ?? 'https://zurichjs.sanity.studio';
-    const memberBlocks = [...memberCardBlocks(cards.list()), ...(cards.migration ? migrationOfferBlocks() : [])];
+    const memberBlocks = [
+      ...memberCardBlocks(cards.list()),
+      ...(cards.offered().length ? memberActionBlocks(cards.offered(), siteOrigin(env)) : []),
+      ...(cards.migration ? migrationOfferBlocks() : []),
+    ];
     const blocks = changes.length
       ? [...changeBlocks(text, changes, { studioUrl, previewUrl: env.DRAFT_PREVIEW_URL }), ...memberBlocks]
       : memberBlocks.length
         ? [{ type: 'section', text: { type: 'mrkdwn', text } }, ...memberBlocks]
         : undefined;
     await slack.post(job.channel, job.threadTs, text, blocks);
-    log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s)`);
+    const list = cards.memberList();
+    for (const m of memberListMessages(list)) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
+    log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s), ${list.length} member(s) listed`);
   } catch (err) {
     console.error('[slack-agent] turn failed', err);
     await slack

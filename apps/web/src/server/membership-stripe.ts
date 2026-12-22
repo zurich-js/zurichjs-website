@@ -69,6 +69,9 @@ export async function ensureCustomer(member: Member, store: MemberStore, deps: S
 
 export class AlreadySubscribed extends Error {}
 
+/** Whether setting up automatic payment charges now: Stripe waits (a trial) only for a paid term with more than two days left. */
+export const chargesAtOnce = (paidUntil: string | null, now: Date): boolean => !paidUntil || Date.parse(`${paidUntil}T00:00:00Z`) <= now.getTime() + 49 * 3_600_000;
+
 export async function createCheckout(member: Member, store: MemberStore, origin: string, deps: StripeDeps): Promise<string> {
   const clock = deps.now ?? (() => new Date());
   const attempt = await store.transaction(async (tx) => {
@@ -79,8 +82,8 @@ export async function createCheckout(member: Member, store: MemberStore, origin:
     const price = await priceFor(current.level, current.cycle, deps);
     const prior = await tx.checkoutAttempt(current.id);
     const now = Math.floor(clock().getTime() / 1000);
-    const paidUntil = current.status === 'imported_manual' && current.paidUntil ? Date.parse(`${current.paidUntil}T00:00:00Z`) / 1000 : 0;
-    const trialEnd = paidUntil > now + 49 * 3600 ? paidUntil : null;
+    const paidUntil = current.status === 'imported_manual' ? current.paidUntil : null;
+    const trialEnd = paidUntil && !chargesAtOnce(paidUntil, clock()) ? Date.parse(`${paidUntil}T00:00:00Z`) / 1000 : null;
     if (prior && prior.customer === customer && prior.price === price && prior.trialEnd === trialEnd && prior.expiresAt > now) return prior;
     await assertNoSubscription(customer, deps);
     // A timed-out create can still be running at Stripe. Resolve that same attempt before replacing it.
@@ -126,7 +129,8 @@ function openSession(memberId: string, saved: CheckoutAttempt, deps: StripeDeps)
   );
 }
 
-async function assertNoSubscription(customer: string, deps: StripeDeps) {
+/** Throws `AlreadySubscribed` when the customer has a membership subscription that is not over. */
+export async function assertNoSubscription(customer: string, deps: StripeDeps) {
   let after: string | undefined;
   do {
     const page = await stripeApi<{ data: { id: string; status: string; metadata?: Record<string, string> }[]; has_more?: boolean }>(

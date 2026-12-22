@@ -100,6 +100,8 @@ What the association keeps about each member (owner, 19th November 2026): date o
 
 Member data is kept for one year after the membership ends, then anonymised by the database function `member_anonymise`: personal fields (including the member register), notes, Stripe ids and the names on certificates are removed, and the row stays as a count with its level and dates. The history keeps no email addresses (an email change records only that it happened). The function refuses before a year has passed. Stripe keeps the payment records for the accounts. The scheduled job that calls the function is not built (Spec below).
 
+**A sign-up that never paid** can be deleted at once by a membership approver from Slack (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)). The database function `member_delete_pending` removes the record, its history, accepted terms, unsent notices and sign-in (kept when they also sign in for a sponsor). It refuses anyone who is or was a member, or has a payment, certificate or subscription. It is the only exception to the append-only history.
+
 ## How the bylaws shape the rules
 
 The Swiss JavaScript Group bylaws (Statuten, approved at the founding meeting on 23rd May 2025, held by the board) are the source. This is a reading of them, not legal advice:

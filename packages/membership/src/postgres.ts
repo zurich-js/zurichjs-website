@@ -154,6 +154,7 @@ function mapError(err: unknown): Error {
   const e = err as { code?: string; message?: string; constraint?: string };
   const msg = e.message ?? '';
   if (msg.includes('member_transition_conflict')) return new TransitionError('The membership changed in the meantime. Look again.', 'conflict');
+  if (msg.includes('member_not_deletable')) return new TransitionError('Only a sign-up that never paid can be deleted.', 'conflict');
   if (e.code === '23505' && (e.constraint === 'members_email_key' || /email/.test(msg))) return new DuplicateEmail('that email');
   if (e.code === 'P0002') return new MemberNotFound('');
   return err instanceof Error ? err : new Error(msg);
@@ -334,6 +335,9 @@ export function postgresStore(db: Queryable, locked = false): MemberStore {
       if (input.from && current.status !== input.from) throw new TransitionError('The membership changed in the meantime. Look again.', 'conflict');
       const t = checkTransition(current, input.to, input.actor.kind, input.reason);
       return fn('member_transition($1, $2, $3, $4, $5, $6, $7::jsonb)', [id, t.from, t.to, t.endedReason, input.actor.kind, input.actor.id, JSON.stringify(input.payload ?? {})]);
+    },
+    async deletePending(id) {
+      await q('select member_delete_pending($1)', [id]);
     },
     async acceptTerms(id, version, actor) {
       await q('select member_accept_terms($1, $2, $3, $4)', [id, version, actor.kind, actor.id]);

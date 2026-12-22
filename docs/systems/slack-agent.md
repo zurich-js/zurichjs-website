@@ -77,8 +77,17 @@ In the same channel the bot answers questions about Verein members ("who is resi
 
 - **The model only reads** (`membershipOverview`, `findMembers` in `apps/web/src/server/membership-agent.ts`). It cannot change a membership; what changes one is plain code behind buttons.
 - **Resigning members it finds get a card** under the reply, with **Confirm resignation** (while it waits for the board) and **Undo resignation**. These are plain code, and only `SLACK_MEMBERSHIP_APPROVER_IDS` can press them. The outcome is posted in the thread.
-- **The model sees little personal data:** name, organisation, level, cycle, status and dates; never email addresses, notes or Stripe ids (the cards, built by code, show the email). Member names do go to the model provider (`LLM_PROVIDER`), which the privacy policy names; if the provider changes, the privacy policy must change too (owner).
+- **The model sees little personal data:** name, organisation, level, cycle, status and dates; never email addresses, notes or Stripe ids (the cards and lists, built by code, show the email). Member names do go to the model provider (`LLM_PROVIDER`), which the privacy policy names; if the provider changes, the privacy policy must change too (owner).
+- **Member lists show email addresses** (owner, 22nd December 2026), because the organisers' channel is private; anyone in it can ask. `postMemberList` lets the model choose who is on the list (current members unless asked otherwise, by status, level or name). Code then posts name, organisation, email, level, cycle, status and paid-until date in the thread. The model gets the count only, and the addresses are in the message's blocks, which later turns do not read. Notes, payment details and the member register are never on it. The site relies on `SLACK_AGENT_CHANNEL_ID` being a private channel; it does not ask Slack.
 - It needs the membership database (`DATABASE_URL`, or `MEMBERSHIP_DB_URL` locally). Without it, the bot still does content and says nothing about members.
+
+### Payment reminders and deleting a sign-up (owner, 22nd December 2026)
+
+"@ZurichJS Bot remind … to switch to automatic payment" and "@ZurichJS Bot delete the pending sign-up of …". The code is `apps/web/src/server/membership-actions.ts`.
+
+- **The model only offers a card** (`offerMemberAction`), for a member it found in the same turn. The card shows who it is about, and its button asks to confirm. Only `SLACK_MEMBERSHIP_APPROVER_IDS` can press it; the member is checked again then, and the outcome goes to the thread.
+- **Send reminder** is for members who pay by cash or bank transfer. The email (`automatic-payment-reminder` in `packages/emails`) says when the first payment is taken: after the paid term, or at once when two days or less are left. One reminder per member and day; the member's history names the approver's Slack ID.
+- **Delete sign-up** is only for someone pending who never paid and was never a member ([Membership](/domains/membership/overview.md), "Data retention"). It first closes their open Stripe payment pages, and stops if Stripe already has a membership subscription for them. They are not emailed, and their customer entry in Stripe stays.
 
 ### Migrating a member who pays by cash or bank transfer (owner, 22nd December 2026)
 
@@ -141,6 +150,7 @@ To try membership: join on `localhost:4321/membership` with a test card, resign 
 | `packages/agent/src/speaker-email.ts`         | the "your talk is scheduled" card, Send email and Not now                                  |
 | `apps/web/src/server/talk-scheduled.ts`       | renders and sends that email (Resend, idempotency key, profile link)                       |
 | `apps/web/src/server/membership-agent.ts`     | the read-only membership tools                                                             |
+| `apps/web/src/server/membership-actions.ts`   | the payment reminder and Delete sign-up cards, and what their buttons do                   |
 | `apps/web/src/server/membership-migration.ts` | the form, preview and Migrate button for a member who pays by cash or bank transfer        |
 | `apps/web/src/server/sponsor-agent.ts`        | the read-only sponsorship tools                                                            |
 | `packages/agent/test`                         | tests with an in-memory Sanity and a scripted model, so CI makes no network or model calls |

@@ -69,6 +69,10 @@ const SAMPLES: { [N in TemplateName]: TemplateProps<N>[] } = {
     { ...base, previousEmail: 'ada@old.example', newEmail: 'ada@new.example', to: 'next' },
     { ...base, previousEmail: 'ada@old.example', newEmail: 'ada@new.example', to: 'previous' },
   ],
+  'automatic-payment-reminder': [
+    { ...base, paidThrough: '31st July 2027', firstPayment: '1st August 2027' },
+    { ...base, paidThrough: '30th November 2026', firstPayment: null },
+  ],
   'membership-invite': [
     { ...base, accountUrl: 'https://zurichjs.com/membership/account?level=supporter&cycle=yearly' },
     {

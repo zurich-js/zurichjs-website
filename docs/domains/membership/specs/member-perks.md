@@ -15,7 +15,7 @@ The bylaws (Art. 4) name two perks: a basic discount set by the board for all me
 
 ## Requirements and acceptance
 
-- Members see their perks on `/membership/account`, gated by level and, for the included event, by being active.
+- Members see their perks on `/membership/account`, gated by level (Supporter, Enthusiast and Advocate have the same) and, for the included event, by being active.
 - The included event is a yearly entitlement per member (issued, redeemed), not just a list item.
 - "Active" (at least 40% of events per year) is set by the board each year at first; attendance data from Meetup or Sane can come later.
 - Benefit copy on `/membership` changes only with the owner.
@@ -30,4 +30,3 @@ The bylaws (Art. 4) name two perks: a basic discount set by the board for all me
 
 - **Board:** what the basic discount is, and which paid events are included each year.
 - Whether passive and active membership is recorded at all.
-- What "Free or discounted workshops" (Supporter) covers now that standalone workshops are retired ([Content sources](/reference/content-sources.md)).

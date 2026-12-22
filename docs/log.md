@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-12-22
+
+- **Update**: Enthusiast and Advocate have the same perks as Supporter; their higher fee is extra support for the community. The workshop vouchers and the other extra perks are gone ([Membership](/domains/membership/overview.md), [decision](/reference/decisions/studio-membership-design.md)).
+
 ## 2026-12-01
 
 - **Update**: the sponsorship page shows the card and every paid invoice with its download, payment links included, instead of sending sponsors to Stripe; the association is not registered for VAT (owner, 1st December 2026; [Sponsorship payments and API](/domains/sponsorship/api.md), "Invoices and the card").
@@ -93,6 +97,9 @@
 
 ## 2026-11-19
 
+- **Update**: membership has four levels: Enthusiast (CHF 100 a quarter, CHF 400 a year) and Advocate (CHF 150, CHF 600) join Basic Member and Supporter, with perks that scale (yearly workshop vouchers, priority on partner conference offers). Supporter loses "Free or discounted workshops" and has priority event access. Terms version `2026-11-19` ([Membership](/domains/membership/overview.md), [Membership payments](/domains/membership/api.md), [decision](/reference/decisions/studio-membership-design.md)).
+- **Update**: the member register: date of birth, street and number, postcode, city and phone are asked when joining online, backfilled by the board in the admin area, and part of the CSV import and export ([Membership](/domains/membership/overview.md), [Membership frontend](/domains/membership/frontend.md)).
+- **Update**: `TextField` shows a disabled input as disabled (`opacity-50`, as `ChipGroup`) ([Components](/systems/design-system/components.md)).
 - **Update**: the local Docker stack migrates its Postgres with `apps/web/scripts/db-migrate.mjs`, the script every Netlify build runs, when the site starts; `tools/docker/migrate.sh` and the `migrate` service are gone ([Local development](/systems/local-development.md)).
 - **Update**: Slack notifications can say where they come from: `[local]` from the Docker stack, and `[preview]` once `SLACK_ENV_LABEL` is set in Netlify for deploy previews and branch deploys ([Environment variables](/systems/operations/environment.md)).
 - **Correction**: the local development page said nothing from the Docker stack reaches Slack; with the Slack variables set, notifications go to the real channels.

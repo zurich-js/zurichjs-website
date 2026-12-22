@@ -1,0 +1,27 @@
+---
+/** PostHog on the pages lib/analytics.ts lists; nothing at all on the others. Without a key it does nothing. */
+import { analyticsAllowed } from '~/lib/analytics';
+
+interface Props {
+  path: string;
+}
+
+const { path } = Astro.props;
+// NEXT_PUBLIC_* are the production site's existing variable names.
+const key = import.meta.env.PUBLIC_POSTHOG_KEY ?? process.env.PUBLIC_POSTHOG_KEY ?? process.env.NEXT_PUBLIC_POSTHOG_KEY ?? '';
+const host = import.meta.env.PUBLIC_POSTHOG_HOST ?? process.env.PUBLIC_POSTHOG_HOST ?? process.env.NEXT_PUBLIC_POSTHOG_HOST ?? 'https://eu.i.posthog.com';
+---
+
+{
+  analyticsAllowed(path) && (
+    <>
+      <meta name="zurichjs-analytics" content={key} data-host={host} data-path={path} />
+      <script>
+        import { startAnalytics } from '~/lib/analytics';
+
+        const meta = document.querySelector<HTMLMetaElement>('meta[name="zurichjs-analytics"]');
+        if (meta) startAnalytics(meta.content, meta.dataset.host!, meta.dataset.path!);
+      </script>
+    </>
+  )
+}

@@ -1,6 +1,5 @@
 import { submitForm } from '@zurichjs/forms/client';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { SelectField, TextArea, TextField } from '@zurichjs/design/islands/Field';
@@ -53,7 +52,6 @@ export default function ContactForm() {
       setServerError('');
       const r = await submitForm('contact', { ...f, website_url: honeypotValue(formRef.current) });
       if (!r.ok) return setServerError(r.error);
-      track('form_submit', { form: 'contact' });
       setSent(true);
     });
   };

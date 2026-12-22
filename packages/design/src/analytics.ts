@@ -1,10 +1,11 @@
 /**
  * Analytics facade. Elements carry `data-track="<event>"` plus `data-track-*`
  * properties; one delegated listener in BaseLayout forwards clicks to PostHog
- * when it is configured (PUBLIC_POSTHOG_KEY). Outbound RSVP clicks are
- * handoffs, not registrations, and are named that way.
+ * on the pages that load it (apps/web/src/lib/analytics.ts, which also lists the
+ * events and properties that may be sent; a name missing there is dropped).
+ * Outbound RSVP clicks are handoffs, not registrations, and are named that way.
  */
-export type TrackName = 'rsvp_handoff_click' | 'conf_outbound_click' | 'share_click' | 'ics_download' | 'form_submit' | 'rating_submit' | 'donate_checkout';
+export type TrackName = 'rsvp_handoff_click' | 'conf_outbound_click' | 'share_click' | 'ics_download' | 'rating_submit';
 
 export function track(name: TrackName, props: Record<string, string | number> = {}) {
   if (typeof window === 'undefined') return;

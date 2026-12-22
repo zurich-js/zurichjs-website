@@ -231,8 +231,10 @@ test.describe('/contact', () => {
     await page.goto('/contact');
     await expect(page.getByRole('link', { name: /linkedin\.com\/company\/zurichjs/ })).toHaveAttribute('href', 'https://www.linkedin.com/company/zurichjs');
     await expect(page.getByRole('link', { name: /meetup\.com\/zurich-js/ })).toHaveAttribute('href', 'https://www.meetup.com/zurich-js/');
-    // All three organisers, each with an email.
-    for (const email of ['faris@zurichjs.com', 'bogdan@zurichjs.com', 'nadja@zurichjs.com']) await expect(page.getByRole('link', { name: email })).toBeVisible();
+    // All three organisers, each reached at the shared address; nobody's own address is on the page.
+    await expect(page.getByRole('link', { name: /^Email .+: hello@zurichjs\.com$/ })).toHaveCount(3);
+    const addresses = (await page.content()).match(/[\w.+-]+@zurichjs\.com/g) ?? [];
+    expect(new Set(addresses)).toEqual(new Set(['hello@zurichjs.com']));
     for (const q of [
       'How can I speak at a ZurichJS meetup?',
       'Do you cover travel and accommodation for speakers?',

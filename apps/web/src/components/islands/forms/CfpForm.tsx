@@ -1,6 +1,5 @@
 import { CFP_AGREE_ERROR, MAX_TOPICS, TALK_LENGTHS, TALK_LEVELS, TALK_TOPICS, submitForm } from '@zurichjs/forms/client';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { buttonClass, cx, motion, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Button } from '@zurichjs/design/islands/Button';
@@ -322,7 +321,6 @@ export default function CfpForm({ nextHref }: Props) {
       setServerError('');
       const r = await submitForm('cfp', { ...d, website_url: honeypotValue(formRef.current) }, photo?.file);
       if (!r.ok) return setServerError(r.error);
-      track('form_submit', { form: 'cfp' });
       try {
         localStorage.removeItem(DRAFT_KEY);
       } catch {

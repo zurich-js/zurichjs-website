@@ -60,10 +60,12 @@ export function slackApi(env: Env, fetchImpl: typeof fetch = fetch): SlackApi {
 
 /** Marks a thread message the bot was not asked in: people talking to each other. */
 export const CONTEXT_ONLY = '[Context only, not addressed to you]';
+/** Marks a message that mentioned the bot: its mention is cut out, so the model could not tell otherwise. */
+export const REQUEST = '[Addressed to you]';
 
 /**
  * The thread as model messages, up to the message that mentioned the bot (`upToTs`). The bot's own
- * posts are the assistant. People's messages that mention the bot are requests; the others are
+ * posts are the assistant. People's messages that mention the bot are marked as requests; the others are
  * people talking to each other in the thread, kept as context and marked so the model never acts
  * on them (owner, 10th November 2026: the bot acts only when mentioned, also in threads).
  * Consecutive people's messages are joined into one user message. Email addresses in the bot's own
@@ -80,7 +82,7 @@ export function threadToMessages(thread: SlackMessage[], botUserId: string, upTo
       continue;
     }
     const asked = m.text.includes(`<@${botUserId}>`);
-    const line = `${asked ? '' : `${CONTEXT_ONLY} `}<@${m.user}>: ${m.text.replace(mention, '').trim()}`;
+    const line = `${asked ? REQUEST : CONTEXT_ONLY} <@${m.user}>: ${m.text.replace(mention, '').trim()}`;
     const last = out.at(-1);
     if (last?.role === 'user' && typeof last.content === 'string') last.content = `${last.content}\n\n${line}`;
     else out.push({ role: 'user', content: line });

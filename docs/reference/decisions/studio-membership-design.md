@@ -297,3 +297,8 @@ None.
 
 - The organisers' bot can remind a member who pays by cash or bank transfer to switch to automatic payment, and delete a pending sign-up. A person confirms each.
 - **Agent's choices:** only the membership approvers can press the buttons; one reminder per member and day; only someone who never paid and was never a member can be deleted, which removes their history too, and Stripe keeps its customer entry.
+
+## The Slack bot gives data in any format, ready to copy (owner, 22nd December 2026)
+
+- Whatever data someone asks the organisers' bot for, it gives in the format they ask for, with a preview that is easy to copy.
+- **Agent's choices:** a code block and a button that opens the text in a window, since Slack has no clipboard button; for member data the model writes a template and code fills it in, so no email address reaches the model provider.

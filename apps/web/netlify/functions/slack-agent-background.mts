@@ -10,6 +10,7 @@
  */
 import {
   changeBlocks,
+  copyMessages,
   escMrkdwn,
   helpText,
   isHelpRequest,
@@ -70,7 +71,7 @@ export default async (req: Request) => {
     await slack.react(job.channel, job.ts, 'eyes');
     const cards = new MemberCards();
     log(`running the model (${env.LLM_PROVIDER ?? 'openai'} ${env.LLM_MODEL ?? '(no LLM_MODEL)'}), membership tools ${members ? 'on' : 'off'}`);
-    const { text, changes, error } = await runTurn({
+    const { text, changes, copies, error } = await runTurn({
       model: modelFromEnv(env),
       store: sanityStore(env),
       messages: threadToMessages(thread, bot, job.ts),
@@ -93,7 +94,7 @@ export default async (req: Request) => {
         : undefined;
     await slack.post(job.channel, job.threadTs, text, blocks);
     const list = cards.memberList();
-    for (const m of memberListMessages(list)) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
+    for (const m of [...memberListMessages(list), ...cards.formatted, ...copies.flatMap(copyMessages)]) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
     log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s), ${list.length} member(s) listed`);
   } catch (err) {
     console.error('[slack-agent] turn failed', err);

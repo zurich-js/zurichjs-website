@@ -1,5 +1,5 @@
 import { NO_CONTACT_DETAILS } from './details.ts';
-import { checkTransition, TransitionError } from './state.ts';
+import { checkTransition, resignationState, TransitionError } from './state.ts';
 import type { Actor, Certificate, EndedReason, Member, MemberEvent, MemberPatch, NewMember, Status } from './types.ts';
 
 export interface TransitionInput {
@@ -65,6 +65,8 @@ export interface MemberStore {
   search(filter: { q?: string; status?: Status; limit?: number }): Promise<Member[]>;
   /** How many members there are in each status, over every row (statuses with none are left out). */
   statusCounts(): Promise<Partial<Record<Status, number>>>;
+  /** How many resigning members the board has confirmed, over every row. */
+  confirmedResignations(): Promise<number>;
   /** Fails with `DuplicateEmail` if the email exists. */
   create(m: NewMember, actor: Actor): Promise<Member>;
   update(id: string, patch: MemberPatch, actor: Actor): Promise<Member>;
@@ -274,6 +276,7 @@ export function memoryStore(opts: { now?: () => Date; id?: () => string } = {}):
       for (const m of members.values()) counts[m.status] = (counts[m.status] ?? 0) + 1;
       return counts;
     },
+    confirmedResignations: async () => [...members.values()].filter((m) => resignationState(m) === 'confirmed').length,
     async create(input, actor) {
       const email = normaliseEmail(input.email);
       if ([...members.values()].some((m) => m.email === email)) throw new DuplicateEmail(email);

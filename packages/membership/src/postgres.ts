@@ -298,6 +298,8 @@ export function postgresStore(db: Queryable, locked = false): MemberStore {
     },
     statusCounts: async () =>
       Object.fromEntries((await q<{ status: Status; n: number }>('select status, count(*)::int as n from members group by status')).map((r) => [r.status, r.n])),
+    confirmedResignations: async () =>
+      (await q<{ n: number }>("select count(*)::int as n from members where status = 'resigning' and resignation_confirmed_at is not null"))[0]?.n ?? 0,
     byStatus: async (status) => (await q<MemberRow>('select * from members where status = $1 order by created_at asc limit 500', [status])).map(fromRow),
     create: (m, actor) =>
       fn('member_create($1::jsonb, $2, $3)', [

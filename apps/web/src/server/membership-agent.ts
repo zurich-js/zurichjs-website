@@ -93,13 +93,12 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
       description: 'How many members there are, and how many in each status (including resignations waiting for the board and confirmed ones).',
       inputSchema: z.object({}),
       execute: async () => {
-        // byStatus() stops at 500 rows, search() at 1000.
-        const [counts, resigning] = await Promise.all([store.statusCounts(), store.search({ status: 'resigning', limit: 1000 })]);
+        const [counts, confirmed] = await Promise.all([store.statusCounts(), store.confirmedResignations()]);
         return {
           members: STATUSES.filter(isMember).reduce((n, s) => n + (counts[s] ?? 0), 0),
           byStatus: Object.fromEntries(STATUSES.map((s) => [s, counts[s] ?? 0])),
-          resignationsWaitingForBoard: resigning.filter((m) => resignationState(m) === 'waiting').length,
-          resignationsConfirmed: resigning.filter((m) => resignationState(m) === 'confirmed').length,
+          resignationsWaitingForBoard: (counts.resigning ?? 0) - confirmed,
+          resignationsConfirmed: confirmed,
           note: 'Members = active, past due, paid manually (cash/bank) and resigning (still members until their paid period ends).',
         };
       },

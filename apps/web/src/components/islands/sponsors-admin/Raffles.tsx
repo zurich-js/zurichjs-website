@@ -278,7 +278,7 @@ function RaffleCard({
           </span>
         </div>
         <div class="flex flex-wrap gap-2">
-          <Tag tone="black">{r.stageLabel.split(',')[0]}</Tag>
+          <Tag tone="black">{r.stageLabel}</Tag>
           <Tag>{r.fundingLabel}</Tag>
         </div>
       </div>

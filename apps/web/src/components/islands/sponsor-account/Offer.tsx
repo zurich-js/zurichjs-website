@@ -6,6 +6,7 @@
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
 import type { QuoteView } from '../../../server/sponsor-fees.ts';
+import { Rows } from './shared.tsx';
 
 export interface OfferView {
   quote: QuoteView;
@@ -27,14 +28,7 @@ export function Offer({ offer, contactEmail }: { offer: OfferView; contactEmail:
       <Heading as="h3" id="h-offer" size="card">
         Your offer
       </Heading>
-      <dl class="m-0 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
-        {rows.map(([k, v]) => (
-          <div key={k} class="flex min-w-0 flex-col gap-0.5">
-            <dt class="text-meta text-grey-text">{k}</dt>
-            <dd class="m-0 text-lead font-bold break-words">{v}</dd>
-          </div>
-        ))}
-      </dl>
+      <Rows rows={rows} />
       <p class="m-0 text-compact text-ink-2 text-pretty">
         {q.surcharge
           ? 'You cover the card processing fee: it is a separate line on the payment page and your receipt. The fee is our estimate; what the card company charges can differ slightly.'

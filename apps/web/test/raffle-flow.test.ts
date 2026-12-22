@@ -240,6 +240,9 @@ describe('raffle add-ons', () => {
     let r = (await raffles.get(id))!;
     expect(r).toMatchObject({ funding: 'paid', flags: [], paymentLinkId: null });
     expect(await fees.quote(offered.raffle.quote.id)).toMatchObject({ status: 'paid', stripeRef: 'cs_r1' });
+    // Paid, and still `offered` until the board has recorded the prize: the sponsor is not asked for anything.
+    expect((await list(gated, ana)).raffles[0]).toMatchObject({ stage: 'offered', stageLabel: 'Paid, we are setting it up', next: null, payUrl: null });
+    expect(((await (await act(id, { action: 'reconcile' })).json()) as Record<string, any>).raffle).toMatchObject({ stageLabel: 'Accepted, to set up', fundingLabel: 'Paid' });
     expect(stripe.calls.some((c) => c.path === 'payment_links/plink_r1' && c.params.get('active') === 'false')).toBe(true);
     // Twice is once.
     await webhook(stripeEvent('evt_r1', paid));

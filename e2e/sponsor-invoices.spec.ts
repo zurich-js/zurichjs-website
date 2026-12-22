@@ -136,7 +136,8 @@ test('a download that fails says so next to its invoice, and works when tried ag
       ? r.fulfill({ contentType: 'application/pdf', body: '%PDF-1.7' })
       : r.fulfill({ status: 502, json: { ok: false, error: 'We couldn’t prepare your invoice right now. Try again.' } }),
   );
-  const row = block(page).getByRole('listitem').nth(1);
+  await block(page).getByText('Show all invoices (2)').click();
+  const row = block(page).getByRole('list', { name: 'Earlier invoices' }).getByRole('listitem').first();
   await expect(row).toContainText('CHF 120.00 refunded');
   await row.getByRole('button', { name: /^Download/ }).click();
   await expect(row.getByRole('alert')).toHaveText('We couldn’t prepare your invoice right now. Try again.');
@@ -196,7 +197,8 @@ test('no PDF yet, a receipt instead of an invoice, and neither', async ({ page }
     invoices: listOf(invoice({ file: null }), invoice({ id: 'cs_1', ...receipt, file: 'receipt' }), invoice({ id: 'cs_2', ...receipt, file: null })),
     card: { json: { ok: true, card: { kind: 'unknown' } } },
   });
-  const rows = block(page).getByRole('listitem');
+  await block(page).getByText('Show all invoices (3)').click();
+  const rows = block(page).locator('li:has(> details)');
   await expect(rows.nth(0)).toContainText('The PDF is not ready yet. Look again in a few minutes.');
   await expect(rows.nth(2)).toContainText('There is no invoice or receipt for this payment. Write to us and we sort it out.');
   for (const i of [0, 2]) await expect(rows.nth(i).getByRole('button')).toHaveCount(0);

@@ -5,6 +5,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
+import { Disclosure } from '@zurichjs/design/islands/Disclosure';
 import { LoadFailed, Loading } from '@zurichjs/design/islands/Loading';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { Tag } from '@zurichjs/design/islands/Tag';
@@ -62,23 +63,22 @@ function Row({ url, i, onSignedOut }: { url: string; i: InvoiceView; onSignedOut
     setBusy(false);
     if (failed) setError(failed);
   };
+  const note = NOTE[`${i.kind}:${i.file}`];
   return (
-    <li class="flex flex-col gap-3">
+    <li class="flex flex-col gap-1">
       <div class="flex flex-col items-start gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
         <div class="flex min-w-0 flex-col gap-0.5">
           <span class="flex flex-wrap items-center gap-2">
-            <span class="text-body font-bold break-words">{title}</span>
-            {i.refunded && <Tag>{i.fullyRefunded ? 'Refunded' : `${i.refunded} refunded`}</Tag>}
-            {i.credited && <Tag>Credit note {i.credited}</Tag>}
+            <span class="text-body font-bold wrap-anywhere">{title}</span>
+            {i.refunded && <Tag>{i.fullyRefunded ? 'Refunded' : 'Partly refunded'}</Tag>}
           </span>
-          <span class="text-compact break-words text-ink-2">{i.what}</span>
           <span class="text-compact text-grey-text">
             {longDate(i.date)}, {i.amount}
           </span>
-          {NOTE[`${i.kind}:${i.file}`] && <span class="text-compact text-grey-text text-pretty">{NOTE[`${i.kind}:${i.file}`]}</span>}
+          {note && <span class="text-compact text-grey-text text-pretty">{note}</span>}
         </div>
         {i.file && (
-          <Button variant="secondary" disabled={busy} onClick={() => void start()}>
+          <Button variant="secondary" class="flex-none" disabled={busy} onClick={() => void start()}>
             {busy ? 'Preparing…' : i.file === 'pdf' ? 'Download' : 'Open'}
             <span class="sr-only">
               {' '}
@@ -88,6 +88,23 @@ function Row({ url, i, onSignedOut }: { url: string; i: InvoiceView; onSignedOut
         )}
       </div>
       {error && <Notice tone="danger" live title={error} />}
+      <Disclosure
+        label={
+          <>
+            Details
+            <span class="sr-only">
+              {' '}
+              of {title}, {longDate(i.date)}
+            </span>
+          </>
+        }
+      >
+        <ul aria-label={`Details of ${title}`} class="m-0 flex list-none flex-col gap-0.5 p-0 text-compact text-ink-2 wrap-anywhere">
+          <li>{i.what}</li>
+          {i.refunded && <li>{i.fullyRefunded ? `${i.refunded} refunded, all of it.` : `${i.refunded} refunded.`}</li>}
+          {i.credited && <li>Credit note {i.credited}.</li>}
+        </ul>
+      </Disclosure>
     </li>
   );
 }
@@ -127,6 +144,14 @@ export function InvoiceList({
     };
   }, [url, attempt]);
 
+  const rows = (label: string, list: InvoiceView[]) => (
+    <ul aria-label={label} class="m-0 flex list-none flex-col gap-6 p-0">
+      {list.map((i) => (
+        <Row key={i.id} url={url} i={i} onSignedOut={() => signedOut.current()} />
+      ))}
+    </ul>
+  );
+
   if (load.kind === 'hidden' || (quiet && (load.kind === 'loading' || load.kind === 'refused' || (load.kind === 'ready' && !load.list.invoices.length)))) return null;
   return (
     <div class="flex flex-col gap-4">
@@ -136,11 +161,14 @@ export function InvoiceList({
       {load.kind === 'error' && <LoadFailed title={load.message} onRetry={() => setAttempt((n) => n + 1)} />}
       {load.kind === 'ready' && !load.list.invoices.length && <p class="m-0 text-compact text-grey-text text-pretty">No invoices yet. Each one shows here after the payment.</p>}
       {load.kind === 'ready' && load.list.invoices.length > 0 && (
-        <ul aria-label="Invoices" class="m-0 flex list-none flex-col gap-6 p-0">
-          {load.list.invoices.map((i) => (
-            <Row key={i.id} url={url} i={i} onSignedOut={() => signedOut.current()} />
-          ))}
-        </ul>
+        <>
+          {rows('Invoices', load.list.invoices.slice(0, 1))}
+          {load.list.invoices.length > 1 && (
+            <Disclosure label={`Show all invoices (${load.list.invoices.length})`}>
+              <div class="pt-4">{rows('Earlier invoices', load.list.invoices.slice(1))}</div>
+            </Disclosure>
+          )}
+        </>
       )}
       {load.kind === 'ready' && load.list.more && <p class="m-0 text-compact text-grey-text text-pretty">There are more than we can show here. Write to us for an older one.</p>}
     </div>

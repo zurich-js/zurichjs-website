@@ -3,11 +3,11 @@
  * member cards with Confirm / Undo buttons, the button handling, and the local Socket Mode
  * bridge signing requests the way the functions verify them.
  */
-import { verifySlackRequest } from '@zurichjs/agent';
+import { threadToMessages, verifySlackRequest } from '@zurichjs/agent';
 import { memoryStore, type MemberStore, type NewMember } from '@zurichjs/membership';
 import { describe, expect, it } from 'vitest';
 import { signSlack, toRequest } from '../../../tools/slack-dev.mjs';
-import { MemberCards, memberCardBlocks, membershipTools } from '../src/server/membership-agent.ts';
+import { MemberCards, memberCardBlocks, memberListMessages, membershipTools } from '../src/server/membership-agent.ts';
 import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, handleMembershipClick, parseMemberButton, type MembershipSlack } from '../src/server/membership-slack.ts';
 
 const NADJA = 'U08NAFH955M';
@@ -45,7 +45,7 @@ async function members() {
   return { store, ada, grace };
 }
 
-const run = (store: MemberStore, cards: MemberCards, name: 'findMembers' | 'membershipOverview', input: object) =>
+const run = (store: MemberStore, cards: MemberCards, name: 'findMembers' | 'membershipOverview' | 'postMemberList', input: object) =>
   membershipTools(store, cards)[name]!.execute!(input as never, { toolCallId: 't', messages: [] } as never) as Promise<Record<string, unknown>>;
 
 /** Records Slack calls; Stripe and Resend answer OK. */
@@ -93,6 +93,55 @@ describe('membership tools for the Slack agent', () => {
     const confirmed = JSON.stringify(memberCardBlocks([(await store.get(grace.id))!]));
     expect(confirmed).not.toContain(CONFIRM_RESIGNATION);
     expect(confirmed).toContain(UNDO_RESIGNATION);
+  });
+});
+
+describe('the member list with email addresses', () => {
+  it('lists current members by default, and gives the model only the count', async () => {
+    const { store } = await members();
+    const cards = new MemberCards();
+    expect(await run(store, cards, 'postMemberList', {})).toEqual({ count: 2, posted: true });
+    const [message, ...rest] = memberListMessages(cards.memberList());
+    expect(rest).toEqual([]);
+    const posted = JSON.stringify(message!.blocks);
+    expect(posted).toContain('ada@example.com');
+    expect(posted).toContain('grace@example.com');
+    expect(posted).not.toContain('alan@example.com');
+    expect(posted).not.toContain('private note');
+  });
+
+  it('filters by status, level and name', async () => {
+    const { store } = await members();
+    await store.create({ ...base, name: 'Barbara Liskov', email: 'barbara@example.com', level: 'advocate' }, script);
+    const names = async (input: object) => {
+      const cards = new MemberCards();
+      await run(store, cards, 'postMemberList', input);
+      return cards.memberList().map((m) => m.name);
+    };
+    expect(await names({ statuses: ['pending'] })).toEqual(['Alan Turing']);
+    expect(await names({ levels: ['advocate'] })).toEqual(['Barbara Liskov']);
+    expect(await names({ query: 'grace' })).toEqual(['Grace Hopper']);
+    expect(await names({ query: 'nobody' })).toEqual([]);
+  });
+
+  it('keeps the addresses out of the thread the model reads next time', async () => {
+    const { store } = await members();
+    const [message] = memberListMessages(await store.search({}));
+    const thread = [{ ts: '1', user: 'UBOT', ...message! }];
+    const read = JSON.stringify(threadToMessages(thread, 'UBOT'));
+    expect(read).toContain('Member list');
+    expect(read).not.toContain('@example.com');
+  });
+
+  it('splits a long list into messages Slack accepts, with nobody left out', async () => {
+    const store = memoryStore();
+    for (let i = 0; i < 120; i++) await store.create({ ...base, name: `Member <${i}>`, email: `m${i}@example.com` }, script);
+    const messages = memberListMessages(await store.search({ limit: 1000 }));
+    expect(messages.length).toBeGreaterThan(1);
+    const texts = messages.map((m) => (m.blocks[0]!.text as { text: string }).text);
+    expect(Math.max(...texts.map((t) => t.length))).toBeLessThanOrEqual(3000);
+    expect(texts.join('\n').split('\n')).toHaveLength(120);
+    expect(texts.join('')).toContain('Member &lt;7&gt;');
   });
 });
 

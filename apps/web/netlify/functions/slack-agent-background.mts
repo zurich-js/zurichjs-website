@@ -9,7 +9,7 @@
  * about sponsors (read-only; src/server/sponsor-agent.ts).
  */
 import { changeBlocks, helpText, isHelpRequest, modelFromEnv, runTurn, sanityStore, slackApi, threadToMessages, verifyInternal } from '@zurichjs/agent';
-import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, membershipTools } from '../../src/server/membership-agent.ts';
+import { MEMBERSHIP_INSTRUCTIONS, MemberCards, memberCardBlocks, memberListMessages, membershipTools } from '../../src/server/membership-agent.ts';
 import { memberStore } from '../../src/server/membership-db.ts';
 import { migrationOfferBlocks } from '../../src/server/membership-migration.ts';
 import { sponsorStore } from '../../src/server/sponsor.ts';
@@ -70,7 +70,9 @@ export default async (req: Request) => {
         ? [{ type: 'section', text: { type: 'mrkdwn', text } }, ...memberBlocks]
         : undefined;
     await slack.post(job.channel, job.threadTs, text, blocks);
-    log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s)`);
+    const list = cards.memberList();
+    for (const m of memberListMessages(list)) await slack.post(job.channel, job.threadTs, m.text, m.blocks);
+    log(`replied in ${((Date.now() - started) / 1000).toFixed(1)}s: ${changes.length} draft change(s), ${cards.list().length} member card(s), ${list.length} member(s) listed`);
   } catch (err) {
     console.error('[slack-agent] turn failed', err);
     await slack

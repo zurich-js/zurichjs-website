@@ -23,6 +23,7 @@ import {
 } from '@zurichjs/sponsorship';
 import { bundleTotal } from './sponsor.ts';
 import { currentGate } from './sponsor-fees.ts';
+import type { SponsorPolicy } from './sponsor-policy.ts';
 import { activeQuoteLinks, actualFee, deactivateLink, PaymentLinkRace, reconcileOfferAttempts, quoteLink, type StripeDeps } from './sponsor-stripe.ts';
 
 /** An earlier payment link could not be switched off, so no new one was made. */
@@ -55,8 +56,8 @@ export const sponsorshipPurpose = (meetups: SponsorMeetup[]) => `Sponsorship of 
  * The board's preview of an offer: the authoritative figures (the same computation the offer
  * freezes) and, when a tariff is entered, what the card payment should cost and leave.
  */
-export async function previewOffer(s: Sponsor, meetups: SponsorMeetup[], choice: FeeChoice, fees: FeeStore, env: Record<string, string | undefined>) {
-  const gate = await currentGate(fees, env);
+export async function previewOffer(s: Sponsor, meetups: SponsorMeetup[], choice: FeeChoice, fees: FeeStore, policy: SponsorPolicy) {
+  const gate = await currentGate(fees, policy);
   const figures = quoteFigures(bundleTotal(s, meetups) * 100, choice, gate);
   const tariff = gate.open ? gate.tariff : await fees.latestTariff();
   const fee = tariff ? estimatedFee(figures.totalMinor, tariff) : null;
@@ -98,10 +99,10 @@ export async function publishOffer(
   meetups: SponsorMeetup[],
   choice: FeeChoice,
   expectTotalMinor: number,
-  ctx: { fees: FeeStore; store: SponsorStore; stripe: StripeDeps; origin: string; requestId: string; env: Record<string, string | undefined> },
+  ctx: { fees: FeeStore; store: SponsorStore; stripe: StripeDeps; origin: string; requestId: string; policy: SponsorPolicy },
 ): Promise<{ quote: Quote; url: string; reused: boolean }> {
   const { fees, store, stripe } = ctx;
-  const { figures, purpose } = await previewOffer(s, meetups, choice, fees, ctx.env);
+  const { figures, purpose } = await previewOffer(s, meetups, choice, fees, ctx.policy);
   if (figures.totalMinor !== expectTotalMinor) throw new PreviewChanged();
   await reconcileOfferAttempts(s.id, store, stripe, async (id) => {
     await fees.voidQuote(id);

@@ -27,12 +27,12 @@ export const handleRaffleSharing = (request: Request, id: string, deps: SponsorA
   sponsorAdminRoute(
     request,
     deps,
-    async ({ env, store, lifecycle }) => {
+    async ({ env, store, lifecycle, policy }) => {
       const raffles = deps.raffles ?? raffleStore(env);
       const r = await raffles.get(id);
       if (!r) return fail(404, 'No such raffle.');
       const now = deps.now === undefined ? new Date() : new Date(deps.now);
-      const gate = sharingGate(env, r);
+      const gate = sharingGate(policy, r);
       const recipients = (await store.contacts(r.sponsorId)).filter(confirmed);
       const erasableFrom = r.eraseAfter ? new Date(r.eraseAfter) : null;
       const answer = async () => {

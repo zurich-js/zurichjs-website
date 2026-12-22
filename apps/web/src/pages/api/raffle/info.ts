@@ -14,7 +14,7 @@ export const handleRaffleInfo = (request: Request, deps: RaffleRouteDeps = {}) =
   raffleRoute(
     request,
     deps,
-    async ({ raffles, sponsors, now, env }) => {
+    async ({ raffles, sponsors, policy, now }) => {
       const id = new URL(request.url).searchParams.get('r') ?? '';
       const r = await raffles.get(id);
       if (!r || !PUBLIC_STAGES.includes(r.stage) || !r.openedAt) return fail(404, 'No such raffle.');
@@ -22,7 +22,7 @@ export const handleRaffleInfo = (request: Request, deps: RaffleRouteDeps = {}) =
       const entries = draws.length ? await raffles.entries(r.id) : [];
       const last = draws.at(-1);
       const code = last ? entries.find((e) => e.id === last.entryId)?.claimCode : undefined;
-      const gate = sharingGate(env, r);
+      const gate = sharingGate(policy, r);
       return json(200, { ok: true, raffle: publicRaffleView(r, s?.companyName ?? 'a sponsor', code ? [code] : [], now, gate.open ? gate.noticeUrl : null) });
     },
     'load the raffle',

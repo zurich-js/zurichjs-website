@@ -254,6 +254,7 @@ d('fee store on Postgres', () => {
     await expect(fees.createQuote(next)).rejects.toThrow(/current fee changed/);
     expect(pgdb.fails(`update payment_quotes set status = 'accepted' where id = '${one}'`)).toMatch(/only moves forward/);
     expect(pgdb.fails(`update payment_quotes set interval = 'month' where id = '${one}'`)).toMatch(/frozen/);
+    expect((await fees.tariffs()).find((t) => t.enteredBy === 'migration')).toMatchObject({ version: 'stripe-ch-international-2026-11', ratePpm: 32_500, fixedMinor: 30 });
     expect(pgdb.fails(`update fee_tariffs set rate_ppm = 1`)).toMatch(/append-only/);
     expect(pgdb.fails(`update payment_quotes set total_minor = 1, base_minor = 1 where id = '${id}'`)).toMatch(/frozen/);
     expect(pgdb.fails(`update payment_quotes set status = 'open', paid_at = null where id = '${id}'`)).toMatch(/only moves forward/);

@@ -31,7 +31,7 @@ export const handleSponsorFees = (request: Request, id: string, deps: SponsorAdm
   sponsorAdminRoute(
     request,
     deps,
-    async ({ env, store, origin, lifecycle }) => {
+    async ({ env, store, origin, policy, lifecycle }) => {
       const s = await store.get(id);
       if (!s) return fail(404, 'No such sponsor.');
       const fees = deps.fees ?? feeStore(env);
@@ -41,7 +41,7 @@ export const handleSponsorFees = (request: Request, id: string, deps: SponsorAdm
           ok: true,
           inForce: inForce ? quoteView(inForce) : null,
           open: open?.interval ? quoteView(open) : null,
-          gate: gateView(await currentGate(fees, env)),
+          gate: gateView(await currentGate(fees, policy)),
           locked: refusal(s),
           ...extra,
         });
@@ -53,7 +53,7 @@ export const handleSponsorFees = (request: Request, id: string, deps: SponsorAdm
       const body = (await readJsonObject(request)) ?? {};
       if (!isFeeChoice(body.feeChoice)) return fail(400, 'Choose who covers the fees.', { field: 'feeChoice' });
       const cycle = s.cycle as Exclude<Sponsor['cycle'], 'once'>;
-      const figures = quoteFigures(fee(s.tier, cycle) * 100, body.feeChoice, await currentGate(fees, env));
+      const figures = quoteFigures(fee(s.tier, cycle) * 100, body.feeChoice, await currentGate(fees, policy));
       const url = `${accountUrl(origin)}?change=fees`;
       const invitation = emailNotice('', 'sponsor-change-request', {
         kind: 'fees',

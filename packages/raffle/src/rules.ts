@@ -6,6 +6,7 @@ import type { ActorKind, Funding, LedgerEntry, Raffle, Stage } from './types.ts'
 
 /** Stage changes, with who may make each. Entry and draw stages are added by the entry part. */
 const STAGE_MOVES: Partial<Record<Stage, Partial<Record<Stage, ActorKind[]>>>> = {
+  draft: { offered: ['board'], discarded: ['board'] },
   proposed: { offered: ['board'], declined: ['board'], cancelled: ['board', 'sponsor'] },
   offered: { ready: ['board'], proposed: ['board'], cancelled: ['board', 'sponsor'], on_hold: ['board', 'script', 'stripe'] },
   ready: { open: ['board'], cancelled: ['board'], on_hold: ['board', 'script', 'stripe'] },
@@ -14,6 +15,9 @@ const STAGE_MOVES: Partial<Record<Stage, Partial<Record<Stage, ActorKind[]>>>> =
   drawn: { fulfilled: ['board'], on_hold: ['board', 'script', 'stripe'] },
   on_hold: { offered: ['board'], ready: ['board'], open: ['board'], closed: ['board'], drawn: ['board'], cancelled: ['board'] },
 };
+
+/** Stages the sponsor never sees. */
+export const BOARD_ONLY_STAGES: readonly Stage[] = ['draft', 'discarded'];
 
 /** Stages only the store's own methods reach: opening freezes the rules, drawing records the draw. */
 export const GUARDED_STAGES: readonly Stage[] = ['open', 'drawn'];
@@ -87,6 +91,11 @@ export function eligibility(s: Sponsorship, today: string): { ok: true } | { ok:
     ended: 'The sponsorship has ended.',
   };
   return { ok: false, reason: reasons[s.status] };
+}
+
+/** The board may prepare a draft for a sponsor it can offer a raffle to now, or once the sponsorship is paid. */
+export function draftable(s: Sponsorship, today: string): { ok: true } | { ok: false; reason: string } {
+  return s.status === 'pending' || s.status === 'past_due' ? { ok: true } : eligibility(s, today);
 }
 
 /**

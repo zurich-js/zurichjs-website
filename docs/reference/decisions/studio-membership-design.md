@@ -179,7 +179,7 @@ Items marked "owner" are stated as his in the code or the commits; the rest are 
 
 ## Self-serve sponsorships (owner, 18th November 2026)
 
-- **What:** sponsors get the same self-serve system as members: the board invites a company or brings an existing sponsorship onto the site, a contact signs the sponsorship agreement and pays, and the sponsor manages tier, billing, payment details, logo and colleagues at `/partners/account`. The board works in `/admin/sponsors`; the Slack bot can answer questions about sponsors (read only). Design and open points: [Sponsorship](/domains/sponsorship/overview.md).
+- **What:** sponsors get the same self-serve system as members: the board invites a company or brings an existing sponsorship onto the site, a contact signs the sponsorship agreement and pays, and the sponsor manages tier, billing, payment details, logo and colleagues at `/partners/account`. (Replaced on 1st December 2026 for colleagues: the sponsor asks the board.) The board works in `/admin/sponsors`; the Slack bot can answer questions about sponsors (read only). Design and open points: [Sponsorship](/domains/sponsorship/overview.md).
 - **Billing:** monthly, quarterly, yearly or one meetup. Quarterly prices: Supporter CHF 420, Friend 840, Builder 1’400, Champion 2’100 (round numbers, about 7% under three months). A one-time sponsorship covers one meetup (or a bundle the board sets up, see round 2).
 - **Payment:** card (Stripe Checkout); sponsorships paid by bank transfer can be recorded by the board.
 - **Changes:** a higher tier on the same billing applies now with a prorated charge; anything else from the next renewal. Changes the board agrees with a sponsor apply only when the sponsor confirms.
@@ -252,6 +252,13 @@ None.
 - Web Zurich is a community partner on the site again: nothing is lost by listing it. This replaces its removal of 19th November 2026.
 - Svelte Society Zurich stays where it is named, on `/about/why-zurichjs`.
 
+## Raffle and fee policies are code (owner, 30th November 2026)
+
+- The raffle and fee settings are defined in the code and reviewed there, in `apps/web/src/server/sponsor-policy.ts`, instead of environment variables. This replaces the owner-set variables; there is no fallback to them.
+- Raffle entries are kept for 90 days after the raffle is fulfilled or cancelled.
+- The privacy policy covers raffle entries, and winners are normally drawn in person at the meetup.
+- Each offer passes Stripe's fee on to the sponsor or ZurichJS absorbs it. ZurichJS charges no surcharge of its own. An immediate upgrade prorates the passed-on fee with the base.
+
 ## The sponsor account opens with its status (owner, 30th November 2026)
 
 - `/partners/account` opens with a status banner: the state of the sponsorship and the one thing to do, with colour codes and clear separation, and contents beside the groups. A failed payment or a payment that is needed was hard to see.
@@ -259,3 +266,13 @@ None.
 - Its opening is short: the least height of an opening does not apply to this page, so the status is on the first screen.
 - Raffles do not show to a sponsor unless the board set them up for that sponsor.
 - Layout: one page with a sticky contents list, not tabs. Two prototypes were compared in three states at 390 and 1280 px: the status reads the same in both, but tabs cut off four or five of seven section names on a phone and hide the billing details from scrolling and page search.
+
+## Raffle offers are emailed (owner, 30th November 2026)
+
+- A raffle offer emails the sponsor. Before, an offer the board added only showed on the sponsor's page.
+- The raffle terms say the sponsor or ZurichJS proposes a prize (version 2026-12-01).
+
+## Sponsors ask the board for people (owner, 1st December 2026)
+
+- The sponsor's page does not list people. A sponsor asks for a person, and the board adds them in the admin area. This replaces the colleagues a sponsor managed itself ("Self-serve sponsorships", 18th November 2026).
+- **Agent's choices:** someone who has access already can be asked for, so the board can email them again; a request while one is open posts another Slack note; declining emails nobody.

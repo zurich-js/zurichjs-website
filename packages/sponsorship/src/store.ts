@@ -3,11 +3,14 @@ import type {
   Actor,
   Agreement,
   Contact,
+  ContactRequest,
+  ContactRole,
   CoverageRow,
   EndedReason,
   LinkAttempt,
   Logo,
   NewContact,
+  NewContactRequest,
   NewNotice,
   NewSponsor,
   Sponsor,
@@ -72,6 +75,8 @@ export interface SponsorSummary {
   hasContract: boolean;
   /** The newest logo. */
   latestLogo: Logo | null;
+  /** People the sponsor asked for that the board has not added or declined. */
+  openRequests: number;
 }
 
 export type NewAgreement = Omit<Agreement, 'id' | 'sponsorId' | 'acceptedAt'>;
@@ -106,7 +111,7 @@ export interface SponsorStore {
   meetups(sponsorId: string): Promise<SponsorMeetup[]>;
   pendingMeetupRebuilds(): Promise<string[]>;
   acknowledgeMeetupRebuilds(versions: string[]): Promise<void>;
-  /** Meetups, contract on file and newest logo for each id (every id gets an entry). Postgres: at most three queries. */
+  /** Meetups, contract on file, newest logo and open requests for each id (every id gets an entry). Postgres: at most four queries. */
   summaries(sponsorIds: string[]): Promise<Map<string, SponsorSummary>>;
   /** Those that were active at some time, whatever they are now. Postgres: at most one query. */
   everRan(sponsorIds: string[]): Promise<Set<string>>;
@@ -125,6 +130,7 @@ export interface SponsorStore {
   contacts(sponsorId: string): Promise<Contact[]>;
   contactByUser(userId: string): Promise<Contact | null>;
   contactByEmail(email: string): Promise<Contact | null>;
+  /** Resolves the sponsor's open request for this email in the same step. */
   addContact(sponsorId: string, c: NewContact, actor: Actor): Promise<Contact>;
   /** Links a contact to the account that signed in with its email. */
   linkContact(contactId: string, userId: string): Promise<Contact>;
@@ -134,6 +140,22 @@ export interface SponsorStore {
    * one step, so two removals at once cannot both pass.
    */
   removeContact(contactId: string, actor: Actor): Promise<void>;
+
+  /** False when the sponsor has an open request for this email: that one is kept as it is. */
+  requestContact(sponsorId: string, r: NewContactRequest, actor: Actor): Promise<boolean>;
+  /** Oldest first. */
+  openContactRequests(sponsorId: string): Promise<ContactRequest[]>;
+  /**
+   * Adds the requested person as a contact and resolves the request, in one step. `added` is false
+   * when they were a contact of this sponsor already (a double click, or they had access before).
+   * Fails with DuplicateContact, the request still open, when the email belongs to another sponsor;
+   * with a TransitionError when the request was declined, or the person added was removed since.
+   */
+  fulfilContactRequest(sponsorId: string, requestId: string, role: ContactRole, actor: Actor): Promise<{ contact: Contact; added: boolean }>;
+  /** Declining again changes nothing; a TransitionError when the person was added. */
+  declineContactRequest(sponsorId: string, requestId: string, actor: Actor): Promise<void>;
+  /** Deletes up to `limit` requests answered before `before`, or still open on a sponsorship that ended before it. How many. */
+  deleteContactRequests(before: Date, limit: number): Promise<number>;
 
   /** With `notices`: what the signature owes (its signed copy), written in the same step from the saved agreement. */
   acceptAgreement(sponsorId: string, a: NewAgreement, actor: Actor, notices?: (saved: Agreement) => NewNotice[]): Promise<Agreement>;
@@ -156,6 +178,8 @@ export interface SponsorStore {
    * recorded) and what it owes are saved together. Replaying the same notice keys skips the event.
    */
   queueNotices(sponsorId: string, notices: NewNotice[], event?: { type: string; actor: Actor; payload?: Record<string, unknown> }): Promise<number>;
+  /** The notice with this key, sent or not. */
+  notice(key: string): Promise<SponsorNotice | null>;
   /**
    * Unsent notices, oldest first (of one sponsor, or all), claimed for the caller: another sender
    * does not get them until they are done or the claim is five minutes old.
@@ -291,6 +315,22 @@ export function transitionFields(s: Sponsor, to: Status, endedReason: EndedReaso
   };
 }
 
+/** The audit row of a field change: which fields, and the value of one whose history is a yes or no. */
+export const updatePayload = (patch: SponsorPatch) => ({
+  fields: Object.entries(patch)
+    .filter(([, v]) => v !== undefined)
+    .map(([k]) => k),
+  ...(patch.rafflesEnabled === undefined ? {} : { rafflesEnabled: patch.rafflesEnabled }),
+});
+
+/** Why a request cannot be answered any more, shared by both stores. */
+const REQUEST_ANSWERED = {
+  added: 'This person was added already.',
+  removed: 'This person was added and has been removed since. Use Add a contact.',
+  declined: 'This request was declined already.',
+} as const;
+export const requestAnswered = (how: keyof typeof REQUEST_ANSWERED) => new TransitionError(REQUEST_ANSWERED[how], 'conflict');
+
 const plain = ({ eventId, title, date }: SponsorMeetup): SponsorMeetup => ({ eventId, title, date });
 
 const STRIPE_FIELD = {
@@ -311,6 +351,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
   const sponsors = new Map<string, Sponsor>();
   const coverage = new Map<string, Map<string, CoverageRow>>();
   const contacts = new Map<string, Contact>();
+  const contactRequests = new Map<string, ContactRequest>();
   const agreements: Agreement[] = [];
   const logos = new Map<string, Logo>();
   const documents = new Map<string, SponsorDocument>();
@@ -367,6 +408,23 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
     rows.set(m.eventId, { ...m, confirmedAt: fresh ? now() : r.confirmedAt, confirmedBy: fresh ? actor.kind : r.confirmedBy, removedAt: null, removedBy: null });
   };
 
+  const openRequests = (sid: string) => [...contactRequests.values()].filter((r) => r.sponsorId === sid && r.status === 'open');
+  const resolveRequest = (r: ContactRequest, status: 'added' | 'declined', actor: Actor) => contactRequests.set(r.id, { ...r, status, resolvedAt: now(), resolvedBy: actor.kind });
+  const requestOf = (sid: string, rid: string) => {
+    const r = contactRequests.get(rid);
+    if (!r || r.sponsorId !== sid) throw new NotFound('request');
+    return r;
+  };
+  const insertContact = (sid: string, c: NewContact, actor: Actor): Contact => {
+    const email = normaliseEmail(c.email);
+    if (emailTaken(email)) throw new DuplicateContact(email);
+    const contact: Contact = { id: id('c'), sponsorId: sid, email, name: c.name, role: c.role, userId: null, addedBy: c.addedBy ?? 'board', createdAt: now() };
+    contacts.set(contact.id, contact);
+    for (const r of openRequests(sid).filter((x) => x.email === email)) resolveRequest(r, 'added', actor);
+    record(sid, 'contact_added', actor, { payload: { contactId: contact.id, role: c.role, addedBy: contact.addedBy } });
+    return { ...contact };
+  };
+
   const linkStripe = (s: Sponsor, links: StripeLinks, actor: Actor) => {
     record(s.id, 'stripe_linked', actor, { payload: { ...links } });
     const set = Object.fromEntries(
@@ -409,6 +467,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
         stripeCustomerId: null,
         stripeSubscriptionId: null,
         meetupRebuildId: null,
+        rafflesEnabled: false,
         checkoutSessionId: null,
         paymentLinkId: null,
         paymentLinkUrl: null,
@@ -435,7 +494,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
     async update(sid, patch, actor) {
       const s = must(sid);
       if (!Object.keys(patch).length) return { ...s };
-      record(sid, 'updated', actor, { payload: { fields: Object.keys(patch) } });
+      record(sid, 'updated', actor, { payload: updatePayload(patch) });
       return save({ ...s, ...patch });
     },
     linkStripe: async (sid, links, actor) => linkStripe(must(sid), links, actor),
@@ -476,6 +535,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
               meetups: covered(sid),
               hasContract: [...documents.values()].some((d) => d.sponsorId === sid),
               latestLogo: latestLogo ? { ...latestLogo } : null,
+              openRequests: openRequests(sid).length,
             },
           ];
         }),
@@ -519,12 +579,7 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
     },
     async addContact(sid, c, actor) {
       must(sid);
-      const email = normaliseEmail(c.email);
-      if (emailTaken(email)) throw new DuplicateContact(email);
-      const contact: Contact = { id: id('c'), sponsorId: sid, email, name: c.name, role: c.role, userId: null, addedBy: c.addedBy ?? 'board', createdAt: now() };
-      contacts.set(contact.id, contact);
-      record(sid, 'contact_added', actor, { payload: { contactId: contact.id, role: c.role, addedBy: contact.addedBy } });
-      return { ...contact };
+      return insertContact(sid, c, actor);
     },
     async linkContact(cid, userId) {
       const c = contacts.get(cid);
@@ -542,7 +597,47 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       );
       if (refused) throw refused;
       contacts.delete(cid);
+      for (const r of contactRequests.values()) if (r.requestedBy === cid) contactRequests.set(r.id, { ...r, requestedBy: null });
       record(c.sponsorId, 'contact_removed', actor, { payload: { contactId: cid } });
+    },
+    async requestContact(sid, r, actor) {
+      must(sid);
+      const email = normaliseEmail(r.email);
+      if (openRequests(sid).some((x) => x.email === email)) return false;
+      const request: ContactRequest = { ...r, id: id('r'), sponsorId: sid, email, createdAt: now(), status: 'open', resolvedAt: null, resolvedBy: null };
+      contactRequests.set(request.id, request);
+      record(sid, 'contact_requested', actor);
+      return true;
+    },
+    openContactRequests: async (sid) => openRequests(sid).map((r) => ({ ...r })),
+    async fulfilContactRequest(sid, rid, role, actor) {
+      const r = requestOf(sid, rid);
+      if (r.status === 'declined') throw requestAnswered('declined');
+      const had = [...contacts.values()].find((c) => c.email === r.email);
+      if (r.status === 'open' && !had) return { contact: insertContact(sid, { name: r.name, email: r.email, role }, actor), added: true };
+      if (had?.sponsorId !== sid) throw r.status === 'open' ? new DuplicateContact(r.email) : requestAnswered('removed');
+      if (r.status === 'open') {
+        resolveRequest(r, 'added', actor);
+        record(sid, 'contact_request_resolved', actor, { payload: { requestId: rid } });
+      }
+      return { contact: { ...had }, added: false };
+    },
+    async declineContactRequest(sid, rid, actor) {
+      const r = requestOf(sid, rid);
+      if (r.status === 'added') throw requestAnswered('added');
+      if (r.status === 'declined') return;
+      resolveRequest(r, 'declined', actor);
+      record(sid, 'contact_request_declined', actor, { payload: { requestId: rid } });
+    },
+    async deleteContactRequests(before, limit) {
+      const cutoff = before.toISOString();
+      const endedAt = (sid: string) => (must(sid).status === 'ended' ? log.findLast((e) => e.sponsorId === sid && e.toStatus === 'ended')?.at : undefined);
+      const old = [...contactRequests.values()].filter((r) => {
+        const closedAt = r.status === 'open' ? endedAt(r.sponsorId) : r.resolvedAt;
+        return !!closedAt && closedAt < cutoff;
+      });
+      for (const r of old.slice(0, limit)) contactRequests.delete(r.id);
+      return Math.min(old.length, limit);
     },
     async acceptAgreement(sid, a, actor, notices) {
       must(sid);
@@ -589,6 +684,12 @@ export function memoryStore(opts: { now?: () => Date } = {}): SponsorStore & { a
       const added = queue(sid, list);
       if (event && (added || !list.length)) record(sid, event.type, event.actor, { payload: event.payload ?? {} });
       return added;
+    },
+    notice: async (key) => {
+      const x = notices.find((y) => y.key === key);
+      if (!x) return null;
+      const { claimedAt: _, ...n } = x;
+      return { ...n };
     },
     claimNotices: async ({ sponsorId, limit }) => {
       const at = Date.parse(now());

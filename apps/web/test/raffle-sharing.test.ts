@@ -18,24 +18,25 @@ import { handleShareRead } from '../src/pages/api/sponsorship/raffles/[id]/share
 import { handleRaffles } from '../src/pages/api/sponsorship/raffles/index.ts';
 import type { MembershipSlack } from '../src/server/membership-slack.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
+import type { SponsorPolicy } from '../src/server/sponsor-policy.ts';
+import { OFF } from './policy.ts';
 
 const ADMIN = 'admin-password-for-tests';
-const rules = {
-  BETTER_AUTH_SECRET: 'synthetic-test-secret-for-raffle-mail-32',
-  RAFFLE_TERMS_VERSION: 't-share',
-  RAFFLE_TERMS_URL: 'https://example.test/terms',
-  RAFFLE_RULES_VERSION: 'rules-2026-12',
-  RAFFLE_RULES_URL: 'https://zurichjs.com/raffle-rules',
-};
-const base: Record<string, string> = { BETTER_AUTH_URL: 'https://zurichjs.com', ADMIN_PASSWORD: ADMIN, RESEND_API_KEY: 're_test', SLACK_SPONSORSHIP_CHANNEL_ID: 'C1', ...rules };
 const env: Record<string, string> = {
-  ...base,
-  RAFFLE_SHARING_POLICY_VERSION: 'share-2026-12',
-  RAFFLE_SHARING_NOTICE_URL: 'https://zurichjs.com/raffle-notice',
-  RAFFLE_RETENTION_ANCHOR: 'fulfilled_or_cancelled',
-  RAFFLE_RETENTION_DAYS: '90',
-  RAFFLE_SHARING_TERMS_VERSION: 't-share',
+  BETTER_AUTH_URL: 'https://zurichjs.com',
+  ADMIN_PASSWORD: ADMIN,
+  RESEND_API_KEY: 're_test',
+  SLACK_SPONSORSHIP_CHANNEL_ID: 'C1',
+  BETTER_AUTH_SECRET: 'synthetic-test-secret-for-raffle-mail-32',
 };
+/** The raffle terms and rules are approved; sharing is off. */
+const base: SponsorPolicy = {
+  ...OFF,
+  raffleTerms: { version: 't-share', url: 'https://example.test/terms' },
+  raffleRules: { version: 'rules-2026-12', url: 'https://zurichjs.com/raffle-rules' },
+};
+const approved = { version: 'share-2026-12', noticeUrl: 'https://zurichjs.com/raffle-notice', termsVersion: 't-share' };
+const policy: SponsorPolicy = { ...base, raffleSharing: approved, raffleRetentionDays: 90 };
 const board = { kind: 'board', id: 'admin' } as const;
 const ana = { id: 'user-ana', email: 'ana@acme.ch' };
 const bob = { id: 'user-bob', email: 'bob@acme.ch' };
@@ -63,9 +64,10 @@ describe('sharing raffle contacts', () => {
       headers: { 'content-type': 'application/json', origin: 'https://zurichjs.com', ...(admin ? { authorization: `Bearer ${ADMIN}` } : {}) },
       body: JSON.stringify(body),
     });
-  const pub = (e = env) => ({ env: e, raffles, sponsors, fetch: f, now: () => clock, log: () => undefined });
-  const adminDeps = (e = env) => ({
-    env: e,
+  const pub = (p = policy) => ({ env, policy: p, raffles, sponsors, fetch: f, now: () => clock, log: () => undefined });
+  const adminDeps = (p = policy) => ({
+    env,
+    policy: p,
     store: sponsors,
     raffles,
     fees: memoryFeeStore(),
@@ -75,23 +77,23 @@ describe('sharing raffle contacts', () => {
     now: clock.getTime(),
     log: () => undefined,
   });
-  const act = (body: unknown, e = env) => handleAdminRaffle(post(body, true), raffleId, adminDeps(e));
-  const sharing = async (body?: unknown, e = env) => {
+  const act = (body: unknown, p = policy) => handleAdminRaffle(post(body, true), raffleId, adminDeps(p));
+  const sharing = async (body?: unknown, p = policy) => {
     const r = await handleRaffleSharing(
       body === undefined ? new Request('https://zurichjs.com/x', { headers: { authorization: `Bearer ${ADMIN}` } }) : post(body, true),
       raffleId,
-      adminDeps(e),
+      adminDeps(p),
     );
     return { status: r.status, body: (await r.json()) as Record<string, any> };
   };
-  const enter = (name: string, share: boolean) =>
-    handleEnter(post({ raffleId, name, email: `${name}@example.com`, rules: true, share, noticeVersion: env.RAFFLE_SHARING_POLICY_VERSION }), pub());
+  const enter = (name: string, share: boolean) => handleEnter(post({ raffleId, name, email: `${name}@example.com`, rules: true, share, noticeVersion: approved.version }), pub());
   const tokenFor = (name: string) => /#t=([A-Za-z0-9_-]+)/.exec(emails.find((m) => m.to[0] === `${name}@example.com`)!.text)![1]!;
-  const manage = async (name: string, action: string, e = env) =>
-    (await (await handleManage(post({ token: tokenFor(name), action, noticeVersion: env.RAFFLE_SHARING_POLICY_VERSION }), pub(e))).json()) as Record<string, any>;
-  const read = async (shareId: string, user = ana, e = env) => {
+  const manage = async (name: string, action: string, p = policy) =>
+    (await (await handleManage(post({ token: tokenFor(name), action, noticeVersion: approved.version }), pub(p))).json()) as Record<string, any>;
+  const read = async (shareId: string, user = ana, p = policy) => {
     const r = await handleShareRead(new Request(`https://zurichjs.com/x?s=${shareId}`), raffleId, {
-      env: e,
+      env,
+      policy: p,
       store: sponsors,
       raffles,
       session: async () => user,
@@ -153,12 +155,12 @@ describe('sharing raffle contacts', () => {
     const open = { action: 'open', closesAt: '2026-12-09T19:30:00Z', sharing: { purpose: PURPOSE, privacyUrl: 'https://acme.example/privacy' } };
     // The gate is off by default, and per raffle the accepted terms must cover sharing.
     expect((await act(open, base)).status).toBe(409);
-    expect((await act(open, { ...env, RAFFLE_SHARING_TERMS_VERSION: 't-other' })).status).toBe(409);
+    expect((await act(open, { ...policy, raffleSharing: { ...approved, termsVersion: 't-other' } })).status).toBe(409);
     expect((await act({ ...open, sharing: { purpose: 'short', privacyUrl: 'https://acme.example/privacy' } })).status).toBe(400);
     expect((await act(open)).status).toBe(200);
     const info = (await (await handleRaffleInfo(new Request(`https://zurichjs.com/api/raffle/info?r=${raffleId}`), pub())).json()) as Record<string, any>;
     expect(info.raffle.sharing).toEqual({
-      version: env.RAFFLE_SHARING_POLICY_VERSION,
+      version: approved.version,
       purpose: PURPOSE,
       sponsorPrivacyUrl: 'https://acme.example/privacy',
       noticeUrl: 'https://zurichjs.com/raffle-notice',
@@ -185,15 +187,7 @@ describe('sharing raffle contacts', () => {
     expect((await sharing({ ...release, confirm: true, days: 60 })).status).toBe(400);
     expect((await sharing({ ...release, confirm: true })).status).toBe(409);
     const rows = preview.preview as { id: string; name: string; email: string }[];
-    const record = JSON.stringify([
-      raffleId,
-      env.RAFFLE_SHARING_POLICY_VERSION,
-      PURPOSE,
-      [anaContact, 'Ana', ana.email],
-      release.fields,
-      release.days,
-      rows.map((e) => [e.id, e.name, e.email]),
-    ]);
+    const record = JSON.stringify([raffleId, approved.version, PURPOSE, [anaContact, 'Ana', ana.email], release.fields, release.days, rows.map((e) => [e.id, e.name, e.email])]);
     const released = (await sharing({ ...release, entryIds: rows.map((e) => e.id), preview: record, confirm: true })).body;
     expect(released.shares).toMatchObject([{ recipient: 'Ana', count: 2, fields: ['name', 'email'] }]);
     const shareId = released.shares[0].id as string;
@@ -201,14 +195,18 @@ describe('sharing raffle contacts', () => {
 
     // The sponsor sees the release in their list, and only Ana can read it.
     const list = (await (
-      await handleRaffles(new Request('https://zurichjs.com/x'), { env, store: sponsors, raffles, fees: memoryFeeStore(), session: async () => ana, now: () => clock })
+      await handleRaffles(new Request('https://zurichjs.com/x'), { env, policy, store: sponsors, raffles, fees: memoryFeeStore(), session: async () => ana, now: () => clock })
     ).json()) as Record<string, any>;
     expect(list.raffles[0].shares).toEqual([{ id: shareId, expiresAt: expect.any(String), count: 2 }]);
     expect((await read(shareId)).body.rows).toEqual([
       { reference: rows[0]!.id, name: 'kim', email: 'kim@example.com' },
       { reference: rows[1]!.id, name: 'max', email: 'max@example.com' },
     ]);
-    expect((await read(shareId, ana, { ...env, RAFFLE_SHARING_NOTICE_URL: 'https://example.test/new' })).status).toBe(409);
+    expect((await read(shareId, ana, { ...policy, raffleSharing: { ...approved, noticeUrl: 'https://example.test/new' } })).status).toBe(409);
+    // Another sharing version, other raffle terms or no retention period pause it too.
+    expect((await read(shareId, ana, { ...policy, raffleSharing: { ...approved, version: 'share-2027' } })).status).toBe(409);
+    expect((await read(shareId, ana, { ...policy, raffleTerms: { version: 't-new', url: 'https://example.test/terms' } })).status).toBe(409);
+    expect((await read(shareId, ana, { ...policy, raffleRetentionDays: null })).status).toBe(409);
     expect((await read(shareId, bob)).status).toBe(404);
 
     // max withdraws from the link, without an account: the next read no longer has max.

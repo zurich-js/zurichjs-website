@@ -24,7 +24,7 @@ export const handlePlan = (request: Request, deps: SponsorRouteDeps = {}) =>
   signedInSponsor(
     request,
     deps,
-    async ({ user, sponsor, contact, lifecycle }) => {
+    async ({ user, sponsor, contact, policy, lifecycle }) => {
       if (!sponsor) return fail(404, 'There is no sponsorship on this account yet.');
       const body = await readJsonObject(request);
       if (!body) return fail(400, 'Send the form as JSON.');
@@ -69,7 +69,7 @@ export const handlePlan = (request: Request, deps: SponsorRouteDeps = {}) =>
         if (q.status === 'void') return fail(409, 'This offer is no longer available. Review the current quote.', { field: 'quoteId' });
         if (q.status !== 'open' || (await fees.acceptedQuote(sponsor.id))?.id !== terms.previousQuote) return fail(409, 'This offer was replaced. Review the current quote.');
         const signature = { ...signer, version: AGREEMENT.version, attempt: q.confirmationAttempt ?? null };
-        const applied = await applyFeePlan(q, terms, lifecycle.stripe, async () => {
+        const applied = await applyFeePlan(q, terms, policy.feeProration, lifecycle.stripe, async () => {
           if (!(await fees.claimRecurring(q.id, contact.id, signature)))
             throw new SponsorshipError('The confirmation changed. Review the current quote.', 409, 'confirmationAttempt');
         }).catch(async (cause: unknown) => {

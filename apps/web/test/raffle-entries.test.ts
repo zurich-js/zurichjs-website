@@ -16,16 +16,19 @@ import { handleManage } from '../src/pages/api/raffle/manage.ts';
 import { handleRaffles } from '../src/pages/api/sponsorship/raffles/index.ts';
 import type { MembershipSlack } from '../src/server/membership-slack.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
+import type { SponsorPolicy } from '../src/server/sponsor-policy.ts';
+import { OFF } from './policy.ts';
 
 const ADMIN = 'admin-password-for-tests';
 const base: Record<string, string> = { BETTER_AUTH_URL: 'https://zurichjs.com', ADMIN_PASSWORD: ADMIN, RESEND_API_KEY: 're_test', SLACK_SPONSORSHIP_CHANNEL_ID: 'C1' };
 const env: Record<string, string> = {
   ...base,
   BETTER_AUTH_SECRET: 'a-synthetic-only-test-secret-of-32-characters',
-  RAFFLE_TERMS_VERSION: 't-1',
-  RAFFLE_TERMS_URL: 'https://example.test/terms',
-  RAFFLE_RULES_VERSION: 'rules-2026-12',
-  RAFFLE_RULES_URL: 'https://zurichjs.com/raffle-rules',
+};
+const policy: SponsorPolicy = {
+  ...OFF,
+  raffleTerms: { version: 't-1', url: 'https://example.test/terms' },
+  raffleRules: { version: 'rules-2026-12', url: 'https://zurichjs.com/raffle-rules' },
 };
 const board = { kind: 'board', id: 'admin' } as const;
 const ana = { id: 'user-ana', email: 'ana@acme.ch' };
@@ -46,16 +49,17 @@ describe('raffle entries and the draw', () => {
     }
     throw new Error(`unexpected ${url}`);
   }) as unknown as typeof fetch;
-  const pub = (e = env) => ({ env: e, raffles, sponsors, fetch: f, now: () => clock, log: () => undefined });
+  const pub = () => ({ env, policy, raffles, sponsors, fetch: f, now: () => clock, log: () => undefined });
   const post = (body: unknown, admin = false, origin = 'https://zurichjs.com') =>
     new Request('https://zurichjs.com/x', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin, ...(admin ? { authorization: `Bearer ${ADMIN}` } : {}) },
       body: JSON.stringify(body),
     });
-  const act = async (body: unknown, e = env) =>
+  const act = async (body: unknown, p = policy) =>
     handleAdminRaffle(post(body, true), raffleId, {
-      env: e,
+      env,
+      policy: p,
       store: sponsors,
       raffles,
       fees,
@@ -151,7 +155,7 @@ describe('raffle entries and the draw', () => {
   it('opens under approved rules, takes entries until closing, confirms by click, draws once, and keeps entrants private', async () => {
     // Not public before entries open; not openable without the entrant rules.
     expect((await handleRaffleInfo(new Request(`https://zurichjs.com/api/raffle/info?r=${raffleId}`), pub())).status).toBe(404);
-    expect((await act({ action: 'open', closesAt: '2026-12-09T19:30:00Z' }, base)).status).toBe(409);
+    expect((await act({ action: 'open', closesAt: '2026-12-09T19:30:00Z' }, OFF)).status).toBe(409);
     expect((await act({ action: 'open', closesAt: '2026-11-30T19:30:00Z' })).status).toBe(400);
     expect((await act({ action: 'open', closesAt: '2026-12-10T19:30:00Z' })).status).toBe(400);
     const opened = (await (await act({ action: 'open', closesAt: '2026-12-09T19:30:00Z' })).json()) as Record<string, any>;
@@ -194,7 +198,7 @@ describe('raffle entries and the draw', () => {
 
     // The sponsor sees counts, never entrants.
     const mine = (await (
-      await handleRaffles(new Request('https://zurichjs.com/x'), { env, store: sponsors, raffles, fees, session: async () => ana, now: () => clock })
+      await handleRaffles(new Request('https://zurichjs.com/x'), { env, policy, store: sponsors, raffles, fees, session: async () => ana, now: () => clock })
     ).json()) as Record<string, any>;
     expect(mine.raffles[0]).toMatchObject({ entries: 3, winningCode: null });
     expect(JSON.stringify(mine)).not.toMatch(/kim@|lee@|max@/);

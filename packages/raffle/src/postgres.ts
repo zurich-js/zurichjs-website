@@ -2,8 +2,8 @@
  * The raffle store on Postgres. Each write is one statement: a data-modifying CTE changes the row
  * and appends the audit row. Stage and funding changes are compare-and-set.
  */
-import { GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
-import { RaffleNotFound, conflict, drawOrder, entriesHash, readyBlocker, type RaffleStore } from './store.ts';
+import { BOARD_ONLY_STAGES, GUARDED_STAGES, RaffleRuleError, checkFunding, checkStage } from './rules.ts';
+import { RaffleNotFound, conflict, drawOrder, entriesHash, readyBlocker, sameDraft, type RaffleStore } from './store.ts';
 import type { Actor, Consent, Draw, Entry, LedgerEntry, Raffle, RaffleEvent, Share, ShareField } from './types.ts';
 
 export interface Queryable {
@@ -31,6 +31,8 @@ const raffleOf = (r: Row): Raffle => ({
   quantity: Number(r.quantity),
   budgetMinor: Number(r.budget_minor),
   fulfilment: r.fulfilment as Raffle['fulfilment'],
+  requestId: (r.request_id as string | null) ?? null,
+  feeChoice: (r.fee_choice as Raffle['feeChoice']) ?? null,
   stage: r.stage as Raffle['stage'],
   funding: r.funding as Raffle['funding'],
   flags: (r.flags as Raffle['flags']) ?? [],
@@ -151,6 +153,10 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
     if (!r) throw new RaffleNotFound();
     return r;
   };
+  const byRequest = async (requestId: string) => {
+    const r = (await q('select * from raffles where request_id = $1', [requestId]))[0];
+    return r ? raffleOf(r) : null;
+  };
   /** No row matched: the raffle is gone, or it changed under us. */
   const missed = async (id: string) => ((await get(id)) ? conflict() : new RaffleNotFound());
 
@@ -234,8 +240,23 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
       );
       return raffleOf(rows[0]!);
     },
+    async createDraft(n, actor) {
+      const rows = await q(
+        `with s as (insert into raffles (sponsor_id, event_id, event_title, event_date, prize, quantity, budget_minor, fulfilment, stage, request_id, fee_choice)
+                    values ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10) on conflict (request_id) do nothing returning *),
+              e as (insert into raffle_events (raffle_id, type, actor_kind, actor_id, payload)
+                    select id, 'draft_saved', $11, $12, jsonb_build_object('eventId', event_id, 'fulfilment', fulfilment) from s)
+         select * from s`,
+        [n.sponsorId, n.eventId, n.eventTitle, n.eventDate, n.prize, n.quantity, n.budgetMinor, n.fulfilment, n.requestId, n.feeChoice, actor.kind, actor.id],
+      );
+      return rows[0] ? raffleOf(rows[0]) : sameDraft((await byRequest(n.requestId))!, n);
+    },
+    byRequest,
     get,
-    bySponsor: async (sid) => (UUID.test(sid) ? (await q('select * from raffles where sponsor_id = $1 order by created_at desc', [sid])).map(raffleOf) : []),
+    bySponsor: async (sid, { drafts = false } = {}) =>
+      UUID.test(sid)
+        ? (await q('select * from raffles where sponsor_id = $1 and not (stage = any($2)) order by created_at desc', [sid, drafts ? [] : BOARD_ONLY_STAGES])).map(raffleOf)
+        : [],
     byPaymentLink: async (pl) => {
       const r = (await q('select * from raffles where payment_link_id = $1', [pl]))[0];
       return r ? raffleOf(r) : null;
@@ -273,7 +294,17 @@ export function postgresRaffleStore(db: Queryable): RaffleStore {
     },
     async setFunding(id, { from, to, actor, payload = {} }) {
       checkFunding(from, to);
-      const out = await audited(`update raffles set funding = $3 where id = $1 and funding = $2 returning *`, [id, from, to], 'funding_changed', actor, { ...payload, from, to });
+      const out = await audited(
+        `update raffles set funding = $3 where id = $1 and funding = $2 and not (stage = any($4)) returning *`,
+        [id, from, to, BOARD_ONLY_STAGES],
+        'funding_changed',
+        actor,
+        {
+          ...payload,
+          from,
+          to,
+        },
+      );
       if (!out) throw await missed(id);
       return out;
     },

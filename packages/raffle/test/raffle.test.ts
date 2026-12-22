@@ -50,6 +50,30 @@ const proposal = (sponsorId: string): NewRaffle => ({
   fulfilment: 'zurichjs',
 });
 
+async function drafts(store: RaffleStore, sponsorId: string) {
+  const draft = { ...proposal(sponsorId), requestId: crypto.randomUUID(), feeChoice: 'absorb' as const };
+  const [a, b] = await Promise.all([store.createDraft(draft, board), store.createDraft({ ...draft, eventTitle: 'Renamed' }, board)]);
+  expect(a).toMatchObject({ stage: 'draft', requestId: draft.requestId, feeChoice: 'absorb', funding: 'unpaid', quoteId: null });
+  expect(b.id).toBe(a.id);
+  expect((await store.byRequest(draft.requestId))!.id).toBe(a.id);
+  await expect(store.createDraft({ ...draft, prize: 'Mouse' }, board)).rejects.toMatchObject({ code: 'conflict' });
+  expect((await store.events(a.id)).map((e) => e.type)).toEqual(['draft_saved']);
+  // Only the board's own list has it, and nothing but an offer or discarding it moves it.
+  expect((await store.bySponsor(sponsorId)).map((r) => r.id)).not.toContain(a.id);
+  expect((await store.bySponsor(sponsorId, { drafts: true })).map((r) => r.id)).toContain(a.id);
+  await expect(store.moveStage(a.id, { from: 'draft', to: 'cancelled', actor: sponsor })).rejects.toThrow(RaffleRuleError);
+  await expect(store.moveStage(a.id, { from: 'draft', to: 'proposed', actor: board })).rejects.toThrow(RaffleRuleError);
+  await expect(store.setFunding(a.id, { from: 'unpaid', to: 'paid', actor: stripe })).rejects.toMatchObject({ code: 'conflict' });
+  expect(await store.offer(a.id, { from: 'draft', amountMinor: 50_000, quoteId: null, termsVersion: 'raffle-1', actor: board })).toMatchObject({ stage: 'offered' });
+  expect((await store.bySponsor(sponsorId)).map((r) => r.id)).toContain(a.id);
+
+  const dropped = await store.createDraft({ ...draft, requestId: crypto.randomUUID() }, board);
+  await store.moveStage(dropped.id, { from: 'draft', to: 'discarded', actor: board });
+  expect((await store.bySponsor(sponsorId)).map((r) => r.id)).not.toContain(dropped.id);
+  await expect(store.offer(dropped.id, { from: 'discarded', amountMinor: 1, quoteId: null, termsVersion: 'raffle-1', actor: board })).rejects.toThrow(RaffleRuleError);
+  return dropped.id;
+}
+
 async function lifecycle(store: RaffleStore, sponsorId: string, contactId: string) {
   const r = await store.create(proposal(sponsorId), sponsor);
   expect(r).toMatchObject({ stage: 'proposed', funding: 'unpaid', flags: [] });
@@ -96,6 +120,7 @@ async function lifecycle(store: RaffleStore, sponsorId: string, contactId: strin
 describe('raffle store in memory', () => {
   it('keeps stage and funding apart, compare-and-set, with an audit row for each change', async () => {
     await lifecycle(memoryRaffleStore(), 's_1', 'c_1');
+    await drafts(memoryRaffleStore(), 's_1');
   });
 });
 
@@ -133,5 +158,9 @@ d('raffle store on Postgres', () => {
     expect(pgdb.fails(`update raffles set funding = 'paid' where id = '${kind.id}'`)).toMatch(/raffle_in_kind/);
     expect(pgdb.fails(`update raffles set flags = array['made_up'] where id = '${kind.id}'`)).toMatch(/check/);
     expect(await store.get('not-a-uuid')).toBeNull();
+    const dropped = await drafts(store, sponsorId);
+    expect(pgdb.fails(`update raffles set funding = 'in_kind' where id = '${dropped}'`)).toMatch(/raffle_draft/);
+    expect(pgdb.fails(`update raffles set stage = 'draft' where id = '${kind.id}'`)).toMatch(/raffle_draft/);
+    expect(pgdb.fails(`update raffles set stage = 'offered' where id = '${dropped}'`)).toMatch(/raffle_offer_terms/);
   });
 });

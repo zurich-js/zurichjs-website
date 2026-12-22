@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FeeGateClosed, chfMinor, feeGate, francsToMinor, grossUp, percentToPpm, ppmLabel, quoteFigures, type Tariff } from '../src/index.ts';
+import { FeeGateClosed, chfMinor, feeGate, francsToMinor, grossUp, ppmLabel, quoteFigures, type Tariff } from '../src/index.ts';
 
 const tariff: Tariff = { version: 't-1', method: 'card', currency: 'chf', ratePpm: 29_000, fixedMinor: 30, note: null, enteredBy: 'board', enteredAt: '2026-11-24T00:00:00Z' };
 
@@ -19,8 +19,8 @@ describe('fee quotes', () => {
 
   it('refuses pass-through until a tariff and an approved policy exist', () => {
     expect(() => quoteFigures(150_000, 'pass_through', feeGate(null, 'p-1'))).toThrow(FeeGateClosed);
-    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, ''))).toThrow(/surcharge policy/);
-    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, '   '))).toThrow(FeeGateClosed);
+    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, ''))).toThrow(/not approved/);
+    expect(() => quoteFigures(150_000, 'pass_through', feeGate(tariff, null))).toThrow(FeeGateClosed);
   });
 
   it('grosses up so the base is left after the fee, rounded up to the rappen', () => {
@@ -45,10 +45,6 @@ describe('fee quotes', () => {
   });
 
   it('reads and shows decimals without floats', () => {
-    expect(percentToPpm('2.9')).toBe(29_000);
-    expect(percentToPpm('1,5')).toBe(15_000);
-    expect(percentToPpm('3.25')).toBe(32_500);
-    expect(percentToPpm('abc')).toBeNull();
     expect(francsToMinor('0.30')).toBe(30);
     expect(francsToMinor('0.305')).toBeNull();
     expect(francsToMinor('1')).toBe(100);

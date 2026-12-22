@@ -5,7 +5,8 @@
  * with one tick when they change or end it. Fees and benefits come from packages/sponsorship and packages/content, the
  * same tables /partners and Stripe use.
  *
- * Approved by the owner on 18th November 2026, including the section on leads and attendee data.
+ * Approved by the owner on 18th November 2026, including the section on leads and attendee data. Adding
+ * meetups, moving to a recurring sponsorship and the processing fee: owner, 30th November 2026.
  * Any change needs the owner (AGENTS.md: legal wording) and a new AGREEMENT.version.
  */
 import PageOpening from '@zurichjs/design/components/PageOpening.astro';
@@ -45,15 +46,17 @@ const SECTIONS: [string, Para[]][] = [
   [
     'Term and payment',
     [
-      'A monthly, quarterly or yearly sponsorship starts with the first payment and renews automatically for the same period until it ends. A one-time sponsorship covers the meetups named in it and ends after the last of them.',
-      'Fees are in Swiss francs. Paid by card, Stripe charges the fee at the start of each period. A sponsorship paid by bank transfer to the association runs until the date we confirm in writing after each payment.',
+      'A monthly, quarterly or yearly sponsorship starts with the first payment and renews automatically for the same period until it ends. A one-time sponsorship covers the meetups named in it and ends after the last of them, unless you move it to a recurring sponsorship.',
+      'Fees are in Swiss francs. Paid by card, Stripe charges the fee at the start of each period. If our offer says that you cover the payment processing fee, it is added as its own line, and you see the total before you pay. A sponsorship paid by bank transfer to the association runs until the date we confirm in writing after each payment.',
       'If a card payment fails, we remind you and Stripe tries again. If it stays unpaid, the sponsorship ends and its benefits stop.',
     ],
   ],
   [
     'Changing the sponsorship',
     [
-      'You can change the tier or the billing period on your sponsorship page. A higher tier on the same billing period applies at once, and you pay only the difference for the rest of the current period. Any other change applies from your next renewal; nothing is refunded or charged twice.',
+      'You can change the tier or the billing period of a recurring sponsorship on your sponsorship page. A higher tier on the same billing period applies at once, and you pay only the difference for the rest of the current period. Any other change applies from your next renewal; nothing is refunded or charged twice.',
+      'You can add upcoming meetups to a running one-time sponsorship. You pay for them when you add them, at the one-time price of your tier. The sponsorship then ends after the last meetup you paid for.',
+      'You can move a running one-time sponsorship to a monthly, quarterly or yearly one. Nothing is charged when you agree to the move. The recurring sponsorship starts on the day after the last meetup you paid for, and the first full period is then charged to your card. If that day has already passed, it starts at once. Meetups you already paid for are not credited. If the last meetup moves to a later date, the start moves with it and we tell you by email. You can cancel the move until the day it starts.',
       'We may send you a change we agreed with you, for example a different tier or an end. It changes nothing until someone from your company confirms it on the sponsorship page.',
     ],
   ],

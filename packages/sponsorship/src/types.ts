@@ -79,6 +79,8 @@ export interface Sponsor {
   paymentLinkUrl: string | null;
   /** Queue acknowledgement clears only this version of the public meetup coverage. */
   meetupRebuildId: string | null;
+  /** The board set them up for raffle add-ons: they see them and can propose one. */
+  rafflesEnabled: boolean;
   /** Board-only notes. */
   notes: string | null;
   /** While `ending`: when it was agreed, and the day it ends (first day without it). */
@@ -110,7 +112,20 @@ export type NewSponsor = Pick<
 export type SponsorPatch = Partial<
   Pick<
     Sponsor,
-    'companyName' | 'legalName' | 'billingAddress' | 'vatId' | 'website' | 'tier' | 'cycle' | 'paymentMode' | 'startedAt' | 'paidUntil' | 'pricePerMeetup' | 'partnerId' | 'notes'
+    | 'companyName'
+    | 'legalName'
+    | 'billingAddress'
+    | 'vatId'
+    | 'website'
+    | 'tier'
+    | 'cycle'
+    | 'paymentMode'
+    | 'startedAt'
+    | 'paidUntil'
+    | 'pricePerMeetup'
+    | 'partnerId'
+    | 'notes'
+    | 'rafflesEnabled'
   >
 >;
 
@@ -137,6 +152,24 @@ export interface Contact {
 }
 
 export type NewContact = Pick<Contact, 'email' | 'name' | 'role'> & { addedBy?: ContactSource };
+
+/** A person a sponsor asked the board to add. At most one open request per sponsor and email. */
+export interface ContactRequest {
+  id: string;
+  sponsorId: string;
+  name: string;
+  email: string;
+  /** What the sponsor said they need it for. */
+  note: string | null;
+  /** The contact who asked; null once that contact is removed. */
+  requestedBy: string | null;
+  createdAt: string;
+  status: 'open' | 'added' | 'declined';
+  resolvedAt: string | null;
+  resolvedBy: ActorKind | null;
+}
+
+export type NewContactRequest = Pick<ContactRequest, 'name' | 'email' | 'note'> & { requestedBy: string };
 
 /** A meetup a sponsorship covers: the meetups of a one-time sponsorship, or those the board confirmed for a recurring one. */
 export interface SponsorMeetup {

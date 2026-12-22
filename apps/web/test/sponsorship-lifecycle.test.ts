@@ -5,6 +5,7 @@
  * (sponsor-faults.ts).
  */
 import { memoryStore as memoryMembers } from '@zurichjs/membership';
+import { memoryRaffleStore } from '@zurichjs/raffle';
 import { AGREEMENT, memoryFeeStore, memoryStore, type SponsorStore } from '@zurichjs/sponsorship';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handlePlan } from '../src/pages/api/sponsorship/plan.ts';
@@ -37,7 +38,18 @@ describe('sponsorship lifecycle', () => {
   let fs: ReturnType<typeof faulty>;
   let store: SponsorStore;
   let fees: ReturnType<typeof memoryFeeStore>;
-  const user = () => ({ env, store, fees, fetch: w.f, slack: w.slack, logos: w.logos, meetups: async () => MEETUPS, session: async () => grace, now: () => NOW });
+  const user = () => ({
+    env,
+    store,
+    fees,
+    raffles: memoryRaffleStore(),
+    fetch: w.f,
+    slack: w.slack,
+    logos: w.logos,
+    meetups: async () => MEETUPS,
+    session: async () => grace,
+    now: () => NOW,
+  });
   const hook = (req: Request) =>
     handleStripeWebhook(req, { env, sponsorStore: store, memberStore: memoryMembers({ now: () => NOW }), fetch: w.f, slack: w.slack, now: NOW.getTime(), log: () => {} });
   const lifecycle = () => lifecycleDeps(env, store, 'https://zurichjs.com', { fetch: w.f, slack: w.slack, now: () => NOW, log: () => {} });

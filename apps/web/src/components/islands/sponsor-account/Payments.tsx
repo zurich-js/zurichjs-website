@@ -1,13 +1,13 @@
-/** How they pay, the fee, the card and receipts, and the billing details. */
+/** How they pay, the fee, the card and invoices, and the billing details. */
 import type { ComponentChildren } from 'preact';
 import { Button } from '@zurichjs/design/islands/Button';
-import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
 import { longDate } from '../../../server/dates.ts';
 import type { SponsorView } from '../../../server/sponsor.ts';
+import { CardAndInvoices } from './CardAndInvoices.tsx';
 import { Fees } from './Fees.tsx';
 import { Group } from './layout.tsx';
-import { Actions, PortalButton, Rows, hint } from './shared.tsx';
+import { Actions, Rows } from './shared.tsx';
 import { SECTION, canAddCard, type AccountStatus } from './status.ts';
 import type { Ctx } from './types.ts';
 
@@ -47,23 +47,7 @@ export function Payments({
             </Button>
           </Actions>
         )}
-        {s.hasStripeCustomer && (
-          <div class="flex flex-col gap-3">
-            <Heading as="h3" size="card">
-              Card and receipts
-            </Heading>
-            {status.action?.kind === 'portal' ? (
-              <p class={hint}>Use the button at the top of this page. Your receipts are there too.</p>
-            ) : (
-              <>
-                <p class={hint}>Change your card or download receipts. This opens our payment provider Stripe.</p>
-                <Actions>
-                  <PortalButton ctx={ctx} />
-                </Actions>
-              </>
-            )}
-          </div>
-        )}
+        <CardAndInvoices ctx={ctx} s={s} status={status} />
       </div>
       {cardOpen && canAddCard(s) && (
         <div id="panel-card" class={cardClass('outline', 'lg')}>

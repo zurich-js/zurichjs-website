@@ -21,14 +21,14 @@ export const handleManage = (request: Request, deps: RaffleRouteDeps = {}) =>
   raffleRoute(
     request,
     deps,
-    async ({ raffles, sponsors, env, now }) => {
+    async ({ raffles, sponsors, policy, now }) => {
       if (rateLimited('raffle-manage', clientKey(request), 30, 10 * 60_000)) return fail(429, 'Too many tries. Wait a few minutes.');
       const body = (await readJsonObject(request)) ?? {};
       const token = typeof body.token === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(body.token) ? body.token : '';
       let entry = token ? await raffles.entryByToken(tokenHash(token)) : null;
       if (!entry) return fail(404, 'This link is not valid. Use the link in your latest raffle email.');
       const r = (await raffles.get(entry.raffleId))!;
-      const gate = sharingGate(env, r);
+      const gate = sharingGate(policy, r);
       if (body.action === 'confirm') entry = await raffles.verifyEntry(entry.id);
       else if (body.action === 'share') {
         if (!r.sharingVersion || !gate.open) return fail(409, 'This raffle does not share contacts with its sponsor.');

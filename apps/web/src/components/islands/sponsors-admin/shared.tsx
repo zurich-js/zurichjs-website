@@ -10,13 +10,14 @@ import { optionClass, optionInput, type TagTone } from '@zurichjs/design/recipes
 import { fee, partnerIdFor, samePartnerName, type Cycle, type SponsorEvent, type Status, type Tier } from '@zurichjs/sponsorship';
 import { longDate } from '../../../server/dates.ts';
 import type { PartnerView } from '../../../server/partner-admin.ts';
-import type { AdminSponsorView, agreementView, contactView, documentView, logoView } from '../../../server/sponsor.ts';
+import type { AdminSponsorView, agreementView, contactRequestView, contactView, documentView, logoView } from '../../../server/sponsor.ts';
 import type { Attention } from '../../../server/sponsor-admin.ts';
 import { api } from '../admin-api.ts';
 import { ChoiceGroup, TextButton } from '../forms/shared.tsx';
 
 export type { Attention };
 export type Contact = ReturnType<typeof contactView>;
+export type ContactRequest = ReturnType<typeof contactRequestView>;
 export type Agreement = ReturnType<typeof agreementView>;
 export type Logo = ReturnType<typeof logoView>;
 export type Contract = ReturnType<typeof documentView>;
@@ -27,6 +28,8 @@ export interface Detail {
   sponsor: AdminSponsorView;
   attention: Attention[];
   contacts: Contact[];
+  /** People the sponsor asked for, open ones only. */
+  contactRequests?: ContactRequest[];
   agreements: Agreement[];
   logos: Logo[];
   contracts: Contract[];
@@ -68,6 +71,7 @@ const ATTENTION_TONE: Record<Attention, TagTone> = {
   manual_due_soon: 'black',
   invite_waiting: 'black',
   checkout_abandoned: 'black',
+  person_requested: 'black',
   no_partner: 'black',
   new_logo: 'black',
 };

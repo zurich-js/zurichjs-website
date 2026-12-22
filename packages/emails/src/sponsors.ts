@@ -66,9 +66,20 @@ export interface SponsorInviteProps extends SponsorProps {
   contractOnFile?: boolean;
   /** The sponsorship already runs: this only gives the contact access to its page. */
   access?: boolean;
+  /** The company asked us to add this person, who gave us no data themselves. */
+  requested?: { privacyUrl: string };
 }
 
 function sponsorInvite(p: SponsorInviteProps): EmailContent {
+  const content = invitation(p);
+  if (!p.requested) return content;
+  return {
+    ...content,
+    blocks: [{ kind: 'p', text: `${p.companyName} asked us to give you access.` }, ...content.blocks, { kind: 'url', text: 'How we use your data:', url: p.requested.privacyUrl }],
+  };
+}
+
+function invitation(p: SponsorInviteProps): EmailContent {
   if (p.access)
     return {
       subject: `You can now manage ${p.companyName}’s ZurichJS sponsorship`,
@@ -78,7 +89,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         { kind: 'p', text: `You have access to ${p.companyName}’s ZurichJS sponsorship page.` },
         ...say(p.message),
         plan(p, []),
-        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and add colleagues.' },
+        { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and ask us to add a colleague.' },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
     };
@@ -94,7 +105,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
         ...benefits(p.tierName, p.benefits),
         {
           kind: 'p',
-          text: 'Sign in with this email address to check your billing details, upload your logo and add colleagues. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
+          text: 'Sign in with this email address to check your billing details, upload your logo and ask us to add a colleague. When your paid period ends you can keep paying us by bank transfer, or add a card there; nothing is charged before then.',
         },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
@@ -115,7 +126,7 @@ function sponsorInvite(p: SponsorInviteProps): EmailContent {
           : 'Sign in with this email address to check it, sign the sponsorship agreement, add your billing details and logo, and pay by card.',
       },
       { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
-      { kind: 'small', text: 'Nothing is charged until you pay on that page. Colleagues can be added there too.' },
+      { kind: 'small', text: 'Nothing is charged until you pay on that page. You can ask us to add a colleague there too.' },
     ],
   };
 }
@@ -175,8 +186,8 @@ function sponsorWelcome(p: SponsorWelcomeProps): EmailContent {
       {
         kind: 'small',
         text: recurring
-          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and add colleagues.'
-          : 'On your sponsorship page you can see your receipt, update your logo and add colleagues.',
+          ? 'On your sponsorship page you can change your tier or how often you pay, update your card, see receipts and ask us to add a colleague.'
+          : 'On your sponsorship page you can see your receipt, update your logo and ask us to add a colleague.',
       },
     ],
   };
@@ -395,6 +406,58 @@ function sponsorPaymentRecorded(p: SponsorPaymentRecordedProps): EmailContent {
   };
 }
 
+export interface SponsorRaffleOfferProps extends SponsorProps {
+  prize: string;
+  quantity: number;
+  /** "ZurichJS Meetup December" */
+  meetupTitle: string;
+  /** "9th December 2026" */
+  meetupDate: string;
+  /** The frozen quote, as amounts; null when the sponsor sends the prize. */
+  payment: { amount: string; processingFee: string | null; total: string } | null;
+  /** The raffle terms the offer was made under. */
+  termsVersion: string;
+  termsUrl: string;
+  /** The offer on the sponsorship page. */
+  offerUrl: string;
+}
+
+function sponsorRaffleOffer(p: SponsorRaffleOfferProps): EmailContent {
+  const { payment } = p;
+  const prize = p.quantity > 1 ? `${p.quantity} × ${p.prize}` : p.prize;
+  return {
+    subject: `Raffle offer for ${p.companyName}: ${prize} at ${p.meetupTitle}`,
+    preheader: payment ? `The total is ${payment.total}. Nothing is charged until you accept and pay.` : 'You send the prize, so there is no payment.',
+    heading: `Hi ${firstName(p.contactName)}`,
+    blocks: [
+      { kind: 'p', text: `This is our offer for a raffle at ${p.meetupTitle} on ${p.meetupDate}, supported by ${p.companyName}. ZurichJS runs the raffle.` },
+      {
+        kind: 'summary',
+        rows: [
+          ['Prize', p.prize],
+          ['How many', String(p.quantity)],
+          ['Who provides the prize', payment ? 'ZurichJS buys it with your payment' : 'You send it to us'],
+          ...((payment?.processingFee
+            ? [
+                ['Amount', payment.amount],
+                ['Payment processing fee', payment.processingFee],
+              ]
+            : []) as [string, string][]),
+          ...((payment ? [['Total', payment.total]] : []) as [string, string][]),
+        ],
+      },
+      {
+        kind: 'p',
+        text: !payment
+          ? 'You send the prize, so there is no payment. The offer counts once you accept it on your sponsorship page.'
+          : `${payment.processingFee ? 'The payment processing fee is passed on to you, as its own line on your receipt.' : 'ZurichJS covers the payment fee.'} Nothing is charged until you accept the offer and pay on your sponsorship page.`,
+      },
+      { kind: 'button', label: 'See the offer', url: p.offerUrl },
+      { kind: 'url', text: `The raffle terms of this offer (version ${p.termsVersion}):`, url: p.termsUrl },
+    ],
+  };
+}
+
 export const SPONSOR_TEMPLATES = {
   'sponsor-invite': sponsorInvite,
   'sponsor-agreement': sponsorAgreement,
@@ -406,4 +469,5 @@ export const SPONSOR_TEMPLATES = {
   'sponsor-resumed': sponsorResumed,
   'sponsor-ended': sponsorEnded,
   'sponsor-payment-recorded': sponsorPaymentRecorded,
+  'sponsor-raffle-offer': sponsorRaffleOffer,
 } satisfies Record<string, (p: never) => EmailContent>;

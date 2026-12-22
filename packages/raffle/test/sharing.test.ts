@@ -7,13 +7,24 @@ import { RaffleRuleError, memoryRaffleStore, postgresRaffleStore, type RaffleSto
 
 const board = { kind: 'board', id: 'admin' } as const;
 const sponsorActor = { kind: 'sponsor', id: 'u-ana' } as const;
-const T0 = new Date('2026-12-01T10:00:00Z');
+/** The database checks expiry against its own clock, so the dates follow the real one. */
+const T0 = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+const MEETUP = new Date(T0.getTime() + 8 * 86_400_000);
 const hex = (n: number) => n.toString(16).padStart(64, '0');
 const at = (min: number) => new Date(T0.getTime() + min * 60_000);
 
 async function openRaffle(store: RaffleStore, sponsorId: string, contactId: string, sharing: boolean) {
   const r = await store.create(
-    { sponsorId, eventId: 'event-dec', eventTitle: 'December', eventDate: '2026-12-09', prize: 'Keyboard', quantity: 1, budgetMinor: 50_000, fulfilment: 'zurichjs' },
+    {
+      sponsorId,
+      eventId: 'event-dec',
+      eventTitle: 'December',
+      eventDate: MEETUP.toISOString().slice(0, 10),
+      prize: 'Keyboard',
+      quantity: 1,
+      budgetMinor: 50_000,
+      fulfilment: 'zurichjs',
+    },
     sponsorActor,
   );
   await store.offer(r.id, { from: 'proposed', amountMinor: 50_000, quoteId: null, termsVersion: 't-1', actor: board });
@@ -23,7 +34,7 @@ async function openRaffle(store: RaffleStore, sponsorId: string, contactId: stri
   return store.openEntries(r.id, {
     rulesVersion: 'rules-1',
     rulesUrl: 'https://zurichjs.com/raffle-rules',
-    closesAt: '2026-12-09T19:30:00.000Z',
+    closesAt: MEETUP.toISOString(),
     actor: board,
     sharing: sharing
       ? { purpose: 'send you an invitation to their JavaScript workshop', privacyUrl: 'https://acme.example/privacy', version: 'share-1', noticeUrl: 'https://example.test/policy' }

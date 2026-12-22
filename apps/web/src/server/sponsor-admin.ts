@@ -45,6 +45,7 @@ import { CHECK_DAY, PAID_BEFORE_START, PAID_OVER, STARTS_LATER, isRealDay, parse
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
+import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
 import { closeCheckout } from './sponsor-stripe.ts';
 import { StripeUnavailable } from './stripe.ts';
 import type { RaffleStore } from '@zurichjs/raffle';
@@ -62,12 +63,15 @@ export interface SponsorAdminDeps {
   fees?: FeeStore;
   /** Raffle add-ons (raffle.ts); the database by default. */
   raffles?: RaffleStore;
+  /** Approved raffle and fee policies (sponsor-policy.ts). */
+  policy?: SponsorPolicy;
 }
 
 export interface SponsorAdminCtx {
   env: Env;
   store: SponsorStore;
   origin: string;
+  policy: SponsorPolicy;
   lifecycle: LifecycleDeps;
 }
 
@@ -82,11 +86,13 @@ export async function sponsorAdminRoute(request: Request, deps: SponsorAdminDeps
     const store = deps.store ?? sponsorStore(env);
     const origin = siteOrigin(env);
     const now = deps.now === undefined ? undefined : () => new Date(deps.now!);
+    const policy = deps.policy ?? SPONSOR_POLICY;
     return await fn({
       env,
       store,
       origin,
-      lifecycle: lifecycleDeps(env, store, origin, { fetch: deadline(REQUEST_BUDGET_MS).fetch(deps.fetch), slack: deps.slack, log: deps.log, fees: deps.fees, now }),
+      policy,
+      lifecycle: lifecycleDeps(env, store, origin, { fetch: deadline(REQUEST_BUDGET_MS).fetch(deps.fetch), slack: deps.slack, log: deps.log, fees: deps.fees, now, policy }),
     });
   } catch (cause) {
     const known = knownFailure(cause);
@@ -192,20 +198,21 @@ export async function resolveMeetups(eventIds: string[], meetups: () => Promise<
  * Emails the invitation (not started), the "now online" note (imported, paid by bank transfer) or,
  * for a sponsorship that already runs, access to its page. `requestId` marks a resend the board
  * asked for: each click is its own email (a double click is still one), where the automatic
- * invitation is one per plan and day.
+ * invitation is one per plan and day. `requested`: the sponsor asked for this person, and the email says so.
  */
 export async function sendInvitation(
   s: Sponsor,
   contacts: Contact[],
   message: string | null,
   deps: LifecycleDeps,
-  opts: { meetups?: SponsorMeetup[]; requestId?: string } = {},
+  opts: { meetups?: SponsorMeetup[]; requestId?: string; requested?: boolean } = {},
 ): Promise<number> {
   const day = zurichDay(deps.now?.() ?? new Date());
   const existing = s.source === 'imported' && s.paymentMode === 'manual' && s.paidUntil && s.cycle !== 'once' ? longDate(lastDay(s.paidUntil)) : null;
   const access = isRunning(s.status) && !existing;
   const contractOnFile = (await deps.store.documents(s.id)).length > 0;
-  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile, access }), {
+  const requested = opts.requested ? { privacyUrl: new URL('/policies/privacy-policy#sponsor-contacts', deps.origin).toString() } : undefined;
+  return emailSponsor(s, 'sponsor-invite', (base) => ({ ...base, message, existingPaidThrough: existing, contractOnFile, access, requested }), {
     ...deps,
     contacts,
     meetups: opts.meetups,
@@ -337,7 +344,16 @@ export async function changeInvitedPlan(s: Sponsor, plan: { tier: Sponsor['tier'
 
 /* ------------------------------------------------------------------ what needs someone */
 
-export type Attention = 'payment_overdue' | 'manual_overdue' | 'manual_due_soon' | 'invite_waiting' | 'checkout_abandoned' | 'no_partner' | 'new_logo' | 'meetup_passed_unpaid';
+export type Attention =
+  | 'payment_overdue'
+  | 'manual_overdue'
+  | 'manual_due_soon'
+  | 'invite_waiting'
+  | 'checkout_abandoned'
+  | 'person_requested'
+  | 'no_partner'
+  | 'new_logo'
+  | 'meetup_passed_unpaid';
 
 export const ATTENTION_LABEL: Record<Attention, string> = {
   payment_overdue: 'Payment overdue',
@@ -345,6 +361,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
   manual_due_soon: 'Bank transfer due soon',
   invite_waiting: 'Invitation not answered',
   checkout_abandoned: 'Started online, not paid',
+  person_requested: 'A person was requested',
   no_partner: 'No logo on the site',
   new_logo: 'New logo to check',
   meetup_passed_unpaid: 'Meetup passed, unpaid',
@@ -353,7 +370,7 @@ export const ATTENTION_LABEL: Record<Attention, string> = {
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
 
 /** What a sponsorship needs from the board today, most urgent first. */
-export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'latestLogo'>, today: string): Attention[] {
+export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'latestLogo' | 'openRequests'>, today: string): Attention[] {
   const out: Attention[] = [];
   if (s.status === 'past_due') out.push('payment_overdue');
   const manual = s.paymentMode === 'manual' && !s.stripeSubscriptionId && s.cycle !== 'once';
@@ -367,6 +384,8 @@ export function attention(s: Sponsor, facts: Pick<SponsorSummary, 'meetups' | 'l
     // A company that started on its own was never invited: there is no invitation to send again.
     if (days(s.createdAt.slice(0, 10), today) >= 7) out.push(s.source === 'self_serve' ? 'checkout_abandoned' : 'invite_waiting');
   }
+  // Nobody can be added to an ended sponsorship.
+  if (s.status !== 'ended' && facts.openRequests) out.push('person_requested');
   // Running without a partner record: the site lists them by name only, without a logo.
   if (isRunning(s.status) && !s.partnerId) out.push('no_partner');
   // A logo goes on the site only while the sponsorship runs.

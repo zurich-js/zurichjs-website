@@ -30,6 +30,7 @@ const sponsor = (over: Record<string, unknown> = {}) => ({
   cycleLabel: 'Yearly',
   feeLabel: feeLabel('friend', 'yearly'),
   pricePerMeetup: null,
+  netPerMeetup: null,
   meetups: [],
   paymentMode: 'card',
   paymentLabel: 'By card',

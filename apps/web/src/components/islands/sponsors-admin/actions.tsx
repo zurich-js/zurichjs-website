@@ -12,12 +12,12 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { Checkbox, ChipGroup, FileField, TextArea, TextField } from '@zurichjs/design/islands/Field';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
-import { RECURRING, TIERS, bundleLabel, type FeeChoice, changeTiming, chf, cycleInfo, fee, feeLabel, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
+import { RECURRING, TIERS, bundleLabel, type FeeChoice, cannotCoverFee, changeTiming, chf, cycleInfo, fee, feeLabel, tierInfo, type Cycle, type Tier } from '@zurichjs/sponsorship';
 import { lastDay, longDate } from '../../../server/dates.ts';
 import type { AdminSponsorView } from '../../../server/sponsor.ts';
 import { api, post } from '../admin-api.ts';
 import { SubmitButton, optional } from '../forms/shared.tsx';
-import { FeeChoiceField, OfferPreview, useFeeGate, usePreview, type QuoteView } from './fees.tsx';
+import { FeeChoiceField, FeePayerField, OfferPreview, priceBody, priceOf, useFeeGate, usePreview, type FeePayer, type QuoteView } from './fees.tsx';
 import { BASE, DATE, MeetupPicker, Notice, addMonths, dayAfter, francs, inputChecked, inputValue, listPrice, today, useMeetups, type FieldError } from './shared.tsx';
 
 export type ActionKey = 'suggest' | 'plan' | 'bundle' | 'contract' | 'link' | 'payment' | 'end';
@@ -253,12 +253,17 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
   const paid = s.status !== 'pending';
   const { meetups, error: loadError } = useMeetups(true, onSignedOut);
   const [ids, setIds] = useState<string[]>(s.meetups.map((m) => m.eventId));
-  const [priceText, setPriceText] = useState(s.pricePerMeetup === null ? '' : String(s.pricePerMeetup));
+  const agreed = s.netPerMeetup ?? s.pricePerMeetup;
+  const [amountText, setAmountText] = useState(agreed === null ? '' : String(agreed));
+  const [payer, setPayer] = useState<FeePayer>((s.netPerMeetup ?? null) === null ? 'absorb' : 'sponsor');
+  const [asked, setAsked] = useState(0);
+  const gate = useFeeGate(onSignedOut, asked);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FieldError>(null);
   const err = (field: string) => (error?.field === field ? error.message : undefined);
-  const price = francs(priceText);
-  const priceOk = price === null || (Number.isInteger(price) && price >= 1);
+  const amount = francs(amountText);
+  const cannot = cannotCoverFee(s);
+  const priced = priceOf({ gate, payer: cannot ? 'absorb' : payer, tier: s.tier, amount, meetups: ids.length });
   const current = s.meetups.map((m) => ({ id: m.eventId, title: m.title, date: m.date }));
 
   return (
@@ -267,7 +272,7 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
       intro={
         paid
           ? `It is paid: the meetups can move (for example when one is cancelled), but not the price or how many. Keep ${s.meetups.length === 1 ? 'one meetup' : `${s.meetups.length} meetups`}.`
-          : 'Choose the meetups this sponsorship covers and, for a bundle, the price per meetup. An open checkout or payment link is switched off, so create a new link afterwards.'
+          : 'Choose the meetups this sponsorship covers and the amount per meetup. An open checkout or payment link is switched off, so create a new link afterwards.'
       }
     >
       <form
@@ -278,30 +283,59 @@ function Bundle({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
           if (busy) return;
           if (!ids.length) return setError({ field: 'eventIds', message: 'Choose at least one meetup.' });
           if (paid && ids.length !== s.meetups.length) return setError({ field: 'eventIds', message: `Keep ${s.meetups.length} meetups: only which ones can change.` });
-          if (!paid && !priceOk) return setError({ field: 'pricePerMeetup', message: 'Give the price per meetup in whole francs, or leave it empty for the list price.' });
+          if (!paid && 'error' in priced) return setError({ field: 'pricePerMeetup', message: priced.error });
           setBusy(true);
           setError(null);
-          const { status, body } = await post(`${BASE}/${id}/bundle`, paid ? { eventIds: ids } : { eventIds: ids, pricePerMeetup: price });
+          const { status, body } = await post<{ sponsor?: AdminSponsorView }>(`${BASE}/${id}/bundle`, {
+            eventIds: ids,
+            ...(paid || 'error' in priced ? {} : priceBody(priced.price, amount)),
+          });
           setBusy(false);
           if (status === 401) return onSignedOut();
-          if (status !== 200) return setError({ field: body.field, message: body.error ?? 'Could not save the meetups.' });
-          onDone({ text: paid ? 'Meetups moved.' : `Saved: ${bundleLabel(s.tier, ids.length, price)}.` });
+          if (status !== 200) {
+            // The fee settings may have changed: read them again, so the price shown is the one that can be saved.
+            setAsked((n) => n + 1);
+            return setError({ field: body.field, message: body.error ?? 'Could not save the meetups.' });
+          }
+          // What was saved, not what was typed: an older server saves the price without the fee.
+          onDone({ text: paid ? 'Meetups moved.' : body.sponsor ? `Saved: ${body.sponsor.feeLabel}.` : 'Saved.' });
         }}
       >
         <MeetupPicker meetups={meetups} loadError={loadError} extra={current} value={ids} onChange={setIds} error={err('eventIds')} />
         {!paid && (
-          <TextField
-            label={optional('Price per meetup (CHF)')}
-            hint={priceOk ? `${bundleLabel(s.tier, ids.length, price)}. Empty is the list price, ${chf(fee(s.tier, 'once'))}.` : undefined}
-            name="pricePerMeetup"
-            inputMode="numeric"
-            placeholder={listPrice(s.tier)}
-            value={priceText}
-            invalid={!!err('pricePerMeetup')}
-            error={err('pricePerMeetup')}
-            onInput={(e) => setPriceText(inputValue(e))}
-            class="max-w-xs"
-          />
+          <>
+            <TextField
+              label={optional('Amount per meetup (CHF)')}
+              hint={`${'price' in priced && priced.price.netPerMeetup === null ? `${bundleLabel(s.tier, ids.length, amount)}. ` : ''}Empty is the list price, ${chf(fee(s.tier, 'once'))}.`}
+              name="pricePerMeetup"
+              inputMode="numeric"
+              placeholder={listPrice(s.tier)}
+              value={amountText}
+              invalid={!!err('pricePerMeetup')}
+              error={err('pricePerMeetup')}
+              onInput={(e) => {
+                setAmountText(inputValue(e));
+                setError(null);
+              }}
+              class="max-w-xs"
+            />
+            <FeePayerField
+              gate={gate}
+              payer={payer}
+              tier={s.tier}
+              amount={amount}
+              meetups={ids.length}
+              cannot={cannot}
+              onChange={(v) => {
+                setPayer(v);
+                setError(null);
+              }}
+              onRetry={() => {
+                setAsked((n) => n + 1);
+                setError(null);
+              }}
+            />
+          </>
         )}
         {error && !['eventIds', 'pricePerMeetup'].includes(error.field ?? '') && <Notice kind="error">{error.message}</Notice>}
         <Buttons busy={busy} label="Save meetups" busyLabel="Saving…" onCancel={onCancel} />
@@ -377,11 +411,12 @@ function PaymentLink({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
   const [feeChoice, setFeeChoice] = useState<FeeChoice>('absorb');
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const gate = useFeeGate(onSignedOut);
+  const inPrice = (s.netPerMeetup ?? null) !== null;
   const { preview, error: previewError } = usePreview(id, feeChoice, onSignedOut);
   return (
     <Panel
       title={s.paymentLinkUrl ? 'New payment link' : 'Create payment link'}
-      intro={`A Stripe link for one card payment of ${bundleLabel(s.tier, s.meetups.length, s.pricePerMeetup)}, usable once. Send it however you like; paying it starts the sponsorship.${s.paymentLinkUrl ? ' A new link switches the current one off.' : ''}`}
+      intro={`A Stripe link for one card payment of ${bundleLabel(s.tier, s.meetups.length, s.pricePerMeetup, s.netPerMeetup)}, usable once. Send it however you like; paying it starts the sponsorship.${s.paymentLinkUrl ? ' A new link switches the current one off.' : ''}`}
     >
       <form
         class="flex flex-col gap-5"
@@ -403,14 +438,18 @@ function PaymentLink({ id, sponsor: s, onDone, onCancel, onSignedOut }: Props) {
           });
         }}
       >
-        <FeeChoiceField
-          gate={gate}
-          value={feeChoice}
-          onChange={(choice) => {
-            setFeeChoice(choice);
-            setRequestId(crypto.randomUUID());
-          }}
-        />
+        {inPrice ? (
+          <p class="m-0 text-compact text-ink-2">The price covers Stripe’s fee, so it is not added again. Stripe’s payment page and receipt show the total as one line.</p>
+        ) : (
+          <FeeChoiceField
+            gate={gate}
+            value={feeChoice}
+            onChange={(choice) => {
+              setFeeChoice(choice);
+              setRequestId(crypto.randomUUID());
+            }}
+          />
+        )}
         <OfferPreview preview={preview} error={previewError} />
         {error && <Notice kind="error">{error}</Notice>}
         <Buttons busy={busy} label={s.paymentLinkUrl ? 'Create a new link' : 'Create the link'} busyLabel="Creating…" onCancel={onCancel} />

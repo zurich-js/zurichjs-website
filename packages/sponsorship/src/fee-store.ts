@@ -11,7 +11,9 @@
  * quote; anything else is kept for the board's review and never pays a quote by itself.
  */
 import type { Tier, RecurringCycle } from './types.ts';
+import { FeeTwice } from './fee-in-price.ts';
 import type { QuoteFigures, Tariff } from './fees.ts';
+import type { Sponsor } from './types.ts';
 import type { Queryable } from './postgres.ts';
 
 export type QuoteSubject = 'sponsorship' | 'raffle';
@@ -203,7 +205,9 @@ export function paymentVerdict(q: Quote | null, p: NewPayment): { outcome: Payme
   return { outcome: 'matched', reason: null };
 }
 
-export function memoryFeeStore(opts: { now?: () => Date } = {}): FeeStore {
+export function memoryFeeStore(
+  opts: { now?: () => Date; /** The sponsors of the same memory, for the rule both keep (FeeTwice). */ sponsors?: () => { all(): Sponsor[] } } = {},
+): FeeStore & { passesFeeOn(sponsorId: string): boolean } {
   const now = () => (opts.now ?? (() => new Date()))().toISOString();
   const tariffs: Tariff[] = [];
   const quotes: Quote[] = [];
@@ -217,6 +221,7 @@ export function memoryFeeStore(opts: { now?: () => Date } = {}): FeeStore {
     if (q.linkState === 'live' || q.linkState === 'creating') q.linkState = 'closing';
   };
   return {
+    passesFeeOn: (sponsorId) => quotes.some((q) => q.sponsorId === sponsorId && q.subject === 'sponsorship' && q.status === 'open' && q.feeChoice === 'pass_through'),
     tariffs: async () => [...tariffs].reverse().map((t) => ({ ...t })),
     latestTariff: async () => (tariffs.length ? { ...tariffs.at(-1)! } : null),
     async addTariff(t) {
@@ -243,6 +248,15 @@ export function memoryFeeStore(opts: { now?: () => Date } = {}): FeeStore {
         return { quote: { ...open }, superseded: null, reused: true };
       if (open?.linkState === 'creating') throw new Error('Payment link creation is in progress. Retry the same offer first.');
       if (open?.applyingBy) throw new QuoteBusy();
+      if (
+        input.subject === 'sponsorship' &&
+        input.feeChoice === 'pass_through' &&
+        opts
+          .sponsors?.()
+          .all()
+          .some((s) => s.id === input.sponsorId && s.netPerMeetup !== null)
+      )
+        throw new FeeTwice('offer');
       if (open) retire(open, 'superseded');
       const quote: Quote = {
         ...input,
@@ -482,6 +496,7 @@ export function postgresFeeStore(db: Pick<Queryable, 'query'>): FeeStore {
       const statement = n.planChange ? 'select * from freeze_plan_quote($1::jsonb, $2)' : 'select * from freeze_payment_quote($1::jsonb, $2)';
       const result = (await one(statement, [JSON.stringify({ ...n, requestId: o.requestId, invitation: o.invitation }), o.reuse === true]).catch((cause: unknown) => {
         if (cause instanceof Error && 'code' in cause && cause.code === 'P0001' && cause.message === BUSY_IN_DATABASE) throw new QuoteBusy();
+        if (cause instanceof Error && 'constraint' in cause && cause.constraint === 'quote_fee_in_price') throw new FeeTwice('offer');
         throw cause;
       }))!;
       return {

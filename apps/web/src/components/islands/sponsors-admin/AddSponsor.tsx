@@ -20,6 +20,7 @@ import type { PartnerView } from '../../../server/partner-admin.ts';
 import { ADD_AGAIN, isUnknown, post } from '../admin-api.ts';
 import { clearDraft, forget, same, useDraft } from '../admin-drafts.ts';
 import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
+import { FeePayerField, priceBody, priceOf, useFeeGate, type FeePayer } from './fees.tsx';
 import {
   BASE,
   MeetupPicker,
@@ -67,6 +68,7 @@ const EMPTY = {
   cycle: '' as Cycle | '',
   eventIds: [] as string[],
   pricePerMeetup: '',
+  feePayer: 'absorb' as FeePayer,
   partnerId: '',
   /** The partner a second sponsorship is meant for. */
   another: '',
@@ -113,10 +115,12 @@ export function AddSponsor({
   const once = f.cycle === 'once';
   const { meetups, error: meetupsError } = useMeetups(once, onSignedOut);
   const { partners, open, retry } = usePartners(true, onSignedOut);
+  const [asked, setAsked] = useState(0);
+  const gate = useFeeGate(onSignedOut, asked);
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
-    const field = k === 'paidThrough' ? 'paidUntil' : k;
+    const field = k === 'paidThrough' ? 'paidUntil' : k === 'feePayer' ? 'pricePerMeetup' : k;
     setErrors(({ [field]: _gone, ...rest }) => rest);
     if (k === 'contactEmail') setTaken(undefined);
   };
@@ -178,8 +182,11 @@ export function AddSponsor({
   /* ---------------------------------------------------------------- what cannot be right */
 
   const price = francs(f.pricePerMeetup);
-  const priceOk = price === null || (Number.isInteger(price) && price >= 1 && price <= 100_000);
   const covered = once ? (meetups ?? []).filter((m) => f.eventIds.includes(m.id)) : [];
+  // A bank transfer has no card fee. Without a tier the amount alone is checked.
+  const priced = priceOf({ gate, payer: imported || !f.tier ? 'absorb' : f.feePayer, tier: f.tier || 'supporter', amount: price, meetups: covered.length });
+  const priceError = once && 'error' in priced ? priced : null;
+  const agreed = once && 'price' in priced ? priced.price : null;
   const lastMeetup = covered
     .map((m) => m.date)
     .sort()
@@ -189,7 +196,7 @@ export function AddSponsor({
   const over = imported && !!lastPaid && lastPaid < today() && !same(f, unsure) && PAID_OVER;
   // As they are typed; a half-typed date says nothing until the form is sent.
   const live: Record<string, string | false | undefined> = {
-    pricePerMeetup: once && !priceOk && 'Use a whole number, from 1 to 100’000.',
+    pricePerMeetup: !priceError?.wait && priceError?.error,
     eventIds: once && over,
     paidUntil: !once && ((imported && isRealDay(f.startedAt) && isRealDay(f.paidThrough) && f.paidThrough < f.startedAt && PAID_BEFORE_START) || over),
     startedAt: imported && isRealDay(f.startedAt) && f.startedAt > today() && STARTS_LATER,
@@ -209,6 +216,7 @@ export function AddSponsor({
     ...(f.tier ? {} : { tier: 'Choose a tier.' }),
     ...(f.cycle ? {} : { cycle: 'Choose how often they pay.' }),
     ...(once && !covered.length ? { eventIds: 'Choose at least one meetup.' } : {}),
+    ...(priceError?.wait ? { pricePerMeetup: priceError.error } : {}),
     ...(imported && !isRealDay(f.startedAt) ? { startedAt: f.startedAt ? CHECK_DAY : 'Add the day it started.' } : {}),
     ...(imported && !once && !isRealDay(f.paidThrough) ? { paidUntil: f.paidThrough ? CHECK_DAY : 'Add the last day they paid for.' } : {}),
   });
@@ -233,7 +241,7 @@ export function AddSponsor({
     const open = FIELDS.filter((k) => k in needs).map((k) => LABEL[k]);
     if (open.length || !f.tier || !f.cycle) return `Still needed: ${open.join(', ')}.`;
     const tier = tierInfo(f.tier).name;
-    const pays = once ? bundleLabel(f.tier, covered.length, price) : feeLabel(f.tier, f.cycle);
+    const pays = once ? bundleLabel(f.tier, covered.length, agreed?.pricePerMeetup ?? price, agreed?.netPerMeetup) : feeLabel(f.tier, f.cycle);
     const site =
       partner.kind === 'use'
         ? partner.partner.delisted
@@ -284,7 +292,7 @@ export function AddSponsor({
         tier: f.tier,
         cycle: f.cycle,
         eventIds: once ? covered.map((m) => m.id) : undefined,
-        pricePerMeetup: once ? price : undefined,
+        ...(agreed?.netPerMeetup ? priceBody(agreed, price) : { pricePerMeetup: once ? price : undefined }),
         startedAt: imported ? f.startedAt : undefined,
         paidUntil: imported && !once ? dayAfter(f.paidThrough) : undefined,
         message: f.sendEmail && f.message ? f.message : undefined,
@@ -302,12 +310,16 @@ export function AddSponsor({
       if (status === 200 && body.sponsor) {
         const sent = f.sendEmail ? (body.emailed ? ` ${contact} was emailed.` : ' The email was not sent. Send it again from Contacts.') : ' Nobody was emailed.';
         clearDraft(draft);
-        return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${sent}`);
+        // What was saved, not what was typed: an older server saves the price without the fee.
+        const at = agreed?.netPerMeetup ? ` ${body.sponsor.feeLabel}.` : '';
+        return onAdded(body.sponsor.id, `${body.sponsor.companyName} ${imported ? 'added' : 'invited'}.${at}${sent}`);
       }
       if (body.field === 'contactEmail') setTaken(body.sponsorId);
       if (body.field && FIELDS.includes(body.field)) {
         // Someone may have added this partner, or a sponsorship of theirs, meanwhile: look again, so it is found.
         if (body.field === 'partnerId') retry();
+        // The fee settings may have changed: read them again, so the price shown is the one that can be saved.
+        if (body.field === 'pricePerMeetup') setAsked((n) => n + 1);
         return refuse({ [body.field]: body.error ?? 'Check this.' });
       }
       // The same contact is never added twice: a second try finds what the first one saved.
@@ -451,7 +463,7 @@ export function AddSponsor({
                   hint={imported && 'Only meetups still to come. If theirs are over, add them as a past sponsor below.'}
                 />
                 <TextField
-                  label={optional('Price per meetup (CHF)')}
+                  label={optional(imported ? 'Price per meetup (CHF)' : 'Amount per meetup (CHF)')}
                   hint={f.tier ? `Empty means the list price, ${chf(fee(f.tier, 'once'))}.` : 'Empty means the list price.'}
                   {...field('pricePerMeetup')}
                   inputMode="numeric"
@@ -460,6 +472,20 @@ export function AddSponsor({
                   onInput={(e) => set('pricePerMeetup', inputValue(e))}
                   class="max-w-xs"
                 />
+                {!imported && (
+                  <FeePayerField
+                    gate={gate}
+                    payer={f.feePayer}
+                    tier={f.tier}
+                    amount={price}
+                    meetups={covered.length}
+                    onChange={(v) => set('feePayer', v)}
+                    onRetry={() => {
+                      setAsked((n) => n + 1);
+                      setErrors(({ pricePerMeetup: _gone, ...rest }) => rest);
+                    }}
+                  />
+                )}
               </>
             )}
             {imported && (

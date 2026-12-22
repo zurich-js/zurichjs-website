@@ -10,6 +10,7 @@ import { SPONSORSHIP_TIERS } from '@zurichjs/content/partners';
 import { sendMemberEmail } from '@zurichjs/integrations';
 import {
   AGREEMENT,
+  FEE_COVERED,
   ENDED_REASON_LABEL,
   bundleLabel,
   chf,
@@ -19,6 +20,7 @@ import {
   label,
   meetupPrice,
   postgresStore,
+  splitTotal,
   tierInfo,
   type Agreement,
   type Contact,
@@ -57,11 +59,12 @@ export const PAYMENT_LABEL: Record<Sponsor['paymentMode'], string> = {
 export const tierBenefits = (tier: Sponsor['tier']): string[] => SPONSORSHIP_TIERS.find((t) => t.id === tier)?.perks ?? [];
 
 /** "Community Builder, CHF 1’400 a quarter", or for a one-time sponsorship its bundle. */
-export const planLabel = (s: Pick<Sponsor, 'tier' | 'cycle'> & Partial<Pick<Sponsor, 'pricePerMeetup'>>, meetups = 1) =>
-  `${tierInfo(s.tier).name}, ${s.cycle === 'once' ? bundleLabel(s.tier, meetups, s.pricePerMeetup ?? null) : feeLabel(s.tier, s.cycle)}`;
+export const planLabel = (s: Pick<Sponsor, 'tier' | 'cycle'> & Partial<Pick<Sponsor, 'pricePerMeetup' | 'netPerMeetup'>>, meetups = 1) =>
+  `${tierInfo(s.tier).name}, ${s.cycle === 'once' ? bundleLabel(s.tier, meetups, s.pricePerMeetup ?? null, s.netPerMeetup ?? null) : feeLabel(s.tier, s.cycle)}`;
 
 /** "CHF 1’400 a quarter" or "CHF 1’500 for 3 meetups (CHF 500 each)". */
-export const sponsorFee = (s: Sponsor, meetups: SponsorMeetup[]) => (s.cycle === 'once' ? bundleLabel(s.tier, meetups.length, s.pricePerMeetup) : feeLabel(s.tier, s.cycle));
+export const sponsorFee = (s: Sponsor, meetups: SponsorMeetup[]) =>
+  s.cycle === 'once' ? bundleLabel(s.tier, meetups.length, s.pricePerMeetup, s.netPerMeetup) : feeLabel(s.tier, s.cycle);
 
 /** What a one-time sponsorship costs in total (CHF). */
 export const bundleTotal = (s: Sponsor, meetups: SponsorMeetup[]) => meetupPrice(s.tier, s.pricePerMeetup) * Math.max(meetups.length, 1);
@@ -81,6 +84,7 @@ export function sponsorProps(s: Sponsor, meetups: SponsorMeetup[], contact: Pick
   const c = cycleInfo(s.cycle);
   const once = s.cycle === 'once';
   const n = Math.max(meetups.length, 1);
+  const split = once ? splitTotal(s, meetups.length) : null;
   return {
     companyName: s.companyName,
     contactName: contact.name,
@@ -89,6 +93,7 @@ export function sponsorProps(s: Sponsor, meetups: SponsorMeetup[], contact: Pick
     feeLabel: sponsorFee(s, meetups),
     price: chf(once ? bundleTotal(s, meetups) : fee(s.tier, s.cycle)),
     per: once ? (n === 1 ? 'for one meetup' : `for ${n} meetups`) : `a ${c.unit}`,
+    split: split && { price: chf(split.net), processingFee: chf(split.fee), total: chf(split.total), note: FEE_COVERED },
     paymentLabel: PAYMENT_LABEL[s.paymentMode],
     meetups: once ? meetups.map(meetupLabel) : [],
     accountUrl: accountUrl(origin),
@@ -114,6 +119,8 @@ export interface SponsorView {
   feeLabel: string;
   /** One-time: the board's price per meetup (CHF), or null for the list price. */
   pricePerMeetup: number | null;
+  /** One-time: what ZurichJS set per meetup (CHF) when the price covers Stripe's fee, or null. */
+  netPerMeetup: number | null;
   /** One-time: the meetups it covers, by date. */
   meetups: SponsorMeetup[];
   paymentMode: Sponsor['paymentMode'];
@@ -148,6 +155,7 @@ export const sponsorView = (s: Sponsor, meetups: SponsorMeetup[] = [], hasContra
   cycleLabel: cycleInfo(s.cycle).label,
   feeLabel: sponsorFee(s, meetups),
   pricePerMeetup: s.pricePerMeetup,
+  netPerMeetup: s.netPerMeetup,
   meetups: s.cycle === 'once' ? meetups : [],
   paymentMode: s.paymentMode,
   paymentLabel: PAYMENT_LABEL[s.paymentMode],

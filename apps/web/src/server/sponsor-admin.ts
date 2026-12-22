@@ -41,8 +41,9 @@ import { fail, isEmail, text, type Env } from './http.ts';
 import { MembershipUnavailable } from './membership-db.ts';
 import type { MembershipSlack } from './membership-slack.ts';
 import { afterLastMeetup, emailSponsor, meetupLabel, note, planLabel, slackText, sponsorFee, sponsorStore, who, zurichDay } from './sponsor.ts';
-import { CHECK_DAY, PAID_BEFORE_START, PAID_OVER, STARTS_LATER, isRealDay, parseDetails, parsePrice, type Parsed } from './sponsor-input.ts';
+import { CHECK_DAY, PAID_BEFORE_START, PAID_OVER, STARTS_LATER, isRealDay, parseDetails, type Parsed } from './sponsor-input.ts';
 import { SponsorshipError, type LifecycleDeps } from './sponsor-lifecycle.ts';
+import { agreedPrice, parseAgreedAmount, type AgreedAmount } from './sponsor-price.ts';
 import type { LogoStore } from './sponsor-logo.ts';
 import { knownFailure, lifecycleDeps, type Meetup } from './sponsor-route.ts';
 import { SPONSOR_POLICY, type SponsorPolicy } from './sponsor-policy.ts';
@@ -115,7 +116,7 @@ export interface NewSponsorInput {
   cycle: Sponsor['cycle'];
   /** One-time: the Sanity event ids of the meetups. */
   eventIds: string[];
-  pricePerMeetup: number | null;
+  amount: AgreedAmount;
   /** Import: when it started, and the first day not paid for. */
   startedAt: string | null;
   paidUntil: string | null;
@@ -143,9 +144,10 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
   const once = body.cycle === 'once';
   const eventIds = Array.isArray(body.eventIds) ? [...new Set(body.eventIds.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200))] : [];
   if (once && !eventIds.length) return no('Choose at least one meetup.', 'eventIds');
-  const price = parsePrice(body.pricePerMeetup);
-  if (!price.ok) return price;
-  if (!once && price.value !== null) return no('A custom price is only for one-time sponsorships.', 'pricePerMeetup');
+  const amount = parseAgreedAmount(body);
+  if (!amount.ok) return amount;
+  if (!once && (amount.value.amount !== null || amount.value.feePayer === 'sponsor')) return no('A custom price is only for one-time sponsorships.', 'pricePerMeetup');
+  if (mode === 'import' && amount.value.feePayer === 'sponsor') return no('A bank transfer has no card fee.', 'feePayer');
   const startedAt = isRealDay(body.startedAt) ? body.startedAt : null;
   const paidUntil = isRealDay(body.paidUntil) ? body.paidUntil : null;
   if (body.startedAt && !startedAt) return no(CHECK_DAY, 'startedAt');
@@ -176,7 +178,7 @@ export function parseNewSponsor(body: Record<string, unknown>): Parsed<NewSponso
       tier: body.tier,
       cycle: body.cycle,
       eventIds: once ? eventIds : [],
-      pricePerMeetup: once ? price.value : null,
+      amount: amount.value,
       startedAt,
       paidUntil,
       notes: notes ?? null,
@@ -289,6 +291,8 @@ export async function createSponsor(
   if (imported && input.startedAt && input.startedAt > today) throw new SponsorshipError(STARTS_LATER, 400, 'startedAt');
   // One that is over never ran here: it is a past sponsor (addPastSponsor). One saved while it ran was found above, by its contact.
   if (paidUntil && paidUntil <= today) throw new SponsorshipError(PAID_OVER, 400, input.cycle === 'once' ? 'eventIds' : 'paidUntil');
+  const start = { source: imported ? 'imported' : 'invited', paymentMode: imported ? 'manual' : 'card' } as const;
+  const price = await agreedPrice({ ...start, tier: input.tier }, meetups.length, input.amount, deps);
   const partnerId = await linkedPartner(input, partners);
   const open = partnerId && !input.another ? (await store.search({ limit: 5000 })).find((s) => s.partnerId === partnerId && s.status !== 'ended') : undefined;
   if (open) return { result: 'open', sponsor: open };
@@ -299,12 +303,11 @@ export async function createSponsor(
         ...input.details,
         tier: input.tier,
         cycle: input.cycle,
-        paymentMode: imported ? 'manual' : 'card',
+        ...start,
         status: imported ? 'active' : 'pending',
-        source: imported ? 'imported' : 'invited',
         startedAt: imported ? input.startedAt : null,
         paidUntil,
-        pricePerMeetup: input.pricePerMeetup,
+        ...price,
         notes: input.notes,
       },
       { email: input.contact.email, name: input.contact.name, role: 'primary', addedBy: 'board' },

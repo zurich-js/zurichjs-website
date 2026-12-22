@@ -20,6 +20,8 @@ export interface SponsorProps {
   /** "CHF 1’400" and "a quarter", for the plan card. */
   price: string;
   per: string;
+  /** The price covers our payment provider's fee: "CHF 700", "CHF 24", "CHF 724", and a sentence. */
+  split?: { price: string; processingFee: string; total: string; note: string } | null;
   /** "By card", "By bank transfer to ZurichJS" */
   paymentLabel: string;
   /** One-time sponsorships: "ZurichJS Meetup, 9th December 2026", one per meetup. */
@@ -35,6 +37,13 @@ const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 const rowsOf = (p: SponsorProps, opts: { payment?: boolean } = {}): [string, string][] => [
   ['Sponsor', p.companyName],
   ...(p.meetups.length ? ([[p.meetups.length === 1 ? 'Meetup' : 'Meetups', p.meetups.join('; ')]] as [string, string][]) : []),
+  ...(p.split
+    ? ([
+        ['Price', p.split.price],
+        ['Payment processing fee', p.split.processingFee],
+        ['Total', p.split.total],
+      ] as [string, string][])
+    : []),
   ...(opts.payment === false ? [] : ([['Payment', p.paymentLabel]] as [string, string][])),
 ];
 
@@ -89,6 +98,7 @@ function invitation(p: SponsorInviteProps): EmailContent {
         { kind: 'p', text: `You have access to ${p.companyName}’s ZurichJS sponsorship page.` },
         ...say(p.message),
         plan(p, []),
+        ...say(p.split?.note),
         { kind: 'p', text: 'Sign in with this email address to see the plan, download receipts, upload your logo and ask us to add a colleague.' },
         { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       ],
@@ -118,6 +128,7 @@ function invitation(p: SponsorInviteProps): EmailContent {
       { kind: 'p', text: `Thank you for supporting ZurichJS. Here is the sponsorship we talked about for ${p.companyName}.` },
       ...say(p.message),
       plan(p, [], { payment: false }),
+      ...say(p.split?.note),
       ...benefits(p.tierName, p.benefits),
       {
         kind: 'p',
@@ -153,6 +164,7 @@ function sponsorAgreement(p: SponsorAgreementProps): EmailContent {
         ['Signed', p.acceptedAt],
         ['Agreement', `Version of ${p.agreementVersion}`],
       ]),
+      ...say(p.split?.note),
       { kind: 'p', text: 'The sponsorship starts with your card payment, and Stripe sends you a receipt.' },
       { kind: 'button', label: 'Open your sponsorship page', url: p.accountUrl },
       { kind: 'url', text: 'The agreement you signed:', url: p.agreementUrl },

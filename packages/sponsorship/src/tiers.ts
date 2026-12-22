@@ -7,7 +7,7 @@
  *   quarterly                   owner, 18th November 2026: round numbers, about 7% off monthly
  *   one-time                    covers one meetup (owner, 18th November 2026)
  */
-import type { Cycle, RecurringCycle, Tier } from './types.ts';
+import type { Cycle, RecurringCycle, Sponsor, Tier } from './types.ts';
 
 export interface TierInfo {
   key: Tier;
@@ -55,10 +55,42 @@ export const feeLabel = (t: Tier, c: Cycle) => (c === 'once' ? `${chf(fee(t, c))
 /** One meetup of a one-time sponsorship: the board's custom price, else the tier's list price (CHF). */
 export const meetupPrice = (t: Tier, pricePerMeetup: number | null) => pricePerMeetup ?? fee(t, 'once');
 
-/** "CHF 1’000 for one meetup", "CHF 1’500 for 3 meetups (CHF 500 each)". */
-export function bundleLabel(t: Tier, meetups: number, pricePerMeetup: number | null): string {
+/** What the sponsor pays, split into what the board set and Stripe's fee (whole CHF; fee-in-price.ts). */
+export interface PriceSplit {
+  net: number;
+  fee: number;
+  total: number;
+}
+
+type Priced = Pick<Sponsor, 'pricePerMeetup' | 'netPerMeetup'>;
+
+/** One meetup's price, split; null when ZurichJS absorbs the fee. */
+export const splitPerMeetup = ({ pricePerMeetup, netPerMeetup }: Priced): PriceSplit | null =>
+  // A server from before the fee in the price answers without the net.
+  typeof pricePerMeetup !== 'number' || typeof netPerMeetup !== 'number' ? null : { net: netPerMeetup, fee: pricePerMeetup - netPerMeetup, total: pricePerMeetup };
+
+/** The price of all the meetups, split; null when ZurichJS absorbs the fee. */
+export function splitTotal(s: Priced, meetups: number): PriceSplit | null {
+  const each = splitPerMeetup(s);
+  const n = Math.max(meetups, 1);
+  return each && { net: each.net * n, fee: each.fee * n, total: each.total * n };
+}
+
+/** "CHF 700 + CHF 24 payment processing fee" */
+export const splitLabel = (p: PriceSplit) => `${chf(p.net)} + ${chf(p.fee)} payment processing fee`;
+
+/** What a sponsor reads next to the split. */
+export const FEE_COVERED = 'The total covers our payment provider’s fee.';
+
+/**
+ * "CHF 1’000 for one meetup", "CHF 1’500 for 3 meetups (CHF 500 each)". With Stripe's fee in the price
+ * (fee-in-price.ts): "CHF 724 for one meetup (CHF 700 + CHF 24 payment processing fee)".
+ */
+export function bundleLabel(t: Tier, meetups: number, pricePerMeetup: number | null, netPerMeetup: number | null = null): string {
   const each = meetupPrice(t, pricePerMeetup);
   const n = Math.max(meetups, 1);
+  const split = splitPerMeetup({ pricePerMeetup, netPerMeetup });
+  if (split) return n === 1 ? `${chf(each)} for one meetup (${splitLabel(split)})` : `${chf(each * n)} for ${n} meetups (${chf(each)} each: ${splitLabel(split)})`;
   return n === 1 ? `${chf(each)} for one meetup` : `${chf(each * n)} for ${n} meetups (${chf(each)} each)`;
 }
 

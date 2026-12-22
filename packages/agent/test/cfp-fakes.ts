@@ -54,6 +54,10 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
       const d = drafts.get(id);
       if (d && mine(d, o)) d.status = 'draft';
     },
+    async stall(id, o) {
+      const d = drafts.get(id);
+      if (d && mine(d, o)) d.status = 'stalled';
+    },
     async remove(id, o) {
       return mine(drafts.get(id), o) ? drafts.delete(id) : false;
     },

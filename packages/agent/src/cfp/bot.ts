@@ -212,6 +212,8 @@ async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 're
     await answer(`The draft is not complete yet (${missing.join(', ')}). Tell me in the thread, and I’ll show it again.`);
     return 'incomplete';
   }
+  // Once a send has started the organisers may have it, whatever the error says: the draft must not be edited after that.
+  let maybeSent = draft.status === 'stalled';
   const claimed = await store.claim(draft.id, who);
   if (!claimed) {
     await answer(CFP_MESSAGES.sending);
@@ -239,9 +241,10 @@ async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 're
       return 'invalid';
     }
     const photo = claimed.photo ? await downloadSlackPhoto(profile.photoUrls, deps.fetch ?? fetch, deps.log) : undefined;
+    maybeSent = true;
     ({ id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user, draftId: claimed.id }));
   } catch (err) {
-    await store.release(claimed.id, who).catch(() => undefined);
+    await (maybeSent ? store.stall(claimed.id, who) : store.release(claimed.id, who)).catch(() => undefined);
     deps.log?.(`submit failed: ${(err as Error).message}`);
     await answer(CFP_MESSAGES.failed).catch(() => undefined);
     return 'failed';

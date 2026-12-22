@@ -49,7 +49,7 @@ Organisers review the proposal like any other: the organiser bot's `talkProposal
 
 ## Data
 
-`cfp_drafts` and `cfp_usage` live in the membership Neon database (`DATABASE_URL`), through their own pool. A draft holds the Slack user, team and thread, the fields as `jsonb`, a status (`draft`, or `submitting` while a Submit is in progress, so a double click sends once; one that has not finished after 5 minutes is finished as it was sent, at the person's next message or Submit, and cannot be edited) and timestamps. Submitted and expired drafts are deleted rather than kept. There is no separate database role; the CFP code only touches its own two tables.
+`cfp_drafts` and `cfp_usage` live in the membership Neon database (`DATABASE_URL`), through their own pool. A draft holds the Slack user, team and thread, the fields as `jsonb`, a status (`draft`, or `submitting` while a Submit is in progress, so a double click sends once; one whose send failed, or that has not finished after 5 minutes, may have reached Sanity: it is finished as it was sent, at the person's next message or Submit, and cannot be edited) and timestamps. Submitted and expired drafts are deleted rather than kept. There is no separate database role; the CFP code only touches its own two tables.
 
 ## Switch it on (owner, once)
 

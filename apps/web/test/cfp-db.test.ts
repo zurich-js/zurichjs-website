@@ -77,6 +77,11 @@ const local: Pg | null = url ? null : startPg();
     expect((await store.byId(d.id))?.status).toBe('stalled');
     expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
     expect((await store.claim(d.id, mine))?.status).toBe('submitting');
+    await store.stall(d.id, { team: 'T1', user: 'USOMEONE' });
+    expect(await store.claim(d.id, mine)).toBeNull();
+    await store.stall(d.id, mine);
+    expect((await store.byId(d.id))?.status).toBe('stalled');
+    expect((await store.claim(d.id, mine))?.status).toBe('submitting');
     await store.remove(d.id, mine);
   });
 

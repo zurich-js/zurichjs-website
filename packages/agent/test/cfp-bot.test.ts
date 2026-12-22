@@ -251,6 +251,33 @@ describe('only the thread owner can change or submit', () => {
     expect(s.publicText()).toContain('Proposal received');
   });
 
+  it('a send that fails may have arrived: the draft stays as it was sent until a retry works, also when the retry fails', async () => {
+    const { store, d } = await adaThread();
+    const mine = { team: T, user: ADA_ID };
+    const s = fakeSlack();
+    const press = (over: object) =>
+      handleCfpAction(
+        { team: T, channel: C, user: ADA_ID, action: CFP_ACTIONS.submit, value: d.id, responseUrl: 'https://hooks.slack.com/x' },
+        deps({ store, slack: s.slack, ...over }),
+      );
+    const down = async () => {
+      throw new Error('timeout');
+    };
+    // Nothing was sent yet: still editable.
+    expect(await press({ slack: { ...s.slack, profile: down } })).toBe('failed');
+    expect((await store.byId(d.id))?.status).toBe('draft');
+    expect(await press({ submit: down })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    // The retry fails before it sends, then while it sends.
+    expect(await press({ slack: { ...s.slack, profile: down } })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    expect(await press({ submit: down })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    const sent: { data: { title?: string } }[] = [];
+    expect(await press({ submit: async (p: { data: { title?: string } }) => (sent.push(p), { id: 'sub-1' }) })).toBe('submitted');
+    expect(sent[0]!.data.title).toBe('Testing without mocks');
+  });
+
   it('a model that fails halfway: what the tools did is said, and every call counts', async () => {
     const { store, usage, d } = await adaThread();
     const failsAfter = (tool: string, input: object) => {

@@ -57,6 +57,8 @@ export interface CfpStore {
   claim(id: string, owner: CfpOwner): Promise<CfpDraft | null>;
   /** submitting → draft, after a failed or paused submit. */
   release(id: string, owner: CfpOwner): Promise<void>;
+  /** submitting → stalled, after a send that failed but may have arrived: only the same proposal can be sent again. */
+  stall(id: string, owner: CfpOwner): Promise<void>;
   remove(id: string, owner: CfpOwner): Promise<boolean>;
   /** Deletes drafts untouched for `days` days and usage rows older than two days. */
   purge(days: number): Promise<number>;
@@ -152,6 +154,14 @@ export function postgresCfpStore(db: Queryable): CfpStore {
     async release(id, o) {
       if (!UUID.test(id)) return;
       await db.query(`update cfp_drafts set status = 'draft' where id = $1 and slack_team_id = $2 and slack_user_id = $3`, [id, o.team, o.user]);
+    },
+    async stall(id, o) {
+      if (!UUID.test(id)) return;
+      await db.query(
+        `update cfp_drafts set status = 'submitting', updated_at = now() - interval '${CFP_SUBMIT_STALE_MINUTES + 1} minutes'
+         where id = $1 and slack_team_id = $2 and slack_user_id = $3`,
+        [id, o.team, o.user],
+      );
     },
     async remove(id, o) {
       if (!UUID.test(id)) return false;

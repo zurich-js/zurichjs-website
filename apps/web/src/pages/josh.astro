@@ -8,7 +8,6 @@ import group from '../assets/zurichjs-group.webp';
 import nadja from '../assets/jump-nadja.png';
 import faris from '../assets/jump-faris.png';
 import bogdan from '../assets/jump-bogdan.png';
-import { Image } from 'astro:assets';
 
 const photo = { ...group, alt: 'The ZurichJS conference group on stage behind the ZurichJS letters' };
 ---
@@ -113,7 +112,7 @@ const photo = { ...group, alt: 'The ZurichJS conference group on stage behind th
   <div class="jump-stage px-gut pb-12 md:pb-20">
     <button type="button" class="jump-team mx-auto block max-w-form w-full relative" aria-label="Make Nadja, Faris and Bogdan jump again">
       {[nadja, faris, bogdan].map((person) => (
-        <Image src={person} alt="" quality={88} loading="eager" />
+        <img src={person.src} width={person.width} height={person.height} alt="" loading="eager" />
       ))}
     </button>
   </div>

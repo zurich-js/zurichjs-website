@@ -1,0 +1,299 @@
+---
+import Heading from '@zurichjs/design/components/Heading.astro';
+import PageOpening from '@zurichjs/design/components/PageOpening.astro';
+import Photo from '@zurichjs/design/components/Photo.astro';
+import Text from '@zurichjs/design/components/Text.astro';
+import BaseLayout from '~/layouts/BaseLayout.astro';
+import group from '../assets/zurichjs-group.webp';
+import nadja from '../assets/jump-nadja.png';
+import faris from '../assets/jump-faris.png';
+import bogdan from '../assets/jump-bogdan.png';
+import { Image } from 'astro:assets';
+
+const photo = { ...group, alt: 'The ZurichJS conference group on stage behind the ZurichJS letters' };
+---
+
+<BaseLayout title="A little note for Josh" description="From Faris, Bogdan and Nadja in Zurich." noindex>
+  <PageOpening
+    slot="opening"
+    title="Hey Josh"
+    sub="Thanks for taking the time to chat with Kevin about joining us in Zurich. We’d love to have you here, with or without a talk."
+  >
+    <button slot="title-end" type="button" class="hug" aria-label="Scatter heart sparkles"></button>
+    <Text size="lead" tone="inverse" class="max-w-reading">
+      Seeing as Kevin’s been doing all the introductions, we thought we’d tell you a little about ourselves.
+    </Text>
+    <Photo slot="media" photo={photo} ratio="wide" priority />
+  </PageOpening>
+
+  <article class="px-gut pt-page-top pb-6">
+    <div class="mx-auto flex max-w-wide flex-col gap-10">
+      <section class="grid gap-4 border-b border-black/15 pb-10 lg:grid-cols-3 lg:gap-10">
+        <Heading size="card">What we missed about the web</Heading>
+        <div class="flex flex-col gap-4 lg:col-span-2">
+          <Text>
+            We’re Faris, Bogdan and Nadja, and although we’ve all found our way into web development from very different backgrounds, we started ZurichJS because we had a feeling the developer community was losing a little of its spark.
+          </Text>
+          <Text>
+            There’s something about getting a bunch of people together who share a genuine love for the web, geeking out over the most obscure things and, somewhere along the way, making friends you’d otherwise never have met.
+          </Text>
+          <Text>
+            <strong>We missed that. And we had a feeling we weren’t the only ones.</strong>
+          </Text>
+        </div>
+      </section>
+
+      <section class="grid gap-4 border-b border-black/15 pb-10 lg:grid-cols-3 lg:gap-10">
+        <Heading size="card">Bringing everyone to Zurich</Heading>
+        <div class="flex flex-col gap-4 lg:col-span-2">
+          <Text>
+            We’ve met so many people over the years, both here in Zurich and at events all over the world. Part of the fun of putting on a conference was getting to introduce them to one another.
+          </Text>
+          <Text>
+            We wanted to bring a little of what we’d loved about those events back home and give the friends we’d made along the way a reason to come and see what was happening in Zurich, too.
+          </Text>
+          <Text>
+            We’ve always wanted to keep our conference as affordable as possible, especially for anyone paying their own way. Admittedly, Zurich wasn’t the most obvious choice of city for that.
+          </Text>
+          <Text>
+            We run ZurichJS as a <strong>non-profit</strong>, and it’s thanks to our sponsors that we can keep ticket prices down. There’s one thing we’ve always been quite firm about, though. <strong>No amount of sponsorship can buy a speaking slot.</strong>
+          </Text>
+        </div>
+      </section>
+
+      <section class="grid gap-4 border-b border-black/15 pb-10 lg:grid-cols-3 lg:gap-10">
+        <Heading size="card">What keeps us coming back</Heading>
+        <div class="flex flex-col gap-4 lg:col-span-2">
+          <Text>
+            After our first conference, we weren’t sure we’d find the energy to do it all again and, if we’re honest, with so much changing around us, all three of us are still feeling a little burnt out.
+          </Text>
+          <Text>
+            But then we think about the people we’ve met over the years and how many of the friendships we have today started with a chat over coffee at a meetup or a conference. We all get a little nostalgic about those days, and we’d quite like to have a few more of them.
+          </Text>
+          <Text>
+            <strong>We believe communities have to stay alive.</strong> That’s what made us want to put on a second conference, even if it took us a little while to realise we didn’t have to do it the very next year.
+          </Text>
+          <Text>
+            So we’re taking 2027 off to give ourselves a bit of breathing room and a chance to miss it all a little before we get everyone back together in 2028.
+          </Text>
+          <Text>
+            Kevin passed on your suggestion of getting back in touch for 2029, though whether we’ll have a conference that year or in 2030 is anyone’s guess. <br/> We know first-hand what it’s like to need some time away, and <strong>we fully understand and respect your decision.</strong>
+          </Text>
+        </div>
+      </section>
+
+      <section class="grid gap-4 border-b border-black/15 pb-10 lg:grid-cols-3 lg:gap-10">
+        <Heading size="card">We’d quite like to meet you</Heading>
+        <div class="flex flex-col gap-4 lg:col-span-2">
+          <Text>
+            One of the things we loved most about having Kevin with us earlier this year was getting to know him beyond the work we’d admired for so long. And, truthfully, we’d love the opportunity to do the same with you.
+          </Text>
+          <Text>
+            We’re hoping to spend a few days in the Swiss Alps with our speakers in 2028, away from the conference, getting to know one another, sharing meals and probably talking about everything under the sun, JavaScript or otherwise.
+          </Text>
+          <Text>
+            And if you fancied joining us for that alone, without preparing a single slide or setting foot on stage, we’d be absolutely delighted.
+          </Text>
+          <Text><strong>It’s the person we’d love to bring to Zurich, not the content.</strong></Text>
+        </div>
+      </section>
+
+      <div class="flex flex-col gap-4">
+        <Text>
+          <strong>Thank you for all the hard work you’ve put into helping so many of us become better developers.</strong> You’ve got some real fans of your courses here in Zurich, a few of whom may or may not need the occasional reminder to stop raving about them.
+        </Text>
+        <Text>
+          We hope you get lots of time with your loved ones over the festive period and go into the new year doing whatever feels right for you.
+        </Text>
+        <Text bold>Faris, Bogdan and Nadja</Text>
+        <Text><em>P.S. No need to reply. We just wanted to send a big hug back. <button type="button" class="hug" aria-label="Scatter heart sparkles"></button></em></Text>
+      </div>
+    </div>
+  </article>
+  <div class="jump-stage px-gut pb-12 md:pb-20">
+    <button type="button" class="jump-team mx-auto block max-w-form w-full relative" aria-label="Make Nadja, Faris and Bogdan jump again">
+      {[nadja, faris, bogdan].map((person) => (
+        <Image src={person} alt="" quality={88} loading="eager" />
+      ))}
+    </button>
+  </div>
+</BaseLayout>
+
+<style>
+  .jump-stage { overflow: clip; }
+  .jump-team { aspect-ratio: 3 / 2; cursor: pointer; }
+  .jump-team img { position: absolute; height: auto; bottom: 0; }
+  /* Balance face sizes across the different crops. */
+  .jump-team img:nth-child(1) { left: 4%; width: 29%; }
+  .jump-team img:nth-child(2) { left: 25%; width: 45%; }
+  .jump-team img:nth-child(3) { left: 66%; width: 25%; bottom: 7%; }
+  @media (min-width: 768px) {
+    .jump-team { aspect-ratio: 1.9; }
+    .jump-team img:nth-child(1) { left: 13%; width: 23%; }
+    .jump-team img:nth-child(2) { left: 30%; width: 34%; }
+    .jump-team img:nth-child(3) { left: 63%; width: 20%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .jump-team { cursor: default; }
+  }
+
+  .hug {
+    display: inline-grid;
+    place-items: center;
+    position: relative;
+    vertical-align: baseline;
+    height: .9em;
+    margin-inline-start: .2em;
+    width: max(1em, 2rem);
+    cursor: pointer;
+    color: rgb(247 223 30);
+    touch-action: manipulation;
+  }
+  .hug::after {
+    content: '';
+    position: absolute;
+    inset: -.5rem 0;
+  }
+  .hug::before {
+    position: absolute;
+    bottom: -.0375em;
+    transform-origin: 50% 95.833%;
+    content: '';
+    width: .9em;
+    height: .9em;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 23C10 21 1 15 1 8A6 6 0 0 1 12 5A6 6 0 0 1 23 8C23 15 14 21 12 23Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .hug:active { filter: brightness(.82); }
+  @media (prefers-reduced-motion: no-preference) {
+    .hug::after {
+    content: '';
+    position: absolute;
+    inset: -.5rem 0;
+  }
+  .hug::before {
+    position: absolute;
+    bottom: -.0375em;
+    transform-origin: 50% 95.833%; animation: heartbeat 2s ease-in-out infinite; }
+  }
+  @keyframes heartbeat {
+    0%, 45%, 100% { transform: scale(1); }
+    12% { transform: scale(1.2); }
+    24% { transform: scale(.95); }
+    34% { transform: scale(1.04); }
+  }
+  .hug :global(i) {
+    position: absolute;
+    pointer-events: none;
+    width: .5rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .hug :global(i:nth-child(3n)) {
+    width: .9rem;
+    clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  }
+  .hug :global(i:nth-child(even)) { color: orange; }
+</style>
+
+<script>
+  const team = document.querySelector<HTMLButtonElement>('.jump-team');
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  if (team) {
+    const people = Array.from(team.querySelectorAll('img'));
+    let shown = false;
+    const hidden = 'translateY(210%)';
+    function stop(person: HTMLImageElement) {
+      person.getAnimations().forEach(animation => animation.cancel());
+    }
+    function jump(entrance: boolean) {
+      if (!motion.matches) return;
+      shown = true;
+      people.forEach((person, i) => {
+        const start = getComputedStyle(person).transform;
+        stop(person);
+        const duration = entrance ? 950 : 620;
+        const delay = (entrance ? 180 : 0) + i * 85;
+        person.animate([
+          { transform: start, easing: 'ease-out' },
+          { transform: 'translateY(-10%)', offset: .48, easing: 'ease-in' },
+          { transform: 'translateY(0)', offset: .82, easing: 'ease-out' },
+          { transform: 'translateY(-1.5%)', offset: .91, easing: 'ease-in' },
+          { transform: 'translateY(0)' },
+        ], { duration, delay, fill: 'backwards' });
+        person.animate(
+          { transform: ['translateY(0)', 'translateY(-2.8%)'] },
+          { delay: duration + delay, duration: 1650 + i * 140, easing: 'ease-in-out', direction: 'alternate', iterations: Infinity },
+        );
+      });
+    }
+    function hide(immediate: boolean) {
+      shown = false;
+      people.forEach(person => {
+        const start = getComputedStyle(person).transform;
+        stop(person);
+        person.animate({ transform: [start, hidden] }, { duration: immediate ? 0 : 340, easing: 'ease-in', fill: 'forwards' });
+      });
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry || !motion.matches) return;
+      // Leaving at the top means the reader continued down into the footer.
+      if (entry.boundingClientRect.top < 0 || entry.intersectionRatio >= .6) {
+        if (!shown) jump(true);
+      } else if (shown && entry.intersectionRatio < .4) {
+        hide(false);
+      }
+    }, { threshold: [0, .4, .6] });
+    function prepare() {
+      if (!team) return;
+      observer.disconnect();
+      team.disabled = !motion.matches;
+      people.forEach(stop);
+      if (motion.matches) {
+        hide(true);
+        observer.observe(team);
+      }
+    }
+    prepare();
+    motion.addEventListener('change', prepare);
+    team.addEventListener('click', () => jump(false));
+  }
+
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  for (const heart of document.querySelectorAll<HTMLButtonElement>('.hug')) {
+    heart.addEventListener('click', () => {
+      if (reduced.matches || heart.childElementCount >= 87) return;
+      heart.animate({ scale: [1, .72, 1.22, 1] }, { duration: 360 });
+      const radius = heart.offsetWidth / 2;
+      for (let n = 0; n < 29; n++) {
+        const dot = document.createElement('i');
+        dot.setAttribute('aria-hidden', 'true');
+        heart.append(dot);
+        const angle = (n >= 24 ? Math.random() * 24 : n + Math.random()) * Math.PI / 12;
+        const range = 35 + Math.random() * 58;
+        if (n >= 24) {
+          const offset = radius + range / 2;
+          const fade = dot.animate({
+            transform: Array(2).fill('translate(' + Math.cos(angle) * offset + 'px,' + Math.sin(angle) * offset + 'px)'),
+            opacity: [1, 0],
+          }, { duration: 450 + Math.random() * 350, fill: 'both' });
+          fade.onfinish = fade.oncancel = () => dot.remove();
+          continue;
+        }
+        const frames = Array.from({ length: 15 }, (_, index) => {
+          const t = index / 14;
+          const distance = radius + range * (1 - (1 - t) ** 3);
+          const x = Math.cos(angle) * distance;
+          const y = Math.sin(angle) * distance + 35 * t * t;
+          return {
+            transform: 'translate(' + x + 'px,' + y + 'px) rotate(' + t * 150 + 'deg) scale(' + (1 - t ** 2) + ')',
+            opacity: Math.min(1, (1 - t) * 3),
+          };
+        });
+        const flight = dot.animate(frames, { duration: 520 + Math.random() * 390, fill: 'both' });
+        flight.onfinish = flight.oncancel = () => dot.remove();
+      }
+    });
+  }
+</script>

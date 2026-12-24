@@ -84,6 +84,8 @@ Kept as the reason for the gate's rules. The new site fixes these defects rather
 | `/media-demo`                                                                                                                                                                                                                                                                           | 301 → `/media`                                                                                                                        |
 | `/api/og/*`, `/api/sitemap.xml`                                                                                                                                                                                                                                                         | 301 → the generated `/og/*.png` cards, `/sitemap.xml`                                                                                 |
 
+The static invitation at `/josh` sets `noindex,nofollow` through BaseLayout. It stays out of the sitemap and `llms.txt`. Crawlers can fetch the page to read the directive.
+
 ## Related concepts
 
 - [Web app](/systems/web.md) (routes, redirects, share images), [CI](/systems/operations/ci.md), [Testing](/systems/testing.md)

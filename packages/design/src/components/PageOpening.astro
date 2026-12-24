@@ -50,7 +50,7 @@ const hasMedia = Astro.slots.has('media');
         </div>
       )
     }
-    <h1 class={cx('m-0 font-bold max-w-wide text-balance', titleSize)}>{title}</h1>
+    <h1 class={cx('m-0 font-bold max-w-wide text-balance', titleSize)}>{title}<slot name="title-end" /></h1>
     {
       hasSub && (
         <p class="m-0 text-lead max-w-reading text-pretty">

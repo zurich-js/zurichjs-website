@@ -22,7 +22,14 @@ const photo = { ...group, alt: 'The ZurichJS conference group on stage behind th
     <Text size="lead" tone="inverse" class="max-w-reading">
       Seeing as Kevin’s been doing all the introductions, we thought we’d tell you a little about ourselves.
     </Text>
-    <Photo slot="media" photo={photo} ratio="wide" priority />
+    <a slot="media" href={photo.src} id="open-photo" aria-label="Enlarge the ZurichJS group photo" aria-haspopup="dialog" class="relative block cursor-zoom-in rounded-card">
+      <Photo photo={photo} ratio="wide" priority />
+      <span class="absolute bottom-3 right-3 rounded-full bg-black/75 p-2 text-white" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="10" cy="10" r="7" /><path d="M15 15l6 6M7 10h6M10 7v6" />
+        </svg>
+      </span>
+    </a>
   </PageOpening>
 
   <article class="px-gut pt-page-top pb-6">
@@ -119,9 +126,24 @@ const photo = { ...group, alt: 'The ZurichJS conference group on stage behind th
       ))}
     </button>
   </div>
+  <dialog id="group-photo" aria-label="ZurichJS conference group photo">
+    <img src={photo.src} width={photo.width} height={photo.height} alt={photo.alt} />
+    <form method="dialog">
+      <button type="submit" aria-label="Close photo" class="absolute top-3 right-3 grid size-11 cursor-pointer place-items-center rounded-full bg-black/80 text-white">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 5l14 14M19 5L5 19" />
+        </svg>
+      </button>
+    </form>
+  </dialog>
 </BaseLayout>
 
 <style>
+  :global(html:has(#group-photo[open])) { overflow: hidden; }
+  #group-photo { margin: auto; background: transparent; max-width: 96vw; max-height: 94dvh; }
+  #group-photo::backdrop { background: rgb(0 0 0 / 90%); }
+  #group-photo img { display: block; width: min(96vw, 141dvh, 1500px); height: auto; }
+
   .jump-stage { overflow: clip; }
   .jump-team { aspect-ratio: 3 / 2; cursor: pointer; }
   .jump-team img { position: absolute; height: auto; bottom: 0; }
@@ -200,6 +222,16 @@ const photo = { ...group, alt: 'The ZurichJS conference group on stage behind th
 </style>
 
 <script>
+  const lightbox = document.querySelector<HTMLDialogElement>('#group-photo');
+  document.querySelector<HTMLAnchorElement>('#open-photo')?.addEventListener('click', event => {
+    if (!lightbox || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    lightbox.showModal();
+  });
+  lightbox?.addEventListener('click', event => {
+    if (event.target === lightbox) lightbox.close();
+  });
+
   const team = document.querySelector<HTMLButtonElement>('.jump-team');
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   if (team) {

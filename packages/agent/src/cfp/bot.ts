@@ -11,6 +11,7 @@
  */
 import type { LanguageModel } from 'ai';
 import { schemas } from '@zurichjs/forms';
+import { withAsked } from '../slack-http.ts';
 import { missingFields } from './fields.ts';
 import { CFP_DRAFT_RETENTION_DAYS, CFP_MAX_SUBMISSIONS_PER_DAY, submissionsToday, turnLimit } from './limits.ts';
 import { CFP_HELP, isCfpHelp } from './prompt.ts';
@@ -28,7 +29,12 @@ export interface CfpPhoto {
 }
 
 /** Sends a checked proposal: the host passes it to forwardForm('cfp', …), as the website form does. */
-export type SubmitCfpProposal = (p: { data: Record<string, unknown>; photo?: CfpPhoto; slackUserId: string }) => Promise<{ id: string }>;
+export type SubmitCfpProposal = (p: {
+  data: Record<string, unknown>;
+  photo?: CfpPhoto;
+  slackUserId: string;
+  /** Makes a second Submit of the same draft the same proposal. */ draftId: string;
+}) => Promise<{ id: string }>;
 
 export interface CfpDeps {
   store: CfpStore;
@@ -105,6 +111,8 @@ export async function handleCfpMessage(job: CfpJob, deps: CfpDeps): Promise<stri
     await say(CFP_MESSAGES.sending);
     return 'submitting';
   }
+  // They pressed Submit and it never finished: finish it as it was sent, before anything is edited.
+  if (draft.status === 'stalled') return submitDraft(draft, {}, deps, (text) => slack.ephemeral(job.channel, job.user, job.threadTs, text));
 
   const hit = await turnLimit(store, owner(draft), now(), deps.env);
   if (hit) {
@@ -114,21 +122,21 @@ export async function handleCfpMessage(job: CfpJob, deps: CfpDeps): Promise<stri
   await store.record('message', job.team, job.user);
 
   const bot = await slack.botUserId();
-  const thread = await slack.replies(job.channel, job.threadTs);
+  const thread = withAsked(await slack.replies(job.channel, job.threadTs), { ts: job.ts, user: job.user, text: job.text });
   let messages = cfpThreadToMessages(thread, bot, job.user, job.ts);
   if (!messages.length) messages = [{ role: 'user', content: job.text.replace(/<[@#!][^>]*>/g, '').trim() || 'Hi' }];
 
-  let steps = 1;
+  let calls = 0;
   try {
-    const r = await runCfpTurn({ model: deps.model(), store, draft, messages });
-    steps = r.steps;
+    const r = await runCfpTurn({ model: deps.model(), store, draft, messages, onModelCall: () => calls++ });
+    if (r.error) deps.log?.(`the model failed after changing the draft: ${(r.error as Error).message}`);
     const show = r.draft && (r.confirm || r.changed) ? r.draft.fields : undefined;
     // The notification text is escaped like the blocks: the model never posts a mention or a link.
     await say(escapeMrkdwn(r.text), replyBlocks(r.text, show));
     if (r.confirm && r.draft) await showConfirmation(r.draft, deps);
     return r.confirm ? 'confirmation shown' : r.discarded ? 'discarded' : 'replied';
   } finally {
-    await store.record('model_call', job.team, null, Math.max(1, Math.min(100, steps))).catch(() => undefined);
+    await store.record('model_call', job.team, null, Math.max(1, Math.min(100, calls))).catch(() => undefined);
   }
 }
 
@@ -180,7 +188,7 @@ export async function handleCfpAction(a: CfpAction, deps: CfpDeps): Promise<stri
       await store.update(draft.id, owner(draft), { photo: a.selected === 'yes' });
       return `photo ${a.selected === 'yes' ? 'yes' : 'no'}`;
     case CFP_ACTIONS.edit:
-      await answer(CFP_MESSAGES.keepEditing);
+      await answer(draft.status === 'draft' ? CFP_MESSAGES.keepEditing : CFP_MESSAGES.sending);
       return 'keep editing';
     case CFP_ACTIONS.email:
       if (a.triggerId) await slack.openView(a.triggerId, emailView({ draftId: draft.id, channel: draft.channel, threadTs: draft.threadTs, responseUrl: a.responseUrl }));
@@ -192,7 +200,7 @@ export async function handleCfpAction(a: CfpAction, deps: CfpDeps): Promise<stri
   }
 }
 
-async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer: (t: string) => Promise<void>): Promise<string> {
+async function submitDraft(draft: CfpDraft, a: Pick<CfpAction, 'triggerId' | 'responseUrl'>, deps: CfpDeps, answer: (t: string) => Promise<void>): Promise<string> {
   const { store, slack, now = () => new Date() } = deps;
   const who = owner(draft);
   if ((await submissionsToday(store, who, now())) >= CFP_MAX_SUBMISSIONS_PER_DAY) {
@@ -204,23 +212,28 @@ async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer:
     await answer(`The draft is not complete yet (${missing.join(', ')}). Tell me in the thread, and I’ll show it again.`);
     return 'incomplete';
   }
+  // Once a send has started the organisers may have it, whatever the error says: the draft must not be edited after that.
+  let maybeSent = draft.status === 'stalled';
   const claimed = await store.claim(draft.id, who);
   if (!claimed) {
     await answer(CFP_MESSAGES.sending);
     return 'already submitting';
   }
+  const giveBack = () => (maybeSent ? store.stall(claimed.id, who) : store.release(claimed.id, who));
+  let id: string;
   try {
     const profile = await slack.profile(claimed.user);
     const email = claimed.email ?? profile.email;
     if (!email) {
-      await store.release(claimed.id, who);
+      await giveBack();
       if (a.triggerId) await slack.openView(a.triggerId, emailView({ draftId: claimed.id, channel: claimed.channel, threadTs: claimed.threadTs, responseUrl: a.responseUrl }));
+      else await showConfirmation(claimed, deps);
       return 'needs email';
     }
     const f = claimed.fields;
     const parsed = schemas.cfp.safeParse({ ...f, name: profile.name, email, ...(f.jobTitle || profile.jobTitle ? { jobTitle: f.jobTitle ?? profile.jobTitle } : {}) });
     if (!parsed.success) {
-      await store.release(claimed.id, who);
+      await giveBack();
       const fields = [...new Set(parsed.error.issues.map((i) => String(i.path[0])))];
       await answer(
         fields.includes('name')
@@ -230,19 +243,22 @@ async function submitDraft(draft: CfpDraft, a: CfpAction, deps: CfpDeps, answer:
       return 'invalid';
     }
     const photo = claimed.photo ? await downloadSlackPhoto(profile.photoUrls, deps.fetch ?? fetch, deps.log) : undefined;
-    const { id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user });
-    await store.record('submission', claimed.team, claimed.user);
-    await store.remove(claimed.id, who);
-    await slack.post(claimed.channel, claimed.threadTs, CFP_MESSAGES.received);
-    await answer(CFP_MESSAGES.sent).catch(() => undefined);
-    deps.log?.(`submitted ${id}`);
-    return 'submitted';
+    maybeSent = true;
+    ({ id } = await deps.submit({ data: parsed.data, ...(photo ? { photo } : {}), slackUserId: claimed.user, draftId: claimed.id }));
   } catch (err) {
-    await store.release(claimed.id, who).catch(() => undefined);
+    await giveBack().catch(() => undefined);
     deps.log?.(`submit failed: ${(err as Error).message}`);
     await answer(CFP_MESSAGES.failed).catch(() => undefined);
     return 'failed';
   }
+  // The organisers have it. Nothing below may give the draft back, or a second press would send it twice.
+  deps.log?.(`submitted ${id}`);
+  const tidy = (what: string, done: Promise<unknown>) => done.catch((err: Error) => deps.log?.(`after submit, ${what} failed: ${err.message}`));
+  await tidy('removing the draft', store.remove(claimed.id, who));
+  await tidy('counting it', store.record('submission', claimed.team, claimed.user));
+  await tidy('the thread message', slack.post(claimed.channel, claimed.threadTs, CFP_MESSAGES.received));
+  await tidy('the private answer', answer(CFP_MESSAGES.sent));
+  return 'submitted';
 }
 
 /** The email typed in the private field. Returns an error message for the field, or null. */
@@ -293,7 +309,7 @@ const isSlackImageHost = (u: string) => {
 export async function downloadSlackPhoto(urls: string[], fetchImpl: typeof fetch, log?: (m: string) => void): Promise<CfpPhoto | undefined> {
   for (const url of urls.filter(isSlackImageHost)) {
     try {
-      const res = await fetchImpl(url);
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
       const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim();
       if (!res.ok || !PHOTO_TYPES.includes(type)) continue;
       const bytes = new Uint8Array(await res.arrayBuffer());

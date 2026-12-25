@@ -66,6 +66,27 @@ const local: Pg | null = url ? null : startPg();
     expect(await store.byId(d.id)).toBeNull();
   });
 
+  it('merges fields, so two turns at once keep both answers; a Submit that never finished can only be sent again as it is', async () => {
+    const d = await store.create({ team: 'T1', user: 'UMERGE', channel: 'C', threadTs: '7.1' });
+    const mine = { team: 'T1', user: 'UMERGE' };
+    await Promise.all([store.update(d.id, mine, { fields: { title: 'Merged' } }), store.update(d.id, mine, { fields: { level: 'advanced' } })]);
+    expect((await store.byId(d.id))?.fields).toEqual({ title: 'Merged', level: 'advanced' });
+    await store.claim(d.id, mine);
+    expect(await store.claim(d.id, mine)).toBeNull();
+    await sql(`update cfp_drafts set updated_at = now() - interval '6 minutes' where id = $1`, [d.id]);
+    expect((await store.byId(d.id))?.status).toBe('stalled');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    expect((await store.claim(d.id, mine))?.status).toBe('submitting');
+    await store.stall(d.id, { team: 'T1', user: 'USOMEONE' });
+    expect(await store.claim(d.id, mine)).toBeNull();
+    await store.stall(d.id, mine);
+    expect(await store.update(d.id, mine, { photo: true })).toBeNull();
+    expect(await store.update(d.id, mine, { email: 'ada@new.example' })).toMatchObject({ status: 'stalled', email: 'ada@new.example' });
+    expect((await store.byId(d.id))?.status).toBe('stalled');
+    expect((await store.claim(d.id, mine))?.status).toBe('submitting');
+    await store.remove(d.id, mine);
+  });
+
   it('counts usage per person and for everyone, in a time window', async () => {
     await store.record('submission', 'T1', 'UADA');
     await store.record('submission', 'T1', 'UADA');

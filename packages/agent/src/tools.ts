@@ -9,43 +9,14 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { readiness, type EventDocumentForReadiness } from '@zurichjs/events';
-import { draftIdOf, publishedIdOf, type ContentStore, type SanityDoc } from './store.ts';
-import { formatZurich, zurichToUtcIso } from './time.ts';
+import { draftIdOf, type ContentStore, type SanityDoc } from './store.ts';
+import { formatZurich, zurichDate, zurichTime, zurichToUtcIso } from './time.ts';
+import { HHMM, eventBySlug, key, preferDrafts, writeDraft, type ChangeLog } from './drafts.ts';
 import { buildProgrammeTools, eventProgramme } from './programme.ts';
 
-export interface FieldChange {
-  field: string;
-  before: unknown;
-  after: unknown;
-}
-export interface DraftChange {
-  /** Published id (without `drafts.`). */
-  id: string;
-  /** The Sanity document type (events, siteSettings, talk, talkSubmission, speaker, …). */
-  type: string;
-  slug?: string;
-  title: string;
-  created: boolean;
-  fields: FieldChange[];
-}
-export class ChangeLog {
-  readonly changes = new Map<string, DraftChange>();
-  record(c: Omit<DraftChange, 'fields'>, fields: FieldChange[]) {
-    const prev = this.changes.get(c.id);
-    if (!prev) return void this.changes.set(c.id, { ...c, fields });
-    for (const f of fields) {
-      const i = prev.fields.findIndex((p) => p.field === f.field);
-      if (i === -1) prev.fields.push(f);
-      else prev.fields[i] = { ...f, before: prev.fields[i]!.before };
-    }
-    prev.title = c.title;
-  }
-  list = () => [...this.changes.values()];
-}
-
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const HHMM = /^\d{2}:\d{2}$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A day that exists: 2026-02-30 would silently become 2nd March. */
+const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 const STATUS = z.enum(['scheduled', 'rsvp-soon', 'tbc', 'full', 'postponed', 'cancelled']);
 
 const venueSchema = z
@@ -61,7 +32,7 @@ const venueSchema = z
 const eventFields = z.object({
   title: z.string().min(3).optional(),
   status: STATUS.optional().describe('scheduled = RSVP open on Meetup; rsvp-soon; tbc = month known only; full; postponed; cancelled'),
-  date: z.string().regex(DAY).optional().describe('Local date in Zurich, YYYY-MM-DD'),
+  date: z.string().refine(isDay, 'Not a date that exists (YYYY-MM-DD)').optional().describe('Local date in Zurich, YYYY-MM-DD'),
   doorsTime: z
     .string()
     .regex(HHMM)
@@ -77,19 +48,27 @@ const eventFields = z.object({
     .array(z.object({ label: z.string(), value: z.string() }))
     .optional()
     .describe('"Good to know" lines; replaces the whole list'),
-  agenda: z
-    .array(z.object({ time: z.string().regex(HHMM), title: z.string(), note: z.string().optional() }))
-    .optional()
-    .describe('Programme lines; replaces the whole list'),
 });
 type EventFields = z.infer<typeof eventFields>;
 
 /** Raw Sanity event as stored (draft or published). */
-type EventDoc = SanityDoc & EventDocumentForReadiness & { id?: { current?: string }; endsAt?: string; venueNote?: string; practical?: unknown[]; agenda?: unknown[] };
+type EventDoc = SanityDoc & EventDocumentForReadiness & { id?: { current?: string }; endsAt?: string; venueNote?: string; practical?: unknown[] };
 
-const key = () => Math.random().toString(36).slice(2, 10);
-const strip = ({ _rev, _createdAt, _updatedAt, ...rest }: SanityDoc) => rest as SanityDoc;
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Like zurichToUtcIso, but refuses a time that the change to summer time skips (02:30 that night). */
+function zurichInstant(day: string, time: string): string {
+  const iso = zurichToUtcIso(day, time);
+  if (zurichDate(iso) !== day || zurichTime(iso) !== time) throw new Error(`${time} does not exist on ${day}: the clocks change that night. Ask the organiser for another time.`);
+  return iso;
+}
+
+/** The end of an evening that starts at `time`: an end like 00:30 is on the next day. */
+function endAfter(day: string, time: string, end: string): string {
+  if (end > time) return zurichInstant(day, end);
+  const next = new Date(Date.parse(day) + 24 * 3600_000).toISOString().slice(0, 10);
+  const hours = (Date.parse(zurichToUtcIso(next, end)) - Date.parse(zurichToUtcIso(day, time))) / 3600_000;
+  if (hours > 12) throw new Error(`The end (${end}) is before the start (${time}). Ask the organiser for the end time and pass endTime.`);
+  return zurichInstant(next, end);
+}
 
 /** Turns tool input into Sanity fields (with legacy location/address kept in sync, as the Studio asks). */
 function toSanityFields(input: EventFields, current: EventDoc | null): Record<string, unknown> {
@@ -97,22 +76,28 @@ function toSanityFields(input: EventFields, current: EventDoc | null): Record<st
   if (input.title !== undefined) set.title = input.title;
   if (input.status !== undefined) set.status = input.status;
   if (input.date || input.doorsTime) {
-    const day = input.date ?? (current?.datetime ? new Date(current.datetime).toLocaleDateString('en-CA', { timeZone: 'Europe/Zurich' }) : undefined);
-    const time =
-      input.doorsTime ??
-      (current?.datetime ? new Date(current.datetime).toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : undefined);
+    const day = input.date ?? (current?.datetime ? zurichDate(current.datetime) : undefined);
+    const time = input.doorsTime ?? (current?.datetime ? zurichTime(current.datetime) : undefined);
     if (!day) throw new Error('A date (YYYY-MM-DD) is needed to set the start time');
     // Never invent a time (docs/domains/events/overview.md): ask the organiser instead.
     if (!time) throw new Error('A start time (HH:MM in Zurich) is needed with the date. Ask the organiser; never guess it.');
-    set.datetime = zurichToUtcIso(day, time);
-    if (input.endTime) set.endsAt = zurichToUtcIso(day, input.endTime);
+    set.datetime = zurichInstant(day, time);
+    // The end moves with the start and keeps its time of day.
+    const end = input.endTime ?? (current?.endsAt ? zurichTime(current.endsAt) : undefined);
+    if (end) set.endsAt = endAfter(day, time, end);
   } else if (input.endTime) {
     if (!current?.datetime) throw new Error('Set the date before the end time');
-    set.endsAt = zurichToUtcIso(new Date(current.datetime).toLocaleDateString('en-CA', { timeZone: 'Europe/Zurich' }), input.endTime);
+    set.endsAt = endAfter(zurichDate(current.datetime), zurichTime(current.datetime), input.endTime);
   }
   if (input.dateText !== undefined) set.dateText = input.dateText;
   if (input.venue) {
-    const v = { _type: 'object', city: 'Zürich', ...input.venue };
+    // The same venue at the same address keeps what the tool cannot see or set (entrance, transport, accessibility).
+    const { name, street, zip, city } = input.venue;
+    const old = current?.venue as Partial<NonNullable<EventFields['venue']>> | undefined;
+    const sameCity = !city || city.localeCompare(old?.city ?? 'Zürich', 'de', { sensitivity: 'base' }) === 0;
+    const stays = old?.name?.trim().toLowerCase() === name.trim().toLowerCase() && (!street || street === old.street) && (!zip || zip === old.zip) && sameCity;
+    const kept = stays ? old : {};
+    const v = { _type: 'object', city: 'Zürich', ...kept, ...input.venue };
     set.venue = v;
     set.location = v.name;
     set.address = [v.street, [v.zip, v.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || undefined;
@@ -121,29 +106,10 @@ function toSanityFields(input: EventFields, current: EventDoc | null): Record<st
   if (input.description !== undefined) set.description = input.description;
   if (input.meetupUrl !== undefined) set.meetupUrl = input.meetupUrl;
   if (input.practical) set.practical = input.practical.map((p) => ({ _key: key(), _type: 'practicalInfo', ...p }));
-  if (input.agenda) set.agenda = input.agenda.map((a) => ({ _key: key(), _type: 'agendaItem', ...a }));
   return Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined));
 }
 
 const EVENT_LIST = /* groq */ `*[_type == "events" && defined(id.current)]{ _id, title, status, datetime, dateText, "slug": id.current, "venue": coalesce(venue.name, location) }`;
-
-/** Draft wins over published for the same document, like in the Studio. */
-function preferDrafts<T extends { _id: string }>(docs: T[]): (T & { hasDraft: boolean })[] {
-  const byId = new Map<string, T & { hasDraft: boolean }>();
-  for (const d of docs) {
-    const id = publishedIdOf(d._id);
-    const isDraft = d._id !== id;
-    const prev = byId.get(id);
-    if (!prev || isDraft) byId.set(id, { ...d, hasDraft: isDraft || !!prev?.hasDraft });
-  }
-  return [...byId.values()];
-}
-
-async function eventBySlug(store: ContentStore, slug: string): Promise<{ doc: EventDoc; publishedId: string; hasDraft: boolean } | null> {
-  const docs = await store.query<EventDoc[]>(`*[_type == "events" && id.current == $slug]`, { slug });
-  const [hit] = preferDrafts(docs);
-  return hit ? { doc: hit, publishedId: publishedIdOf(hit._id), hasDraft: hit.hasDraft } : null;
-}
 
 const summary = (d: EventDoc) => ({
   slug: d.id?.current,
@@ -183,9 +149,8 @@ export function buildTools(store: ContentStore, log: ChangeLog, now: () => Date 
         'Full details of one meetup by its URL slug: venue, description, the programme (talks in running order with refs, lengths and speakers, and the schedule with times, estimated when there is no agenda), and what the page still needs before publishing.',
       inputSchema: z.object({ slug: z.string() }),
       execute: async ({ slug }) => {
-        const hit = await eventBySlug(store, slug);
-        if (!hit) return { error: `No event with slug "${slug}".` };
-        const d = hit.doc;
+        const d = await eventBySlug<EventDoc>(store, slug);
+        if (!d) return { error: `No event with slug "${slug}".` };
         return {
           ...summary(d),
           endsAt: d.endsAt ? formatZurich(d.endsAt) : null,
@@ -195,7 +160,7 @@ export function buildTools(store: ContentStore, log: ChangeLog, now: () => Date 
           meetupUrl: d.meetupUrl ?? null,
           practical: d.practical ?? [],
           programme: await eventProgramme(store, d),
-          hasUnpublishedChanges: hit.hasDraft,
+          hasUnpublishedChanges: d.hasDraft,
           missingBeforePublishing: readiness(d)
             .filter((c) => !c.ok)
             .map((c) => `${c.label}: ${c.why}`),
@@ -252,22 +217,16 @@ export function buildTools(store: ContentStore, log: ChangeLog, now: () => Date 
 
     updateEventDraft: tool({
       description:
-        'Change an existing meetup (venue, date, start time, status like full/postponed/cancelled, description, Meetup link, "good to know", programme). Writes a DRAFT; the live page changes only after an organiser publishes. Only pass the fields that change.',
+        'Change an existing meetup (venue, date, start time, status like full/postponed/cancelled, description, Meetup link, "good to know"). For the programme use setEventProgramme. Writes a DRAFT; the live page changes only after an organiser publishes. Only pass the fields that change.',
       inputSchema: eventFields.extend({ slug: z.string().describe('The event URL slug (from findEvents)') }),
       execute: async ({ slug, ...fields }) => {
-        const hit = await eventBySlug(store, slug);
-        if (!hit) return { error: `No event with slug "${slug}".` };
-        const set = toSanityFields(fields, hit.doc);
-        const changes = Object.entries(set)
-          .filter(([f, v]) => !same(hit.doc[f], v))
-          .map(([field, after]) => ({ field, before: hit.doc[field] ?? null, after }));
-        if (!changes.length) return { unchanged: true };
-        const draftId = draftIdOf(hit.publishedId);
-        if (hit.hasDraft) await store.patchDraft(draftId, set);
-        else await store.saveDraft({ ...strip(hit.doc), _id: draftId, ...set });
-        log.record({ id: hit.publishedId, type: 'events', slug, title: String(set.title ?? hit.doc.title ?? slug), created: false }, changes);
-        const missing = readiness({ ...hit.doc, ...set } as EventDocumentForReadiness).filter((c) => !c.ok);
-        return { updated: slug, draft: true, changed: changes.map((c) => c.field), missingBeforePublishing: missing.map((c) => c.label) };
+        const doc = await eventBySlug<EventDoc>(store, slug);
+        if (!doc) return { error: `No event with slug "${slug}".` };
+        const set = toSanityFields(fields, doc);
+        const changed = await writeDraft(store, log, doc, 'events', String(set.title ?? doc.title ?? slug), set, {}, slug);
+        if (!changed.length) return { unchanged: true };
+        const missing = readiness({ ...doc, ...set } as EventDocumentForReadiness).filter((c) => !c.ok);
+        return { updated: slug, draft: true, changed, missingBeforePublishing: missing.map((c) => c.label) };
       },
     }),
 
@@ -277,11 +236,8 @@ export function buildTools(store: ContentStore, log: ChangeLog, now: () => Date 
       execute: async ({ twintNote }) => {
         const [current] = preferDrafts(await store.query<SanityDoc[]>(`*[_type == "siteSettings"]`));
         if (!current) return { error: 'Site settings do not exist yet; create them in the Studio first.' };
-        const publishedId = publishedIdOf(current._id);
-        const before = current.twintNote ?? null;
-        if (current._id === publishedId) await store.saveDraft({ ...strip(current), _id: draftIdOf(publishedId), twintNote });
-        else await store.patchDraft(current._id, { twintNote });
-        log.record({ id: publishedId, type: 'siteSettings', title: 'Site settings', created: false }, [{ field: 'twintNote', before, after: twintNote }]);
+        const changed = await writeDraft(store, log, current, 'siteSettings', 'Site settings', { twintNote });
+        if (!changed.length) return { unchanged: true };
         return { updated: 'twintNote', draft: true };
       },
     }),

@@ -3,6 +3,7 @@
  * flow from the video ad, who may change a draft, the limits, the email staying private, and
  * prompt-injection attempts.
  */
+import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import {
   CFP_ACTIONS,
@@ -223,6 +224,102 @@ describe('only the thread owner can change or submit', () => {
     const results = await Promise.all([handleCfpAction(a, dp), handleCfpAction(a, dp)]);
     expect(n).toBe(1);
     expect(results.sort()).toEqual(['already submitting', 'submitted'].sort());
+  });
+
+  it('is sent once even when Slack fails right after: the draft does not come back', async () => {
+    const { store, d } = await adaThread();
+    const s = fakeSlack();
+    s.slack.post = async () => {
+      throw new Error('Slack chat.postMessage: ratelimited');
+    };
+    const a = { team: T, user: ADA_ID, channel: C, action: CFP_ACTIONS.submit, value: d.id };
+    const dp = deps({ store, slack: s.slack });
+    expect(await handleCfpAction(a, dp)).toBe('submitted');
+    expect(await handleCfpAction(a, dp)).toBe('gone');
+  });
+
+  it('a Submit that never finished is finished as it was sent, before anything is edited', async () => {
+    const { store, drafts, d } = await adaThread();
+    drafts.get(d.id)!.status = 'stalled';
+    expect(await store.update(d.id, { team: T, user: ADA_ID }, { fields: { title: 'Edited' } })).toBeNull();
+    const sent: { data: Record<string, unknown>; draftId: string }[] = [];
+    const s = fakeSlack();
+    const dp = deps({ store, slack: s.slack, submit: async (p) => (sent.push(p), { id: 'sub-1' }) });
+    expect(await handleCfpMessage(job({ text: 'change the title to Edited' }), dp)).toBe('submitted');
+    expect(sent).toMatchObject([{ draftId: d.id, data: { title: 'Testing without mocks' } }]);
+    expect(await store.byId(d.id)).toBeNull();
+    expect(s.publicText()).toContain('Proposal received');
+  });
+
+  it('a send that fails may have arrived: the draft stays as it was sent until a retry works, also when the retry fails', async () => {
+    const { store, d } = await adaThread();
+    const mine = { team: T, user: ADA_ID };
+    const s = fakeSlack();
+    const press = (over: object) =>
+      handleCfpAction(
+        { team: T, channel: C, user: ADA_ID, action: CFP_ACTIONS.submit, value: d.id, responseUrl: 'https://hooks.slack.com/x' },
+        deps({ store, slack: s.slack, ...over }),
+      );
+    const down = async () => {
+      throw new Error('timeout');
+    };
+    // Nothing was sent yet: still editable.
+    expect(await press({ slack: { ...s.slack, profile: down } })).toBe('failed');
+    expect((await store.byId(d.id))?.status).toBe('draft');
+    expect(await press({ submit: down })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    // The retry fails before it sends, then while it sends.
+    expect(await press({ slack: { ...s.slack, profile: down } })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    expect(await press({ submit: down })).toBe('failed');
+    expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    const sent: { data: { title?: string } }[] = [];
+    expect(await press({ submit: async (p: { data: { title?: string } }) => (sent.push(p), { id: 'sub-1' }) })).toBe('submitted');
+    expect(sent[0]!.data.title).toBe('Testing without mocks');
+  });
+
+  it('a stalled draft stays locked when the Slack profile lost its email or name, and takes an email so it can still be sent', async () => {
+    const { store, drafts, d } = await adaThread();
+    const mine = { team: T, user: ADA_ID };
+    drafts.get(d.id)!.status = 'stalled';
+    const locked = async () => {
+      expect((await store.byId(d.id))?.status).toBe('stalled');
+      expect(await store.update(d.id, mine, { fields: { title: 'Edited' } })).toBeNull();
+    };
+    const noName = fakeSlack([], { [ADA_ID]: { ...ADA, name: '' } });
+    expect(await handleCfpMessage(job({ text: 'hello?' }), deps({ store, slack: noName.slack }))).toBe('invalid');
+    await locked();
+    const noEmail = fakeSlack([], { [ADA_ID]: { ...ADA, email: null } });
+    const sent: { data: { title?: string; email?: string } }[] = [];
+    const dp = deps({ store, slack: noEmail.slack, submit: async (p) => (sent.push(p), { id: 'sub-1' }) });
+    expect(await handleCfpMessage(job({ text: 'hello?' }), dp)).toBe('needs email');
+    expect(JSON.stringify(noEmail.calls.find((c) => c.method === 'ephemeral')?.blocks)).toContain(CFP_ACTIONS.email);
+    await locked();
+    expect(await saveCfpEmail({ ...mine, email: 'ada@new.example', meta: JSON.stringify({ draftId: d.id }) }, dp)).toBe('email saved');
+    await locked();
+    expect(await handleCfpMessage(job({ text: 'done' }), dp)).toBe('submitted');
+    expect(sent[0]!.data).toMatchObject({ title: 'Testing without mocks', email: 'ada@new.example' });
+  });
+
+  it('a model that fails halfway: what the tools did is said, and every call counts', async () => {
+    const { store, usage, d } = await adaThread();
+    const failsAfter = (tool: string, input: object) => {
+      let n = 0;
+      return new MockLanguageModelV4({
+        doGenerate: (async () => {
+          if (n++) throw new Error('timeout');
+          return step([call('1', tool, input)], 'tool-calls');
+        }) as never,
+      });
+    };
+    const s = fakeSlack();
+    const turn = (model: MockLanguageModelV4) => handleCfpMessage(job({ text: 'go' }), deps({ store, slack: s.slack, model: () => model }));
+    expect(await turn(failsAfter('submitMyDraft', {}))).toBe('confirmation shown');
+    expect(s.calls.some((c) => c.method === 'ephemeral')).toBe(true);
+    expect(usage.filter((u) => u.kind === 'model_call').at(-1)!.amount).toBe(2);
+    expect(await turn(failsAfter('discardMyDraft', {}))).toBe('discarded');
+    expect(s.publicText()).toContain('I deleted your draft');
+    expect(await store.byId(d.id)).toBeNull();
   });
 
   it('one open draft per person: a second thread points back to the first', async () => {

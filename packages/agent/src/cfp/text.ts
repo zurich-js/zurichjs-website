@@ -3,6 +3,8 @@
  * bot can never post @channel, @here, a user or group mention, or a link, whatever it is asked.
  */
 
+export { maskEmail } from '../mrkdwn.ts';
+
 const ZWSP = '​';
 
 /**
@@ -20,13 +22,3 @@ export function escapeMrkdwn(s: string): string {
     .replace(/\bwww\./gi, `www${ZWSP}.`)
     .replace(/\b(mailto|tel|slack):/gi, `$1${ZWSP}:`);
 }
-
-/** g•••@example.com: the first letter and the domain, for the private confirmation only. */
-export function maskEmail(email: string): string {
-  const at = email.lastIndexOf('@');
-  if (at < 1) return '•••';
-  return `${email[0]}•••${email.slice(at)}`;
-}
-
-/** A plain_text or mrkdwn object with user content, never parsed for mentions or links. */
-export const mrkdwn = (text: string) => ({ type: 'mrkdwn', text: escapeMrkdwn(text), verbatim: true });

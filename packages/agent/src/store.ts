@@ -11,10 +11,10 @@ export interface ContentStore {
   /** GROQ over the raw perspective: drafts and published documents both come back. */
   query<T>(groq: string, params?: Record<string, unknown>): Promise<T>;
   getDocument(id: string): Promise<SanityDoc | null>;
-  /** Creates or replaces a draft. The id must start with `drafts.`. */
+  /** Creates a draft; fails when there is one already, so nobody's open draft is overwritten. The id must start with `drafts.`. */
   saveDraft(doc: SanityDoc): Promise<void>;
-  /** Sets fields on an existing draft. */
-  patchDraft(draftId: string, set: Record<string, unknown>): Promise<void>;
+  /** Sets fields on an existing draft. With `ifRevisionId`, fails when the draft changed since it was read. */
+  patchDraft(draftId: string, set: Record<string, unknown>, ifRevisionId?: string): Promise<void>;
   publish(draftId: string, publishedId: string): Promise<void>;
   /** Deletes a draft only; the published document (if any) stays as it is. */
   discardDraft(draftId: string): Promise<void>;
@@ -61,12 +61,13 @@ export function sanityStore(env: Env): ContentStore {
     saveDraft: async (doc) => {
       assertWritable();
       assertDraft(doc._id);
-      await client.createOrReplace(doc);
+      await client.create(doc);
     },
-    patchDraft: async (draftId, set) => {
+    patchDraft: async (draftId, set, ifRevisionId) => {
       assertWritable();
       assertDraft(draftId);
-      await client.patch(draftId).set(set).commit();
+      const patch = client.patch(draftId).set(set);
+      await (ifRevisionId ? patch.ifRevisionId(ifRevisionId) : patch).commit();
     },
     publish: async (draftId, publishedId) => {
       assertWritable();

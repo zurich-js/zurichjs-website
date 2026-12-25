@@ -4,6 +4,7 @@
  * confirmation. Separate from ../slack.ts, which belongs to the organiser bot.
  */
 import type { ModelMessage } from 'ai';
+import { slackCaller, wholeThread } from '../slack-http.ts';
 import { formatLabel, levelLabel, type CfpFields } from './fields.ts';
 import { escapeMrkdwn, maskEmail } from './text.ts';
 
@@ -24,7 +25,6 @@ export interface SlackProfile {
   jobTitle: string | null;
   /** image_original when present, else image_512; null for Slack's default avatar. */
   photoUrls: string[];
-  isBot: boolean;
 }
 
 export interface CfpSlack {
@@ -52,35 +52,25 @@ export const isSlackResponseUrl = (u: string) => {
 export function cfpSlackApi(env: Env, fetchImpl: typeof fetch = fetch): CfpSlack {
   const token = env.SLACK_CFP_BOT_TOKEN;
   if (!token) throw new Error('SLACK_CFP_BOT_TOKEN is not set');
-  const call = async <T>(method: string, body: Record<string, unknown>, form = false): Promise<T> => {
-    const res = await fetchImpl(`https://slack.com/api/${method}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json; charset=utf-8' },
-      body: form ? new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])).toString() : JSON.stringify(body),
-    });
-    const json = (await res.json()) as T & { ok: boolean; error?: string };
-    if (!json.ok) throw new Error(`Slack ${method}: ${json.error}`);
-    return json;
-  };
+  const call = slackCaller(token, fetchImpl);
   // Never let Slack parse names, mentions or links in what the bot posts.
   const safe = { parse: 'none', link_names: false, unfurl_links: false, unfurl_media: false };
   let me: string | undefined;
   return {
     botUserId: async () => (me ??= (await call<{ user_id: string }>('auth.test', {})).user_id),
-    replies: async (channel, ts) => (await call<{ messages: CfpSlackMessage[] }>('conversations.replies', { channel, ts, limit: 100 }, true)).messages,
+    replies: (channel, ts) => wholeThread<CfpSlackMessage>(call, channel, ts),
     post: async (channel, thread_ts, text, blocks) => void (await call('chat.postMessage', { channel, thread_ts, text, ...(blocks ? { blocks } : {}), ...safe })),
     ephemeral: async (channel, user, thread_ts, text, blocks) =>
       void (await call('chat.postEphemeral', { channel, user, ...(thread_ts ? { thread_ts } : {}), text, ...(blocks ? { blocks } : {}), parse: 'none', link_names: false })),
     async respond(url, body) {
       if (!isSlackResponseUrl(url)) throw new Error('Not a Slack response URL');
-      const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`Slack response_url ${res.status}`);
     },
     async profile(user) {
       const { user: u } = await call<{
         user: {
           real_name?: string;
-          is_bot?: boolean;
           profile?: { real_name?: string; display_name?: string; email?: string; title?: string; image_original?: string; image_512?: string; is_custom_image?: boolean };
         };
       }>('users.info', { user }, true);
@@ -90,7 +80,6 @@ export function cfpSlackApi(env: Env, fetchImpl: typeof fetch = fetch): CfpSlack
         email: p.email?.trim() || null,
         jobTitle: p.title?.trim() || null,
         photoUrls: p.is_custom_image === false ? [] : [p.image_original, p.image_512].filter((x): x is string => !!x),
-        isBot: !!u.is_bot,
       };
     },
     openView: async (trigger_id, view) => void (await call('views.open', { trigger_id, view })),

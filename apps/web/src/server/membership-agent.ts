@@ -22,7 +22,7 @@ import { lastDay, longDate, shortDateTime } from './dates.ts';
 import { FORMAT_FIELDS, formatProblem, formattedMemberMessages, statusText, type MemberFormat } from './membership-format.ts';
 import { whyNot, type MemberAction } from './membership-actions.ts';
 import { resignationLabel } from './membership.ts';
-import { CONFIRM_RESIGNATION, UNDO_RESIGNATION, esc, type SlackBlock } from './membership-slack.ts';
+import { CONFIRM_RESIGNATION, esc, undoButton, type SlackBlock } from './membership-slack.ts';
 
 const STATUSES = ['pending', 'active', 'past_due', 'imported_manual', 'resigning', 'ended'] as const satisfies readonly Status[];
 const MAX_RESULTS = 15;
@@ -93,14 +93,12 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
       description: 'How many members there are, and how many in each status (including resignations waiting for the board and confirmed ones).',
       inputSchema: z.object({}),
       execute: async () => {
-        const all = await store.search({ limit: 5000 });
-        const byStatus = Object.fromEntries(STATUSES.map((s) => [s, all.filter((m) => m.status === s).length]));
-        const resigning = all.filter((m) => m.status === 'resigning');
+        const [counts, confirmed] = await Promise.all([store.statusCounts(), store.confirmedResignations()]);
         return {
-          members: all.filter((m) => isMember(m.status)).length,
-          byStatus,
-          resignationsWaitingForBoard: resigning.filter((m) => resignationState(m) === 'waiting').length,
-          resignationsConfirmed: resigning.filter((m) => resignationState(m) === 'confirmed').length,
+          members: STATUSES.filter(isMember).reduce((n, s) => n + (counts[s] ?? 0), 0),
+          byStatus: Object.fromEntries(STATUSES.map((s) => [s, counts[s] ?? 0])),
+          resignationsWaitingForBoard: (counts.resigning ?? 0) - confirmed,
+          resignationsConfirmed: confirmed,
           note: 'Members = active, past due, paid manually (cash/bank) and resigning (still members until their paid period ends).',
         };
       },
@@ -185,8 +183,8 @@ export function membershipTools(store: MemberStore, cards: MemberCards): ToolSet
 }
 
 /**
- * The member list as Slack messages for the thread. The addresses are only in the blocks:
- * a later turn reads the thread's `text` (threadToMessages), so they never reach the model.
+ * The member list as Slack messages for the thread. The addresses are only in the blocks: a later
+ * turn reads the thread's `text`, and threadToMessages removes addresses from the bot's own posts.
  */
 export function memberListMessages(members: Member[]): { text: string; blocks: SlackBlock[] }[] {
   const chunks: string[] = [];
@@ -251,21 +249,7 @@ export function memberCardBlocks(members: Member[]): SlackBlock[] {
                 },
               ]
             : []),
-          {
-            type: 'button',
-            action_id: UNDO_RESIGNATION,
-            value: `agent:${m.id}`,
-            text: { type: 'plain_text', text: 'Undo resignation' },
-            confirm: {
-              title: { type: 'plain_text', text: 'Undo this resignation?' },
-              text: {
-                type: 'mrkdwn',
-                text: `Only when ${esc(m.name)} asked for it. The membership continues${m.stripeSubscriptionId ? ' and renews as before' : ''}. They are emailed.`,
-              },
-              confirm: { type: 'plain_text', text: 'Undo' },
-              deny: { type: 'plain_text', text: 'Cancel' },
-            },
-          },
+          undoButton(m, `agent:${m.id}`),
         ],
       },
     ];

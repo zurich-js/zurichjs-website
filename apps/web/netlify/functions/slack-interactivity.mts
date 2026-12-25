@@ -22,6 +22,8 @@
 import {
   allowlist,
   copyView,
+  decodeButton,
+  escMrkdwn,
   handleButton,
   handleTalkEmailClick,
   isTalkEmailAction,
@@ -31,9 +33,6 @@ import {
   slackApi,
   talkEmailCard,
   verifySlackRequest,
-  type ButtonAction,
-  type ButtonValue,
-  type ButtonValues,
 } from '@zurichjs/agent';
 import { siteOrigin } from '../../src/server/auth.ts';
 import { sendTalkScheduledEmails } from '../../src/server/talk-scheduled.ts';
@@ -89,7 +88,7 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
       } catch (err) {
         console.error('[membership] review click failed', err);
         await membershipSlack(env)
-          .ephemeral(click.channel, click.user, `That did not work (${(err as Error).message}). Nothing changed; try again in a minute.`)
+          .ephemeral(click.channel, click.user, `That did not finish (${escMrkdwn((err as Error).message)}). Look the member up before you try again.`)
           .catch(() => undefined);
       }
     })();
@@ -114,22 +113,19 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
     else await work;
     return new Response(null, { status: 200 });
   }
-  if (action.action_id !== 'publish' && action.action_id !== 'discard') return new Response(null, { status: 200 });
+  const button = action.action_id;
+  if (button !== 'publish' && button !== 'discard') return new Response(null, { status: 200 });
 
   const work = (async () => {
     const env = process.env;
     const slack = slackApi(env);
     const threadTs = payload.message?.thread_ts ?? payload.message?.ts ?? '';
+    const say = (text: string, blocks?: unknown[]) =>
+      slack.post(payload.channel!.id, threadTs, text, blocks).catch((err: Error) => console.error(`[slack-interactivity] not posted (${text}): ${err.message}`));
     try {
       const store = sanityStore(env);
-      const result = await handleButton(
-        action.action_id as ButtonAction,
-        JSON.parse(action.value) as ButtonValue | ButtonValues,
-        payload.user.id,
-        allowlist(env.SLACK_PUBLISHER_IDS),
-        store,
-      );
-      await slack.post(payload.channel!.id, threadTs, result.message);
+      const result = await handleButton(button, decodeButton(action.value), payload.user.id, allowlist(env.SLACK_PUBLISHER_IDS), store);
+      await say(result.message);
       // A talk proposal now on a meetup: offer to tell the speaker (deterministic, from the published documents).
       if (result.published?.length) {
         const talks = await scheduledTalks(result.published, store).catch((err: Error) => {
@@ -138,12 +134,12 @@ export default async (req: Request, context: { waitUntil?: (p: Promise<unknown>)
         });
         for (const t of talks) {
           const card = talkEmailCard(t);
-          await slack.post(payload.channel!.id, threadTs, card.text, card.blocks);
+          await say(card.text, card.blocks);
         }
       }
     } catch (err) {
       console.error('[slack-interactivity] failed', err);
-      await slack.post(payload.channel!.id, threadTs, `Sorry, that did not work (${(err as Error).message}). Nothing changed on the live site.`);
+      await say(`Sorry, that did not work (${escMrkdwn((err as Error).message)}). Press the button again in a minute: it carries on with the drafts that are left.`);
     }
   })();
   // Slack wants an answer within 3 seconds; finish the work after responding.
@@ -187,7 +183,7 @@ async function talkEmailClick(payload: Payload, action: { action_id: string; val
   } catch (err) {
     console.error('[slack-interactivity] speaker email failed', err);
     await slack
-      .post(channel, threadTs, `Sorry, that did not work (${(err as Error).message}). Press Send email again in a minute; it never sends the same email twice.`)
+      .post(channel, threadTs, `Sorry, that did not work (${escMrkdwn((err as Error).message)}). Press Send email again in a minute; it never sends the same email twice.`)
       .catch(() => undefined);
   }
 }

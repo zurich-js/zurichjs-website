@@ -14,6 +14,8 @@
  * the member cards under the agent's replies (membership-agent.ts; their values start
  * with `agent:`, and the outcome is posted in the thread instead of rewriting the reply).
  */
+import { escMrkdwn as esc } from '@zurichjs/agent/mrkdwn';
+import { allowlist, slackCaller } from '@zurichjs/agent/slack-http';
 import { slackEnvLabel, withSlackEnvLabel } from '@zurichjs/integrations';
 import { levelInfo, type Member, type MemberStore } from '@zurichjs/membership';
 import { resignReasonLabels, type ResignReason } from '../lib/membership.ts';
@@ -33,7 +35,7 @@ export const isMembershipAction = (id: string) => id === CONFIRM_RESIGNATION || 
 export const parseMemberButton = (value: string) => (value.startsWith('agent:') ? { memberId: value.slice(6), fromAgent: true } : { memberId: value, fromAgent: false });
 
 export const membershipChannel = (env: Env) => env.SLACK_MEMBERSHIP_CHANNEL_ID || env.SLACK_AGENT_CHANNEL_ID || undefined;
-export const approvers = (env: Env) => new Set((env.SLACK_MEMBERSHIP_APPROVER_IDS ?? '').split(/[\s,]+/).filter(Boolean));
+export const approvers = (env: Env) => allowlist(env.SLACK_MEMBERSHIP_APPROVER_IDS);
 
 export interface SlackBlock {
   type: string;
@@ -61,17 +63,7 @@ export function membershipSlack(env: Env, fetchImpl: Fetch = fetch): MembershipM
   const token = env.SLACK_AGENT_BOT_TOKEN;
   const channel = membershipChannel(env);
   if (!token || !channel) throw new SlackUnavailable('SLACK_AGENT_BOT_TOKEN and SLACK_MEMBERSHIP_CHANNEL_ID (or SLACK_AGENT_CHANNEL_ID) are needed');
-  const call = async <T>(method: string, body: Record<string, unknown>): Promise<T> => {
-    const res = await fetchImpl(`https://slack.com/api/${method}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8_000),
-    });
-    const json = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as T & { ok: boolean; error?: string };
-    if (!json.ok) throw new Error(`Slack ${method}: ${json.error}`);
-    return json;
-  };
+  const call = slackCaller(token, fetchImpl, 8_000);
   // Outside production every message says where it comes from (SLACK_ENV_LABEL: `local`, `preview`).
   const label = slackEnvLabel(env);
   const mark = (text: string) => withSlackEnvLabel(env, text);
@@ -87,8 +79,7 @@ export function membershipSlack(env: Env, fetchImpl: Fetch = fetch): MembershipM
   };
 }
 
-/** Slack mrkdwn needs &, < and > escaped in user text. */
-export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export { esc };
 
 export const who = (m: Member) => `*${esc(m.name)}*${m.organisationName ? ` for *${esc(m.organisationName)}*` : ''} (${esc(m.email)})`;
 
@@ -103,6 +94,20 @@ export async function notify(text: string, deps: { env: Env; slack?: MembershipS
   }
 }
 
+/** Undo resignation, which Slack asks to confirm: it emails the member. */
+export const undoButton = (m: Member, value: string) => ({
+  type: 'button',
+  action_id: UNDO_RESIGNATION,
+  value,
+  text: { type: 'plain_text', text: 'Undo resignation' },
+  confirm: {
+    title: { type: 'plain_text', text: 'Undo this resignation?' },
+    text: { type: 'plain_text', text: `Only when ${m.name.slice(0, 100)} asked for it. The membership continues. They get an email.` },
+    confirm: { type: 'plain_text', text: 'Undo' },
+    deny: { type: 'plain_text', text: 'Cancel' },
+  },
+});
+
 export function resignationCard(
   m: Member,
   /** null: Stripe could not be asked. */
@@ -115,7 +120,7 @@ export function resignationCard(
       ? `\n*Why:* ${[resignReasonLabels(why.reasons).join('; '), why.note && `_“${esc(why.note)}”_`].filter(Boolean).join('\n')}`
       : '\n_No reason given._';
   return {
-    text: `Resignation from ${m.name}`,
+    text: `Resignation from ${esc(m.name)}`,
     blocks: [
       {
         type: 'section',
@@ -151,18 +156,7 @@ export function resignationCard(
               deny: { type: 'plain_text', text: 'Cancel' },
             },
           },
-          {
-            type: 'button',
-            action_id: UNDO_RESIGNATION,
-            value: m.id,
-            text: { type: 'plain_text', text: 'Undo resignation' },
-            confirm: {
-              title: { type: 'plain_text', text: 'Undo this resignation?' },
-              text: { type: 'plain_text', text: `Only when ${m.name} asked for it. The membership continues. They get an email.` },
-              confirm: { type: 'plain_text', text: 'Undo' },
-              deny: { type: 'plain_text', text: 'Cancel' },
-            },
-          },
+          undoButton(m, m.id),
         ],
       },
     ],
@@ -220,14 +214,14 @@ export async function handleMembershipClick(
       return 'not_found';
     }
     if (r.result === 'not_resigning') {
-      await answer(`${r.member.name} is not resigning (the membership is ${r.member.status.replace('_', ' ')}). Nothing changed.`);
+      await answer(`${esc(r.member.name)} is not resigning (the membership is ${r.member.status.replace('_', ' ')}). Nothing changed.`);
       return 'not_resigning';
     }
-    const done = `:leftwards_arrow_with_hook: Resignation undone by <@${click.user}> on ${longDate((deps.now?.() ?? new Date()).toISOString())}. The membership continues.`;
-    if (click.fromAgent) await answer(`${done}${r.emailFailed ? ` The email to ${r.member.email} failed; please write to them by hand.` : ' They were emailed.'}`);
+    const done = `:leftwards_arrow_with_hook: Resignation undone by <@${click.user}> on ${longDate((deps.now?.() ?? new Date()).toISOString())}. The membership continues.${r.renewalPending ? ' :warning: Stripe does not renew it yet: the site tries again every day, so check Stripe if it ends soon.' : ''}`;
+    if (click.fromAgent) await answer(`${done}${r.emailFailed ? ` The email to ${esc(r.member.email)} failed; please write to them by hand.` : ' They were emailed.'}`);
     else
       await slack
-        .update(click.channel, click.ts, `Resignation from ${r.member.name}: undone`, [
+        .update(click.channel, click.ts, `Resignation from ${esc(r.member.name)}: undone`, [
           { type: 'section', text: { type: 'mrkdwn', text: `*Resignation* (bylaws Art. 5)\n${who(r.member)}` } },
           { type: 'context', elements: [{ type: 'mrkdwn', text: done }] },
         ])
@@ -245,27 +239,28 @@ export async function handleMembershipClick(
     return 'not_resigning';
   }
   if (r.result === 'already_confirmed') {
-    await answer(`${r.member.name}'s resignation is already confirmed. Nothing changed.`);
+    await answer(`${esc(r.member.name)}'s resignation is already confirmed. Nothing changed.`);
     return 'already_confirmed';
   }
   if (r.result === 'open_dues') {
-    await answer(`${r.member.name} still has ${r.dues} open invoice${r.dues === 1 ? '' : 's'}. Under the bylaws the resignation takes effect once paid. Nothing changed.`);
+    await answer(`${esc(r.member.name)} still has ${r.dues} open invoice${r.dues === 1 ? '' : 's'}. Under the bylaws the resignation takes effect once paid. Nothing changed.`);
     return 'open_dues';
   }
   const outcome = `:white_check_mark: Confirmed by <@${click.user}> on ${longDate((deps.now?.() ?? new Date()).toISOString())}.${r.lastPaidDay ? ` Ends ${r.lastPaidDay}.` : ''}`;
   if (click.fromAgent) await answer(outcome);
   else
     await slack
-      .update(click.channel, click.ts, `Resignation from ${r.member.name}: confirmed`, [
+      .update(click.channel, click.ts, `Resignation from ${esc(r.member.name)}: confirmed`, [
         { type: 'section', text: { type: 'mrkdwn', text: `*Resignation* (bylaws Art. 5)\n${who(r.member)}` } },
         { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] },
         {
           type: 'actions',
           block_id: 'membership_resignation',
-          elements: [{ type: 'button', action_id: UNDO_RESIGNATION, value: r.member.id, text: { type: 'plain_text', text: 'Undo resignation' } }],
+          elements: [undoButton(r.member, r.member.id)],
         },
       ])
       .catch((e: Error) => log(`[membership] card not updated: ${e.message}`));
-  if (r.emailFailed) await slack.ephemeral(click.channel, click.user, `Confirmed, but the email to ${r.member.email} failed. Please write to them by hand.`).catch(() => undefined);
+  if (r.emailFailed)
+    await slack.ephemeral(click.channel, click.user, `Confirmed, but the email to ${esc(r.member.email)} failed. Please write to them by hand.`).catch(() => undefined);
   return 'confirmed';
 }

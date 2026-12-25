@@ -8,6 +8,7 @@ import {
   copyMessages,
   copyView,
   copyableText,
+  decodeButton,
   signInternal,
   threadToMessages,
   verifyInternal,
@@ -103,7 +104,7 @@ describe('Block Kit summary', () => {
     expect(section.text!.text).not.toContain('legacy');
     const actions = blocks.find((b) => b.type === 'actions')!;
     expect(actions.elements!.map((e) => e.action_id)).toEqual(['publish', 'discard']);
-    expect(JSON.parse(actions.elements![0]!.value!)).toEqual({ id: 'evt-nov', type: 'events' });
+    expect(decodeButton(actions.elements![0]!.value!)).toEqual({ items: [{ id: 'evt-nov', type: 'events' }] });
     expect(JSON.stringify(blocks)).toContain('https://preview.example/events/nov');
   });
   it('parses the publisher allowlist', () => {

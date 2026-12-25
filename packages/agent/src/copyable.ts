@@ -6,6 +6,7 @@
  * The text is only in the message's blocks. A later turn reads the thread's `text` (threadToMessages),
  * so personal data that code puts here never reaches the model.
  */
+import { quietMrkdwn } from './mrkdwn.ts';
 
 export const OPEN_COPY = 'copy_open';
 /** Slack's text field holds 3000 characters; a longer text becomes several messages. */
@@ -33,7 +34,7 @@ export function copyMessages({ title, pieces }: Copyable): { text: string; block
   return parts.map((part, i) => {
     const label = `${title.slice(0, 200)}${parts.length > 1 ? ` (${i + 1} of ${parts.length})` : ''}`;
     return {
-      text: label,
+      text: quietMrkdwn(label),
       blocks: [
         { type: 'context', elements: [{ type: 'plain_text', text: label }] },
         // Not a mrkdwn code block: here Slack shows <, &, ` and addresses as they are.

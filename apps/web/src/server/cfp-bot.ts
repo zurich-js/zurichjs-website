@@ -29,8 +29,8 @@ export function cfpDb(env: Env): Queryable {
 /** Submit: the same speaker + pending talkSubmission + organiser note as the website form, "via Slack". */
 export const forwardCfp =
   (env: Env, deps: Partial<Parameters<typeof forwardForm>[2]> = {}): SubmitCfpProposal =>
-  async ({ data, photo, slackUserId }) => {
-    const r = await forwardForm('cfp', data as FormData<'cfp'>, { env, ...deps, ...(photo ? { photo } : {}), via: { slackUserId } });
+  async ({ data, photo, slackUserId, draftId }) => {
+    const r = await forwardForm('cfp', data as FormData<'cfp'>, { env, ...deps, ...(photo ? { photo } : {}), via: { slackUserId, draftId } });
     if (!r.ok) throw new Error(r.error ?? 'The proposal was not accepted');
     return { id: r.id ?? '' };
   };

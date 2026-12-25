@@ -6,6 +6,9 @@
 
 ## 2026-12-22
 
+- **Correction**: email addresses in the organisers' bot's own thread posts (reminder, sign-up and resignation outcomes) are removed before the model reads the thread; until now a later mention in such a thread sent them to the model provider ([Slack content agent](/systems/slack-agent.md)).
+- **Update**: the organisers' bot keeps every change when it does several at once, says when it stopped early, names unpublished changes a draft already held, and says what is live when a publish stops halfway; a failed hand-off is sent again by Slack ([Slack content agent](/systems/slack-agent.md), [CFP bot](/systems/cfp-bot.md)).
+- **Update**: putting a talk proposal on a meetup from Slack also shows the speaker's hidden profile, as a draft on the same card ([Slack content agent](/systems/slack-agent.md)).
 - **Update**: the organisers' bot gives data in the format asked for, as text to copy; code fills in member data, so the model still sees no email address (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).
 - **Correction**: a message that mentions the bot is marked as addressed to it. After a context-only message, the bot took the next request for context and did not act on it.
 - **Update**: the membership approvers can remind a member who pays by cash or bank transfer to set up automatic payment, and delete a sign-up that never paid, from Slack (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md), [Membership](/domains/membership/overview.md)).

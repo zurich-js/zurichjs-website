@@ -27,7 +27,7 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
     openFor: async (o) => [...drafts.values()].find((d) => mine(d, o)) ?? null,
     async create(t) {
       const open = await store.openFor(t);
-      if (open && open.threadTs !== t.threadTs) throw new OpenDraftExists(open);
+      if (open && open.threadTs !== t.threadTs) throw new OpenDraftExists();
       if (open) return open;
       if (await store.byThread(t)) throw new Error('This thread already holds someone else’s draft');
       const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
@@ -37,8 +37,8 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
     },
     async update(id, o, p) {
       const d = drafts.get(id);
-      if (!d || !mine(d, o) || d.status !== 'draft') return null;
-      if (p.fields) d.fields = structuredClone(p.fields);
+      if (!d || !mine(d, o) || d.status === 'submitting' || (d.status === 'stalled' && (p.fields || 'photo' in p))) return null;
+      if (p.fields) d.fields = { ...d.fields, ...structuredClone(p.fields) };
       if ('email' in p) d.email = p.email ?? null;
       if ('photo' in p) d.photo = p.photo ?? null;
       d.updatedAt = now();
@@ -46,13 +46,17 @@ export function memoryCfpStore(now: () => Date = () => new Date()) {
     },
     async claim(id, o) {
       const d = drafts.get(id);
-      if (!d || !mine(d, o) || d.status !== 'draft') return null;
+      if (!d || !mine(d, o) || d.status === 'submitting') return null;
       d.status = 'submitting';
       return structuredClone(d);
     },
     async release(id, o) {
       const d = drafts.get(id);
       if (d && mine(d, o)) d.status = 'draft';
+    },
+    async stall(id, o) {
+      const d = drafts.get(id);
+      if (d && mine(d, o)) d.status = 'stalled';
     },
     async remove(id, o) {
       return mine(drafts.get(id), o) ? drafts.delete(id) : false;
@@ -87,7 +91,6 @@ export const ADA: SlackProfile = {
   email: 'grace.ada@example.com',
   jobTitle: 'Frontend developer',
   photoUrls: ['https://avatars.slack-edge.com/2026/ada_original.png'],
-  isBot: false,
 };
 
 export function fakeSlack(thread: CfpSlackMessage[] = [], profiles: Record<string, SlackProfile> = {}) {

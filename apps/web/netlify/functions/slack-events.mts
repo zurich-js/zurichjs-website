@@ -26,8 +26,9 @@ export default async (req: Request) => {
   }
   const body = JSON.parse(raw) as { type: string; challenge?: string; event?: SlackEvent; event_id?: string };
   if (body.type === 'url_verification') return Response.json({ challenge: body.challenge });
-  // Slack retries when we are slow; the first delivery is already being handled.
-  if (req.headers.get('x-slack-retry-num')) return new Response(null, { status: 200 });
+  // Slack retries when we are slow, and then the first delivery is already being handled. After an
+  // error (our 500 below) nothing was, so that retry is worked on.
+  if (req.headers.get('x-slack-retry-num') && req.headers.get('x-slack-retry-reason') === 'http_timeout') return new Response(null, { status: 200 });
 
   // Only an explicit @mention starts the bot, in the channel and in threads alike. Thread replies
   // without a mention are people talking to each other: the bot reads them as context when it is
@@ -48,8 +49,13 @@ export default async (req: Request) => {
 
   const job = JSON.stringify({ channel: ev.channel, ts: ev.ts, threadTs: ev.thread_ts ?? ev.ts, user: ev.user, text: ev.text ?? '' });
   const url = new URL('/.netlify/functions/slack-agent-background', process.env.URL ?? req.url);
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-signature': await signInternal(secret!, job) }, body: job });
-  console.log(`[slack-events] mention handed to the agent (${url.pathname} → ${res.status})`);
-  if (!res.ok) console.error(`[slack-events] background function answered ${res.status}`);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-signature': await signInternal(secret!, job) }, body: job });
+    if (!res.ok) throw new Error(`${url.pathname} answered ${res.status}`);
+  } catch (err) {
+    console.error('[slack-events] not handed over; Slack sends it again', err);
+    return new Response(null, { status: 500 });
+  }
+  console.log(`[slack-events] ${ev.type} handed to the agent`);
   return new Response(null, { status: 200 });
 };

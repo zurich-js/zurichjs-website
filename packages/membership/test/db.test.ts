@@ -200,6 +200,17 @@ d('membership database', () => {
       expect((await store.update(m.id, { source: 'invited' }, board)).source).toBe('invited');
     });
 
+    it('counts the resignations the board has confirmed', async () => {
+      const before = await store.confirmedResignations();
+      const m = await store.create({ ...person, email: 'leaving@example.com', name: 'Leaving Soon', status: 'active' }, board);
+      await store.transition(m.id, { to: 'resigning', actor: { kind: 'member', id: 'u1' } });
+      expect(await store.confirmedResignations()).toBe(before);
+      await store.confirmResignation(m.id, board);
+      expect(await store.confirmedResignations()).toBe(before + 1);
+      await store.transition(m.id, { to: 'ended', actor: board, reason: 'resigned' });
+      expect(await store.confirmedResignations()).toBe(before);
+    });
+
     it('keeps the name a certificate was issued to, and changes an email only to a free address', async () => {
       const m = (await store.byEmail('ada@example.com'))!;
       const [cert] = await store.certificates(m.id);

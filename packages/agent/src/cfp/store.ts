@@ -27,8 +27,11 @@ export interface CfpDraft extends CfpThread {
   email: string | null;
   /** The answer to "Use your Slack photo on your speaker page?"; null until they choose. */
   photo: boolean | null;
-  /** `submitting` while a Submit press is being handled, so a double click cannot send twice. */
-  status: 'draft' | 'submitting';
+  /**
+   * `submitting` while a Submit press is being handled, so a double click cannot send twice. `stalled` when that
+   * never finished: the organisers may have it already, so it can only be submitted again as it is, not edited.
+   */
+  status: 'draft' | 'submitting' | 'stalled';
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,10 +40,8 @@ export type UsageKind = 'message' | 'submission' | 'model_call';
 
 /** The person already has an open draft in another thread (one open draft per person). */
 export class OpenDraftExists extends Error {
-  readonly draft: CfpDraft;
-  constructor(draft: CfpDraft) {
+  constructor() {
     super('An open CFP draft exists for this person');
-    this.draft = draft;
   }
 }
 
@@ -50,12 +51,14 @@ export interface CfpStore {
   openFor(o: CfpOwner): Promise<CfpDraft | null>;
   /** Starts a draft for this thread. Throws OpenDraftExists when the person has one elsewhere. */
   create(t: CfpThread): Promise<CfpDraft>;
-  /** Changes the owner's draft; null when the id is not theirs (or is being submitted). */
+  /** Changes the owner's draft; null when the id is not theirs (or is being submitted). A stalled one only takes an email. */
   update(id: string, owner: CfpOwner, patch: { fields?: CfpFields; email?: string | null; photo?: boolean | null }): Promise<CfpDraft | null>;
-  /** draft → submitting, only for the owner. Null when someone else's, missing or already submitting. */
+  /** draft or stalled → submitting, only for the owner. Null when someone else's, missing or already submitting. */
   claim(id: string, owner: CfpOwner): Promise<CfpDraft | null>;
   /** submitting → draft, after a failed or paused submit. */
   release(id: string, owner: CfpOwner): Promise<void>;
+  /** submitting → stalled, after a send that failed but may have arrived: only the same proposal can be sent again. */
+  stall(id: string, owner: CfpOwner): Promise<void>;
   remove(id: string, owner: CfpOwner): Promise<boolean>;
   /** Deletes drafts untouched for `days` days and usage rows older than two days. */
   purge(days: number): Promise<number>;
@@ -83,6 +86,11 @@ interface Row {
   updated_at: Date;
 }
 
+/** A Submit that has not finished after this long never will (the function was stopped). */
+export const CFP_SUBMIT_STALE_MINUTES = 5;
+const isStale = (r: Row) => r.status === 'submitting' && Date.now() - new Date(r.updated_at).getTime() > CFP_SUBMIT_STALE_MINUTES * 60_000;
+const CLAIMABLE = `(status = 'draft' or updated_at < now() - interval '${CFP_SUBMIT_STALE_MINUTES} minutes')`;
+
 const toDraft = (r: Row): CfpDraft => ({
   id: r.id,
   team: r.slack_team_id,
@@ -92,7 +100,7 @@ const toDraft = (r: Row): CfpDraft => ({
   fields: r.fields ?? {},
   email: r.contact_email,
   photo: r.photo_consent,
-  status: r.status,
+  status: isStale(r) ? 'stalled' : r.status,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
 });
@@ -118,7 +126,7 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       );
       if (made) return made;
       const mine = await store.openFor(t);
-      if (mine && (mine.channel !== t.channel || mine.threadTs !== t.threadTs)) throw new OpenDraftExists(mine);
+      if (mine && (mine.channel !== t.channel || mine.threadTs !== t.threadTs)) throw new OpenDraftExists();
       if (mine) return mine;
       throw new Error('This thread already holds someone else’s draft');
     },
@@ -126,11 +134,12 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       UUID.test(id)
         ? one(
             `update cfp_drafts set
-               fields = coalesce($4::jsonb, fields),
+               fields = fields || coalesce($4::jsonb, '{}'::jsonb),
                contact_email = case when $5::boolean then $6 else contact_email end,
                photo_consent = case when $7::boolean then $8 else photo_consent end,
-               updated_at = now()
-             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and status = 'draft'
+               updated_at = case when status = 'draft' then now() else updated_at end
+             where id = $1 and slack_team_id = $2 and slack_user_id = $3
+               and (status = 'draft' or ($4::jsonb is null and not $7::boolean and ${CLAIMABLE}))
              returning *`,
             [id, o.team, o.user, p.fields ? JSON.stringify(p.fields) : null, 'email' in p, p.email ?? null, 'photo' in p, p.photo ?? null],
           )
@@ -139,13 +148,21 @@ export function postgresCfpStore(db: Queryable): CfpStore {
       UUID.test(id)
         ? one(
             `update cfp_drafts set status = 'submitting', updated_at = now()
-             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and status = 'draft' returning *`,
+             where id = $1 and slack_team_id = $2 and slack_user_id = $3 and ${CLAIMABLE} returning *`,
             [id, o.team, o.user],
           )
         : Promise.resolve(null),
     async release(id, o) {
       if (!UUID.test(id)) return;
       await db.query(`update cfp_drafts set status = 'draft' where id = $1 and slack_team_id = $2 and slack_user_id = $3`, [id, o.team, o.user]);
+    },
+    async stall(id, o) {
+      if (!UUID.test(id)) return;
+      await db.query(
+        `update cfp_drafts set status = 'submitting', updated_at = now() - interval '${CFP_SUBMIT_STALE_MINUTES + 1} minutes'
+         where id = $1 and slack_team_id = $2 and slack_user_id = $3`,
+        [id, o.team, o.user],
+      );
     },
     async remove(id, o) {
       if (!UUID.test(id)) return false;

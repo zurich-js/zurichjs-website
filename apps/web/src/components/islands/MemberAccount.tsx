@@ -350,7 +350,7 @@ function MemberPortal({
     setBusy(what);
     setError(null);
     const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
-    const body = (await res?.json().catch(() => ({}))) as { ok?: boolean; url?: string; error?: string } | undefined;
+    const body = (await res?.json().catch(() => ({}))) as { ok?: boolean; url?: string; error?: string; renewalPending?: boolean } | undefined;
     setBusy('');
     if (res?.status === 401) return onSignedOut();
     if (!res?.ok || !body?.ok)
@@ -444,7 +444,13 @@ function MemberPortal({
                 disabled={!!busy}
                 onClick={async () => {
                   const r = await post('/api/membership/resign/undo', 'undo');
-                  if (r) onChanged();
+                  if (!r) return;
+                  onChanged();
+                  if (r.renewalPending)
+                    setError({
+                      at: 'card',
+                      message: `Your membership continues, but the automatic payment is not back on yet. We try again every day. If it still ends, write to ${contactEmail}.`,
+                    });
                 }}
               >
                 {busy === 'undo' ? 'Resubscribing…' : 'Resubscribe'}

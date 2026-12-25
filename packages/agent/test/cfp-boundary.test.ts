@@ -85,7 +85,7 @@ describe('the CFP bot import boundary', () => {
   });
 
   it('the organiser bot files it may use import nothing of the organiser bot', () => {
-    expect(importsOf(join(agentSrc, 'signatures.ts'))).toEqual([]);
+    for (const f of ['signatures.ts', 'mrkdwn.ts', 'slack-http.ts']) expect(importsOf(join(agentSrc, f)), f).toEqual([]);
     expect(importsOf(join(agentSrc, 'model.ts')).every((s) => s.startsWith('@ai-sdk/') || s === 'ai')).toBe(true);
   });
 });

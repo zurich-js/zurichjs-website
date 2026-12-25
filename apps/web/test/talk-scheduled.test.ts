@@ -51,6 +51,21 @@ describe('talk-scheduled email', () => {
     expect(r.calls[2]!.headers['idempotency-key']).toBe(r.calls[0]!.headers['idempotency-key']);
   });
 
+  it('sends the same email again on a retry that day, which Resend needs, and goes on after a failed one', async () => {
+    const r = resend();
+    const at = (time: string) => ({ env, origin: 'https://zurichjs.com', fetch: r.fetch, now: Date.parse(`2026-11-11T${time}Z`) });
+    await sendTalkScheduledEmails(talk, talk.speakers.slice(0, 1), at('09:00:00'));
+    await sendTalkScheduledEmails(talk, talk.speakers.slice(0, 1), at('17:30:00'));
+    expect(r.calls[1]!.body).toEqual(r.calls[0]!.body);
+    const flaky = (async (url: string, init: RequestInit) =>
+      String(init.body).includes('ada@example.com') ? new Response('no', { status: 422 }) : r.fetch(url, init)) as typeof globalThis.fetch;
+    const out = await sendTalkScheduledEmails(talk, talk.speakers, { ...at('18:00:00'), fetch: flaky });
+    expect(out.map((o) => [o.speaker.id, o.sent, !!o.error])).toEqual([
+      ['spk-ada', false, true],
+      ['spk-grace', true, false],
+    ]);
+  });
+
   it('replies to hello@zurichjs.com when FORMS_TO is not set', async () => {
     const r = resend();
     await sendTalkScheduledEmails(talk, talk.speakers.slice(0, 1), { env: { RESEND_API_KEY: 're_test' }, origin: 'https://zurichjs.com', fetch: r.fetch });

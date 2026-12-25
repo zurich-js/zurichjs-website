@@ -1,5 +1,9 @@
 # Knowledge updates
 
+## 2026-12-24
+
+- Added an unlisted [invitation page](/systems/web.md) with [search indexing disabled](/systems/seo.md).
+
 ## 2026-12-22
 
 - **Update**: the organisers' bot gives data in the format asked for, as text to copy; code fills in member data, so the model still sees no email address (owner, 22nd December 2026; [Slack content agent](/systems/slack-agent.md)).

@@ -18,6 +18,7 @@ import {
   stateChangeTimes,
   upcomingEvents,
   type Event,
+  type SaneOnSite,
   type SaneRegistrationState,
 } from '../src/index.ts';
 
@@ -270,17 +271,37 @@ describe('feedback availability', () => {
 });
 
 describe('onSiteTicketing', () => {
-  const onSite = (state: SaneRegistrationState, over: Partial<Event> = {}, price?: { amountMinor: string; currency: string }) =>
-    ev({ sane: { url: 'https://sane.events/events/zurichjs/feb', state, onSite: { event: 'feb', price } }, ...over });
+  const chf = { amountMinor: '4950', currency: 'CHF' };
+  const onSite = (state: SaneRegistrationState, over: Partial<Event> = {}, more: Partial<SaneOnSite> = {}) =>
+    ev({ sane: { url: 'https://sane.events/events/zurichjs/feb', state, onSite: { event: 'feb', ...more } }, ...over });
   const before = at(doors - HOUR);
   const ticketing = chainTicketing(onSiteTicketing, saneTicketing, meetupTicketing('https://www.meetup.com/zurich-js/'));
   const shown = (e: Event) => presentEvent(e, { now: before, ticketing });
 
   it('leads to the ticket section of the event page', () => {
     expect(shown(onSite('open')).cta).toEqual({ kind: 'rsvp', label: 'Get a free ticket', href: `/events/${ev().slug}#tickets` });
-    expect(shown(onSite('open', {}, { amountMinor: '4950', currency: 'CHF' }))).toMatchObject({ cta: { kind: 'buy', label: 'Get tickets' }, cost: 'CHF 49.50' });
+    expect(shown(onSite('open', {}, { price: chf }))).toMatchObject({ cta: { kind: 'buy', label: 'Get tickets' }, cost: 'CHF 49.50' });
     expect(shown(onSite('sold_out', { status: 'full' })).cta).toMatchObject({ kind: 'waitlist', label: 'Join the waiting list' });
     expect(shown(onSite('not_open_yet', { status: 'rsvp-soon' })).cta).toMatchObject({ kind: 'follow', label: 'See when tickets open' });
+  });
+
+  it('says what a ticket takes', () => {
+    const note = (more: Partial<SaneOnSite>) => shown(onSite('open', {}, more)).ctaNote;
+    expect(note({})).toBe('You need a name and an email. Your ticket arrives by email.');
+    expect(note({ hasQuestions: true })).toBe('You need a name, an email and answers to the organisers’ questions. Your ticket arrives by email.');
+    expect(note({ needsAccount: true })).toBe('You sign in first. Your ticket arrives by email.');
+    expect(note({ needsAccount: true, hasQuestions: true })).toBe('You sign in first, and answer the organisers’ questions. Your ticket arrives by email.');
+    expect(note({ price: chf })).toBe('You pay on this site. Your ticket arrives by email.');
+    expect(note({ price: chf, needsAccount: true })).toBe('You sign in first, then pay. Your ticket arrives by email.');
+  });
+
+  it('uses the words of the button in the label', () => {
+    expect(shown(onSite('open')).stateLabel).toBe('RSVP open');
+    expect(shown(onSite('open', {}, { price: chf })).stateLabel).toBe('Tickets on sale');
+    expect(shown(onSite('sold_out', { status: 'full' })).stateLabel).toBe('Full, waiting list open');
+    // Sane has a waiting list for free tickets only.
+    expect(shown(onSite('sold_out', { status: 'full' }, { price: chf }))).toMatchObject({ stateLabel: 'Sold out', cta: { kind: 'none', label: 'Sold out' } });
+    expect(shown(ev({ status: 'full' })).stateLabel).toBe('Full, waitlist open');
   });
 
   it.each(['closed', 'ended', 'cancelled'] as const)('never sends people to Meetup when Sane says %s', (state) => {

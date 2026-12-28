@@ -52,8 +52,16 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
   const ctaFrom = (fallback: EventPresentation['cta'], fallbackNote: string) =>
     action ? { cta: { kind: action.kind, label: action.label, href: action.href, external: action.external }, ctaNote: action.note } : { cta: fallback, ctaNote: fallbackNote };
 
+  const onSite = ev.sane?.onSite;
   // Registration on this site that Sane has closed before the start: the button says so, and the label must too.
-  const openLabel = ev.sane?.onSite && (ev.sane.state === 'closed' || ev.sane.state === 'ended' || ev.sane.state === 'cancelled') ? 'Registration closed' : 'RSVP open';
+  const openLabel =
+    onSite && (ev.sane!.state === 'closed' || ev.sane!.state === 'ended' || ev.sane!.state === 'cancelled')
+      ? 'Registration closed'
+      : onSite?.price
+        ? 'Tickets on sale'
+        : 'RSVP open';
+  // The same words as the button: Meetup has a waitlist, tickets on this site have a waiting list, and tickets with a price have none.
+  const fullLabel = onSite ? (onSite.price ? 'Sold out' : 'Full, waiting list open') : 'Full, waitlist open';
 
   const base: EventPresentation = {
     state,
@@ -91,12 +99,12 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
     case 'full':
       return {
         ...base,
-        stateLabel: 'Full, waitlist open',
+        stateLabel: fullLabel,
         ...ctaFrom(
           { kind: 'waitlist', label: 'Join the waitlist on Meetup', href: ev.meetupUrl, external: true },
           'This meetup is full. Meetup runs the waitlist, and places often open up on the day.',
         ),
-        pills: [{ text: typeLabel }, { text: 'Full, waitlist open' }],
+        pills: [{ text: typeLabel }, { text: fullLabel }],
       };
     case 'postponed':
       return {

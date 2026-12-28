@@ -39,6 +39,10 @@ export interface SaneOnSite {
   event: string;
   /** The lowest price now, when every ticket has one. Missing when any ticket is free. */
   price?: { amountMinor: string; currency: string; from?: true };
+  /** Only people who are signed in get a ticket. */
+  needsAccount?: true;
+  /** The form has questions everyone must answer. */
+  hasQuestions?: true;
 }
 
 /** What kind of event it is. Sanity has meetups only; the others come from Sane. */

@@ -31,8 +31,8 @@ interface Props {
 const { next, now, ticketing, photos: PHOTOS, meetupGroupUrl } = Astro.props;
 const p = next ? presentEvent(next, { now, ticketing }) : null;
 // Only states that change whether to come are shown; "RSVP open" and the price are not (review).
-const NOTICE: Partial<Record<string, string>> = { full: 'Full, waitlist open', postponed: 'Postponed', cancelled: 'Cancelled', live: 'Happening now', tbc: 'Date to be confirmed' };
-const notice = p ? NOTICE[p.state] : undefined;
+const NOTICE = ['full', 'postponed', 'cancelled', 'live', 'tbc'];
+const notice = p && NOTICE.includes(p.state) ? p.stateLabel : undefined;
 const tile = 'relative block min-h-0 aspect-square rounded-card overflow-hidden bg-ink';
 // The meetup's own artwork from Sanity, in the card (Bogdan's review: the graphics added so much).
 const art = next?.cover;

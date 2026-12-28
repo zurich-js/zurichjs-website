@@ -1,5 +1,5 @@
 import { eventHref } from './state.ts';
-import type { Event, EventState, SaneRegistrationState } from './types.ts';
+import type { Event, EventState, SaneOnSite, SaneRegistrationState } from './types.ts';
 
 /**
  * Seam for where people get a place at an event: tickets on this site with Sane behind
@@ -105,6 +105,12 @@ export function ticketState(registration: SaneRegistrationState, types: SaneTick
   return registration;
 }
 
+/** What someone needs for a free ticket, in one sentence. */
+function whatItTakes({ needsAccount, hasQuestions }: SaneOnSite): string {
+  if (needsAccount) return hasQuestions ? 'You sign in first, and answer the organisers’ questions.' : 'You sign in first.';
+  return hasQuestions ? 'You need a name, an email and answers to the organisers’ questions.' : 'You need a name and an email.';
+}
+
 /** The id of the ticket section on an event page. */
 export const TICKETS_ANCHOR = 'tickets';
 
@@ -129,12 +135,19 @@ export const onSiteTicketing: TicketingProvider = {
       case 'not_open_yet':
         return { kind: 'follow', label: 'See when tickets open', href, note: '' };
       case 'sold_out':
+        // Sane has a waiting list for free tickets only.
+        if (sane.onSite.price) return { kind: 'none', label: 'Sold out', note: 'Every ticket is sold.' };
         return { kind: 'waitlist', label: 'Join the waiting list', href, note: 'Every seat is taken. We email you when one opens up.' };
       default:
         if (state === 'full') return { kind: 'waitlist', label: 'Join the waiting list', href, note: '' };
         return sane.onSite.price
-          ? { kind: 'buy', label: 'Get tickets', href, note: 'You pay on this site. Your ticket arrives by email.' }
-          : { kind: 'rsvp', label: 'Get a free ticket', href, note: 'You need a name and an email. Your ticket arrives by email.' };
+          ? {
+              kind: 'buy',
+              label: 'Get tickets',
+              href,
+              note: `${sane.onSite.needsAccount ? 'You sign in first, then pay.' : 'You pay on this site.'} Your ticket arrives by email.`,
+            }
+          : { kind: 'rsvp', label: 'Get a free ticket', href, note: `${whatItTakes(sane.onSite)} Your ticket arrives by email.` };
     }
   },
 };

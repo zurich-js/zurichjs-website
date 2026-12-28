@@ -252,6 +252,12 @@ export interface SitemapEntry {
   priority?: number;
 }
 
+/**
+ * Structured data as the text of a script element. A `<` in it is written as an escape JSON reads the same way, so a
+ * title that holds `</script>` cannot end the element.
+ */
+export const jsonLdText = (schemas: JsonLd[]): string => JSON.stringify(schemas.length === 1 ? schemas[0] : schemas).replace(/</g, '\\u003c');
+
 const xmlEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function sitemapXml(entries: SitemapEntry[]): string {

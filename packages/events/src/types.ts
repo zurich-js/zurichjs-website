@@ -2,7 +2,7 @@
  * Domain types for the ZurichJS site. Content sources (Sanity, sample data)
  * map into these; pages and islands only ever see these shapes.
  *
- * Workshops are de-scoped for now (see docs/reference/decisions/index.md), so every event is a meetup.
+ * Sanity only has meetups. Workshops and hackathons come from the site's organisation on Sane (`Event.format`).
  */
 
 /**

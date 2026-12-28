@@ -3,7 +3,7 @@ type: System
 title: Local development
 description: Setting up the workspace, the commands CI runs, the Docker stack behind just up, and running donations and the Slack bots on a laptop.
 tags: [setup, commands, docker]
-timestamp: '2026-11-23T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Local development
@@ -20,6 +20,7 @@ pnpm dev                                   # http://localhost:4321 (reads Sanity
 CONTENT_SOURCE=sample BUILD_NOW=2026-11-01T12:00:00+01:00 pnpm build   # the deterministic build CI uses
 pnpm lint && pnpm lint:ui && pnpm format:check && pnpm knip && pnpm typecheck && pnpm test
 pnpm e2e                                   # Playwright against apps/web/dist (build first); includes visual regression
+pnpm e2e:tickets                           # getting, buying and cancelling tickets, against a fake Sane (builds for itself)
 node tools/serve-dist.mjs 4321 &           # serve the build like Netlify (pretty URLs, _redirects and netlify.toml redirects)
 node tools/seo/compare.mjs --base http://localhost:4321   # SEO and LLM parity gate
 pnpm agent "change the venue of the next meetup to …"     # the Slack content agent, from the terminal
@@ -35,6 +36,7 @@ pnpm speaker-link <speaker-id>             # a speaker's private profile link (3
 | `typecheck`                 | `typecheck` in every workspace package: `astro check` for the site, `tsc` for the Studio and the packages    |
 | `test`                      | Vitest for every package, the API handlers, the rebuild logic and `tools/agents.test.ts`                     |
 | `e2e`                       | Playwright                                                                                                   |
+| `e2e:tickets`               | the ticket journeys against a fake Sane ([Testing](/systems/testing.md))                                     |
 | `seo:snapshot`, `seo:check` | `tools/seo/snapshot.mjs` and `tools/seo/compare.mjs`                                                         |
 | `membership:*`              | the member import, the Stripe setup and the signature upload ([Membership](/domains/membership/overview.md)) |
 | `partners:seed`             | adds the partners missing from a local database ([Partners](/domains/partners/overview.md), "Seeding")       |

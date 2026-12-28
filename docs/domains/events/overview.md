@@ -1,14 +1,14 @@
 ---
 type: Domain
 title: Events
-description: ZurichJS meetups as a domain: the clock-based state machine, schedules and times, readiness before publishing, feedback windows, and where people get a place (Meetup and Sane).
+description: ZurichJS meetups as a domain: the clock-based state machine, schedules and times, readiness before publishing, feedback windows, and where people get a place (tickets on this site through Sane, or Meetup).
 tags: [events, meetups, state-machine]
-timestamp: "2026-11-19T00:00:00Z"
+timestamp: "2026-12-28T00:00:00Z"
 ---
 
 # Events
 
-Every event is a free meetup that people RSVP to on Meetup, or get a free ticket for on Sane where linked. Workshops, pro meetups and paid tickets were removed (owner, 2026-10-31 and 2026-11-01). The rules live in `packages/events` (`@zurichjs/events`), a package with no dependencies, so the site, the islands, the Slack agent and the tests share them.
+Events are meetups, and workshops or hackathons when the site's organisation on Sane has them. People get a ticket on the event page, with Sane behind it, or RSVP on Meetup when the event is not on Sane. Paid tickets and workshops came back with Sane (owner, 28th December 2026); they had been removed on 2026-10-31 and 2026-11-01. The rules live in `packages/events` (`@zurichjs/events`), a package with no dependencies, so the site, the islands, the Slack agent and the tests share them.
 
 ## State machine
 
@@ -58,14 +58,40 @@ The Studio shows these as the Readiness tab and badge; the Slack agent's Publish
 
 ## Where people get a place
 
-`TicketingProvider` (`packages/events/src/ticketing.ts`) turns an event and its state into one action (`rsvp`, `waitlist`, `buy`, `follow` or `none`). Pages render the action and never branch on the provider.
+`TicketingProvider` (`packages/events/src/ticketing.ts`) turns an event and its state into one action (`rsvp`, `waitlist`, `buy`, `follow` or `none`). Pages render the action and never branch on the provider. `apps/web/src/lib/ticketing.ts` chains three; the first with an answer wins:
 
-- **Meetup** (`meetupTicketing`): RSVP while open, the waitlist when full, follow otherwise. An outbound RSVP click is not a registration.
-- **Sane, free tickets side by side with Meetup** (owner decision): an event links to its Sane event in Sanity (the Studio's "Meetup" tab, "Free tickets on Sane": the organisation and event slugs from the Sane event link; keep the Meetup event link too). Each build reads the event from Sane's public API, with no key (`attachSane` in `packages/content/src/sane.ts`: only events with the field, in parallel, 8 seconds each). While Sane's registration is open and the site shows RSVP open, the main button is "Get a free ticket" to the Sane event page (`saneTicketing`). In every other case Meetup's action applies. `apps/web/src/lib/ticketing.ts` chains them: `chainTicketing(saneTicketing, meetupTicketing(...))`, the first provider with an answer wins.
-- **Sane failures never fail the build:** a network error, a timeout, a 404 (a draft on Sane) or an unexpected body logs one `[sane] …` line and the event uses Meetup.
-- **Known limit:** Sane is read at build time only, so the button follows Sane's state at the next build. Sold out on Sane while the site still says RSVP open gives the Meetup RSVP button; the site's own `full` status gives the Meetup waitlist.
+1. **On this site** (`onSiteTicketing`), for events of the site's own organisation on [Sane](https://sane.events): "Get a free ticket" or "Buy a ticket" leads to the Tickets section of the event page (`#tickets`). Once an event takes tickets here, it never falls back to Meetup.
+2. **On Sane's page** (`saneTicketing`), for an event linked in Sanity to another organisation, while its registration is open.
+3. **Meetup** (`meetupTicketing`): RSVP while open, the waitlist when full, follow otherwise. An outbound RSVP click is not a registration.
 
-What Sane does not cover yet (paid tickets, the embed, talk proposals, check-in) is in the Spec below.
+### The site's own organisation
+
+`SANE_ORGANIZATION` names it (owner, 28th December 2026). Deploy previews and branch deploys use Sane's staging and its organisation there, set in `apps/web/netlify.toml`. **Production has none until the owner sets one,** and then works as before: Meetup, plus events linked in Sanity. These settings are not secret. They exist only while Netlify builds, so the build writes them into the server bundle (`apps/web/src/lib/sane.ts`).
+
+Each build reads the organisation's published events from Sane's public API (`attachSane` in `packages/content/src/sane.ts`):
+
+- **Which event is which:** the link in Sanity ("Tickets on Sane": the organisation and event slugs from the Sane event link), else the one event of the organisation on the same day in Zurich. With two on a day nothing is guessed, and a line is logged.
+- **Events only on Sane** are listed too, with a page of their own: title, times, venue, description, programme and "Good to know" from Sane. What Sane leaves out stays out: a missing venue is "Venue to be confirmed", and no time is estimated. Workshops and hackathons say so. They have no ratings or feedback, because those need the event in Sanity. Speakers are names in the programme, not links to profiles. Cancelled ones and conferences are not listed.
+- **When such an event is over,** its page goes with the next build, and its address leads to its page on Sane.
+- **Status:** a `scheduled` event follows Sane: sold out shows as full, not open yet as RSVP soon. Any other status in Sanity is the organisers' word and wins.
+- **`/events/<Sane link name>`** redirects (302) to the event's page here, or to Sane for one the site does not show.
+- **Sane failures never fail the build:** a network error, a timeout (8 seconds), a 404 (a draft on Sane) or an unexpected body logs one `[sane] …` line, and the event uses Meetup.
+
+### Getting a ticket here
+
+What people can do, always with Sane as the only place that keeps it:
+
+- **A free ticket:** a name, an email and the event's own questions, with friends when the event allows them. No account is needed. Every refusal is said in plain words.
+- **The waiting list** when every seat is taken: join on the event page; the emailed link shows the place in line, takes a seat that is held, or leaves the list.
+- **An event can need an account** (Sane's `needsAccount`): then people sign in first, with the member area's sign-in, and the ticket goes to that email.
+- **A paid ticket,** for workshops and any priced ticket: up to the maximum per order, with a discount code, the seller's name, terms and refund rule shown before paying. Seats are held while the buyer pays in Stripe's form on the page. The money goes to the seller's own Stripe account through Sane; this site never sees it. Nothing is sold while the organisation cannot sell on Sane (`sellsPaidTickets`).
+- **A ticket's page** shows the QR code, a calendar file and the answers, which can be changed, and cancels a free ticket. Naming the tickets of an order, its receipt and refunds are on Sane's order page, which the order links to.
+- **My tickets** (`/tickets`) lists every ticket of the signed-in email. It needs `SANE_API_KEY`; without it, or on a Sane without that list, the page says the tickets are not available here yet, and never that there are none.
+- **Tickets an organiser approves one by one** are applied for on Sane's event page.
+
+Seats, prices and the state of registration are asked for live when the Tickets section comes into view, and kept for 10 seconds. The buttons above it follow Sane at the next build, which Sane's webhook queues ([Rebuilds](/systems/operations/rebuilds.md)). The endpoints, the pages with a secret address and what protects them are in [Tickets API](/domains/events/api.md).
+
+What is not built (talk proposals and check-in on Sane) and what waits for Sane is in the Spec below.
 
 ## Calendar files
 
@@ -73,7 +99,8 @@ What Sane does not cover yet (paid tickets, the embed, talk proposals, check-in)
 
 ## Related concepts
 
-- [Events content model](/domains/events/content-model.md), [Events frontend](/domains/events/frontend.md)
+- [Events content model](/domains/events/content-model.md), [Events frontend](/domains/events/frontend.md), [Tickets API](/domains/events/api.md)
+- [Membership](/domains/membership/overview.md) (the sign-in people use for tickets)
 - [Talk proposals](/domains/talk-proposals/overview.md), [Partners](/domains/partners/overview.md) (hosts and supporters)
 - Systems: [Web app](/systems/web.md), [Studio](/systems/studio.md), [Rebuilds](/systems/operations/rebuilds.md), [Slack content agent](/systems/slack-agent.md), [Media archive](/systems/media.md)
 - Playbooks: `agents/skills/new-event/SKILL.md`, `agents/skills/edit-event/SKILL.md`, `agents/skills/event-recap/SKILL.md`

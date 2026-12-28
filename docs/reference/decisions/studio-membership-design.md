@@ -302,3 +302,10 @@ None.
 
 - Whatever data someone asks the organisers' bot for, it gives in the format they ask for, with a preview that is easy to copy.
 - **Agent's choices:** a code block and a button that opens the text in a window, since Slack has no clipboard button; for member data the model writes a template and code fills it in, so no email address reaches the model provider.
+
+## Tickets on the site, with Sane behind it (owner, 28th December 2026)
+
+- The whole event experience on zurichjs.com runs on Sane's API, and the site keeps its own pages: registering, waiting lists, buying, and seeing and cancelling a ticket. People can use only an email, and make an account later.
+- **This reverses the removal of paid tickets and workshops** (31st October and 1st November 2026). They come from Sane. The site still has no payment code or prices of its own for them, and the retired addresses (`/workshops`, `/checkout/*`) still redirect.
+- Deploy previews run against Sane's staging, so tickets can be tried there first. Production changes only when the owner sets its organisation on Sane.
+- **Agent's choices:** an event without a link in Sanity is matched by its day, only when there is one that day; an event that takes tickets here no longer leads to Meetup; another organisation's event keeps the button to Sane; refunds, naming tickets, receipts and tickets that need approval stay on Sane's own pages; signing in with Sane opens the account of the same verified email; the legal pages were not touched, because they are the owner's.

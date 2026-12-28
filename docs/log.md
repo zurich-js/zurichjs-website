@@ -1,5 +1,12 @@
 # Knowledge updates
 
+## 2026-12-28
+
+- **Update**: people get, buy, see and cancel tickets, and wait for one, on this site, with Sane behind it. The organisation's events come from Sane, matched to Sanity's or listed on their own; workshops and paid tickets are back (owner, 28th December 2026; [Events](/domains/events/overview.md), [Tickets API](/domains/events/api.md), [decision](/reference/decisions/studio-membership-design.md)). Deploy previews use Sane's staging; production has no organisation yet.
+- **Update**: "Continue with Sane" is a second way to sign in, to the account of the same verified email ([Membership](/domains/membership/overview.md)).
+- **Update**: Sane's webhook queues builds ([Rebuilds](/systems/operations/rebuilds.md)).
+- **Correction**: sign-in links sent from a deploy preview lead to that preview. A function is only given the production address, so they led there ([Environment variables](/systems/operations/environment.md)).
+
 ## 2026-12-24
 
 - Added an unlisted [invitation page](/systems/web.md) with [search indexing disabled](/systems/seo.md).

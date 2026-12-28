@@ -52,7 +52,7 @@ const SECTIONS = [
   jsonLd={[breadcrumbSchema([{ name: 'Events', path: '/events' }])]}
 >
   <PageOpening slot="opening" title="Events" sub="JavaScript meetups in Zurich. Every past event keeps its page, speakers and photos, so the talks live on long after the night." compact />
-  <RetiredNotice />
+  <RetiredNotice workshops={events.some((e) => e.format === 'workshop')} />
 
   <div class="py-section flex flex-col gap-6" data-events>
     <div class="sticky top-header z-40 bg-white px-gut py-3">

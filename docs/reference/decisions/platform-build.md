@@ -15,7 +15,7 @@ Each entry: date · decision · why · who. "Owner" means confirmed in the plann
 - **Run all phases unattended** (A, 0, 1, 1b, 2, 3, 4, 5). Hard stops: brand rules, deleting content or Sanity documents, spending money, production deploys.
 - **Stacked branches.** Each phase branches from the previous phase's branch and its PR targets that branch, so every PR shows one phase's diff.
 - **Port everything to Astro, except:**
-  - **Workshops (de-scoped for now).** No Astro workshop page, no workshop checkout or waitlist, no Sanity `workshop` type, no Workshops filter on /events. `v2/` keeps its workshop screen as handed off.
+  - **Workshops (de-scoped for now).** No Astro workshop page, no workshop checkout or waitlist, no Sanity `workshop` type, no Workshops filter on /events. `v2/` keeps its workshop screen as handed off. (Replaced on 2026-12-28: workshops come from Sane, on the event pages.)
   - **T-shirt flow (de-scoped).** `/tshirt`, `api/checkout-tshirt`, `api/get-stock`, `api/notify/tshirt-purchase-success` are not ported.
   - **Clerk and all admin (removed).** No auth in the new platform. Not ported: `/admin/*`, `api/admin/*`, `/profile/*`, `/invite/*`, referrals, `api/users/[id]`, `api/cash-payment`, `api/cfp/prefill`, `api/profile/speaker`, `api/events/register-interest`, `api/feedback/speaker/generate-feedback-link`, `src/proxy.ts`. Former sign-in-optional flows (CFP, feedback) work without sign-in.
   - **Open for the owner:** what the production URLs `/workshops/*` and `/tshirt` do at switchover (keep the old app, redirect to `/events` and `/`, or 410). The Astro app ships no redirect for them until then.
@@ -134,7 +134,7 @@ Each entry: date · decision · why · who. "Owner" means confirmed in the plann
 
 ## No payments: pro meetups and Stripe removed (owner, 2026-11-01)
 
-- **Owner decision:** "No longer need the concept of pro meetups … get rid of all stripe stuff." Every meetup is free and RSVPs on Meetup.
+- **Owner decision:** "No longer need the concept of pro meetups … get rid of all stripe stuff." Every meetup is free and RSVPs on Meetup. (Replaced on 2026-12-28 for tickets: the site takes free and paid tickets through Sane; see "Tickets on the site, with Sane behind it".)
 - **Removed from the V2 platform:**
   - **Ticketing:** `stripeTicketing` and the `stripePriceId` field on `Event`, the ticket section on event pages, and the "Ticketed" labels. The event JSON-LD offer is now always free (`price: 0`, `CHF`, Meetup URL).
   - **Functions:** `stripe/checkout-sessions`, `stripe/get-price` and `stripe/validate-coupon`.

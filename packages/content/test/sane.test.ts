@@ -65,8 +65,13 @@ function organisation(events: Record<string, { startsAt: string; kind?: string; 
       .filter(([, e]) => !!e.past === past)
       .map(([slug, e]) => ({ slug, startsAt: e.startsAt, path: `/events/zurichjs/${slug}`, ticketState: e.state === 'open' || !e.state ? 'free' : e.state }));
   return vi.fn(async (url: string | URL | Request) => {
-    const path = new URL(String(url)).pathname;
-    if (path === '/v1/public/organizations/zurichjs') return json({ upcoming: listed(false), past: listed(true) });
+    const { pathname: path, searchParams } = new URL(String(url));
+    if (path === '/v1/public/organizations/zurichjs') {
+      // As Sane does: every upcoming one each time, the past ones ten a page.
+      const page = Number(searchParams.get('pastPage') ?? 1);
+      const past = listed(true);
+      return json({ upcoming: listed(false), past: past.slice((page - 1) * 10, page * 10), hasMorePast: past.length > page * 10 });
+    }
     const slug = path.replace('/v1/public/events/zurichjs/', '');
     const e = events[slug];
     if (!e) return json({ code: 'not_found' }, 404);
@@ -197,6 +202,36 @@ describe('attachSane with an organisation of the site’s own', () => {
     expect(events.map((e) => e.slug)).toEqual(['slug-a', 'slug-a-2027-03-10']);
   });
 
+  it('keeps the address of every past event, however many there are', async () => {
+    const old = Object.fromEntries(Array.from({ length: 23 }, (_, i) => [`old-${i}`, { startsAt: `2025-01-${String(i + 1).padStart(2, '0')}T17:00:00Z`, past: true as const }]));
+    const { links } = await attachSane([], [], own, { fetchImpl: organisation(old), log: quiet });
+    expect(Object.keys(links)).toHaveLength(23);
+    expect(links['old-22']).toBe('https://sane.events/events/zurichjs/old-22');
+  });
+
+  it('keeps the dated address of an event whose name another page has, once it is over', async () => {
+    const fetchImpl = organisation({ 'slug-a': { startsAt: '2027-03-10T12:00:00Z', past: true } });
+    const { links } = await attachSane([dated('a', '2026-03-10T18:00:00+01:00')], [], own, { fetchImpl, log: quiet });
+    expect(links['slug-a-2027-03-10']).toBe('https://sane.events/events/zurichjs/slug-a');
+  });
+
+  it('leaves out what is no address: links become lines of _redirects', async () => {
+    const past = [
+      { slug: 'x', startsAt: '2025-01-01T17:00:00Z', path: '/events/zurichjs/x 200\n/* https://evil.test 301' },
+      { slug: 'y /* https://evil.test', startsAt: '2025-01-02T17:00:00Z', path: '/events/zurichjs/y' },
+      { slug: 'z', startsAt: '2025-01-03T17:00:00Z', path: '//evil.test' },
+      { slug: 'fine', startsAt: '2025-01-04T17:00:00Z', path: '/events/zurichjs/fine' },
+    ];
+    const { links } = await attachSane([], [], own, { fetchImpl: vi.fn(async () => json({ upcoming: [], past })), log: quiet });
+    expect(links).toEqual({ fine: 'https://sane.events/events/zurichjs/fine' });
+  });
+
+  it('knows what a ticket takes: an account, or answers', async () => {
+    const fetchImpl = organisation({ feb: { startsAt: '2027-02-04T17:00:00Z', rest: { needsAccount: true, questions: [{ required: false }, { required: true }] } } });
+    const { events } = await attachSane([], [], own, { fetchImpl, log: quiet });
+    expect(events[0]!.sane!.onSite).toEqual({ event: 'feb', needsAccount: true, hasQuestions: true });
+  });
+
   it('follows Sane on a scheduled event, and the organisers’ own word on any other', async () => {
     const fetchImpl = organisation({ a: { startsAt: '2027-02-04T17:00:00Z', state: 'not_open_yet' }, b: { startsAt: '2027-03-04T17:00:00Z', state: 'sold_out' } });
     const { events } = await attachSane([dated('a', '2027-02-04T18:00:00+01:00'), dated('b', '2027-03-04T18:00:00+01:00', { status: 'postponed' })], [], own, {
@@ -214,6 +249,37 @@ describe('attachSane with an organisation of the site’s own', () => {
     const before = [dated('a', '2027-02-04T18:00:00+01:00')];
     expect(await attachSane(before, [], own, { fetchImpl: vi.fn(answer), log })).toEqual({ events: before, links: {}, states: {} });
     expect(log).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a production build with an organisation of its own', () => {
+  const production = { ...own, CONTEXT: 'production' };
+  const feb = { feb: { startsAt: '2027-02-04T17:00:00Z' } };
+  const pause = async () => {};
+
+  it('fails when Sane cannot be read, after asking a few times', async () => {
+    const down = vi.fn(async () => Promise.reject(new TypeError('fetch failed')));
+    await expect(attachSane([ev('a')], [linked], production, { fetchImpl: down, log: () => {}, pause })).rejects.toThrow('the events of zurichjs could not be read');
+    expect(down.mock.calls.filter(([url]: unknown[]) => String(url).endsWith('/organizations/zurichjs'))).toHaveLength(3);
+  });
+
+  it('fails when an event Sane lists cannot be read', async () => {
+    const sane = organisation(feb);
+    const fetchImpl = (async (url: string) => (url.includes('/events/') ? json({}, 503) : sane(url))) as unknown as typeof fetch;
+    await expect(attachSane([], [], production, { fetchImpl, log: () => {}, pause })).rejects.toThrow('zurichjs/feb could not be read (HTTP 503)');
+  });
+
+  it('goes on when Sane answers the second time', async () => {
+    const sane = organisation(feb);
+    let calls = 0;
+    const fetchImpl = (async (url: string) => (++calls === 1 ? json({}, 502) : sane(url))) as unknown as typeof fetch;
+    expect((await attachSane([], [], production, { fetchImpl, log: () => {}, pause })).events.map((e) => e.slug)).toEqual(['feb']);
+  });
+
+  it('needs no Sane without an organisation, whatever an event links to', async () => {
+    const fetchImpl = vi.fn(async () => Promise.reject(new TypeError('fetch failed')));
+    expect((await attachSane([ev('a')], [linked], { CONTEXT: 'production' }, { fetchImpl, log: () => {}, pause })).events).toEqual([ev('a')]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
 

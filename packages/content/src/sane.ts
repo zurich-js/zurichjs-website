@@ -7,8 +7,13 @@
  * (`sane.onSite`), and its upcoming events that Sanity does not have are listed too. Conferences are
  * not: they have a site of their own.
  *
- * Any failure (network, timeout, 404 for a draft, an unexpected answer) logs one line and leaves
- * `sane` unset: the event then hands off to Meetup. A Sane problem never fails the build.
+ * A failure (network, timeout, 404 for a draft, an unexpected answer) logs one line and leaves
+ * `sane` unset: the event then hands off to Meetup.
+ *
+ * One case is different: a production build of a site with its own organisation. Pages and redirects of
+ * events that only Sane knows exist because Sane was read, so building without it would turn addresses
+ * people already have into 404s. That build asks a few times and then fails, and Netlify keeps serving the
+ * last one.
  */
 import { inferKind, ticketState, zurichDay, type AgendaItem, type Event, type EventFormat, type SaneEvent, type SaneOnSite, type SaneRegistrationState } from '@zurichjs/events';
 import { parseAddress, type RawEvent } from './map.ts';
@@ -19,6 +24,13 @@ type Env = Record<string, string | undefined>;
 const STATES: SaneRegistrationState[] = ['open', 'not_open_yet', 'sold_out', 'closed', 'ended', 'cancelled'];
 const FORMATS: EventFormat[] = ['meetup', 'workshop', 'hackathon'];
 const TIMEOUT_MS = 8_000;
+/** How often a build that needs Sane asks, and how long it waits in between. */
+const ATTEMPTS = 3;
+const PAUSE_MS = 5_000;
+/** The same as Sane's own link names, and as a URL segment here. */
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** A path on Sane's own site, as text that can go into a line of _redirects. */
+const PATH = /^\/(?!\/)[^\s\\]*$/;
 
 interface SaneRef {
   organization: string;
@@ -58,6 +70,8 @@ interface PublicEvent {
     }[];
   };
   registration?: { state?: string };
+  needsAccount?: boolean;
+  questions?: { required?: boolean }[];
   sellsPaidTickets?: boolean;
   ticketTypes?: { priceAmountMinor?: string; priceCurrency?: string | null; availability?: string }[];
 }
@@ -68,10 +82,28 @@ interface ReadEvent {
   state: SaneRegistrationState;
 }
 
+/** Sane did not answer, or says it cannot now. Anything else is an answer, and asking again gives the same one. */
+class SaneUnavailable extends Error {}
+
 async function readJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
-  const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) }).catch((cause: Error) => {
+    throw new SaneUnavailable(cause.message, { cause });
+  });
+  if (res.status >= 500 || res.status === 429) throw new SaneUnavailable(`HTTP ${res.status}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
+}
+
+/** Asks again while Sane is unavailable. */
+async function insisting<T>(read: () => Promise<T>, pause: (ms: number) => Promise<unknown>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (err) {
+      if (!(err instanceof SaneUnavailable) || attempt >= ATTEMPTS) throw err;
+      await pause(PAUSE_MS * attempt);
+    }
+  }
 }
 
 /** Reads one event from Sane's public API. Throws on anything but a well-formed answer. */
@@ -79,7 +111,7 @@ async function readEvent(ref: SaneRef, { apiUrl, webUrl }: SaneSettings, fetchIm
   const body = (await readJson(`${apiUrl}/v1/public/events/${encodeURIComponent(ref.organization)}/${encodeURIComponent(ref.event)}`, fetchImpl)) as PublicEvent | null;
   const path = body?.event?.path;
   const state = body?.registration?.state;
-  if (!body || typeof path !== 'string' || !path.startsWith('/')) throw new Error('no event.path in the answer');
+  if (!body || typeof path !== 'string' || !PATH.test(path)) throw new Error('no event.path in the answer');
   if (!STATES.includes(state as SaneRegistrationState)) throw new Error(`unknown registration.state ${JSON.stringify(state)}`);
   return { body, url: `${webUrl}${path}`, state: state as SaneRegistrationState };
 }
@@ -96,14 +128,26 @@ interface Listing {
   past: ListedEvent[];
 }
 
+/** Both parts of an address end up in _redirects and in links, so anything that is not one is left out. */
 const isListed = (e: Partial<ListedEvent> | null): e is ListedEvent =>
-  typeof e?.slug === 'string' && typeof e.path === 'string' && typeof e.startsAt === 'string' && !Number.isNaN(Date.parse(e.startsAt));
+  typeof e?.slug === 'string' && SLUG.test(e.slug) && typeof e.path === 'string' && PATH.test(e.path) && typeof e.startsAt === 'string' && !Number.isNaN(Date.parse(e.startsAt));
 
-/** The organisation's published events: every upcoming one and the latest past ones. */
-async function readOrganization(organization: string, { apiUrl }: SaneSettings, fetchImpl: typeof fetch): Promise<Listing> {
-  const body = (await readJson(`${apiUrl}/v1/public/organizations/${encodeURIComponent(organization)}`, fetchImpl)) as { upcoming?: unknown; past?: unknown } | null;
-  if (!Array.isArray(body?.upcoming)) throw new Error('no upcoming events in the answer');
-  return { upcoming: body.upcoming.filter(isListed), past: Array.isArray(body.past) ? body.past.filter(isListed) : [] };
+/** Sane's own limit for `pastPage`, so a wrong `hasMorePast` cannot keep a build going. */
+const LAST_PAGE = 10_000;
+
+/** The organisation's published events: every upcoming one, and every past one, which Sane lists in pages. */
+async function readOrganization(organization: string, { apiUrl }: SaneSettings, read: (url: string) => Promise<unknown>): Promise<Listing> {
+  const url = `${apiUrl}/v1/public/organizations/${encodeURIComponent(organization)}`;
+  const listing: Listing = { upcoming: [], past: [] };
+  for (let page = 1; page <= LAST_PAGE; page++) {
+    const body = (await read(page === 1 ? url : `${url}?pastPage=${page}`)) as { upcoming?: unknown; past?: unknown; hasMorePast?: unknown } | null;
+    if (!Array.isArray(body?.upcoming)) throw new Error('no upcoming events in the answer');
+    if (page === 1) listing.upcoming = body.upcoming.filter(isListed);
+    const past = Array.isArray(body.past) ? body.past : [];
+    listing.past.push(...past.filter(isListed));
+    if (body.hasMorePast !== true || !past.length) break;
+  }
+  return listing;
 }
 
 /** The lowest price, when every ticket has one in the same currency. */
@@ -120,7 +164,17 @@ export function saneFromPrice(types: PublicEvent['ticketTypes']): SaneOnSite['pr
 const saneEvent = (read: ReadEvent, onSite?: string): SaneEvent => {
   const price = onSite ? saneFromPrice(read.body.ticketTypes) : undefined;
   const state = onSite ? ticketState(read.state, read.body.ticketTypes ?? [], !!read.body.sellsPaidTickets) : read.state;
-  return { url: read.url, state, ...(onSite ? { onSite: { event: onSite, ...(price ? { price } : {}) } } : {}) };
+  if (!onSite) return { url: read.url, state };
+  return {
+    url: read.url,
+    state,
+    onSite: {
+      event: onSite,
+      ...(price ? { price } : {}),
+      ...(read.body.needsAccount ? { needsAccount: true as const } : {}),
+      ...(read.body.questions?.some((q) => q.required) ? { hasQuestions: true as const } : {}),
+    },
+  };
 };
 
 const text = (v: string | undefined) => v?.trim() || undefined;
@@ -215,31 +269,39 @@ export async function attachSane(
   events: Event[],
   raw: RawEvent[],
   env: Env,
-  { fetchImpl = fetch, log = console.warn }: { fetchImpl?: typeof fetch; log?: (msg: string) => void } = {},
+  {
+    fetchImpl = fetch,
+    log = console.warn,
+    pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }: { fetchImpl?: typeof fetch; log?: (msg: string) => void; pause?: (ms: number) => Promise<unknown> } = {},
 ): Promise<SaneContent> {
   const settings = saneConfig(env);
   const { organization } = settings;
+  /** See the top of this file. */
+  const required = !!organization && env.CONTEXT === 'production';
+  const ask = <T>(read: () => Promise<T>) => (required ? insisting(read, pause) : read());
   const refs = new Map(raw.flatMap((r) => (saneRef(r) ? [[r._id, saneRef(r)!] as const] : [])));
 
   const linked = new Map<string, { ref: SaneRef; read: ReadEvent }>();
   const listing = organization
-    ? readOrganization(organization, settings, fetchImpl).catch((err: Error) => {
+    ? readOrganization(organization, settings, (url) => ask(() => readJson(url, fetchImpl))).catch((err: Error) => {
+        if (required)
+          throw new Error(`[sane] the events of ${organization} could not be read (${err.message}): a production build without them would drop their addresses.`, { cause: err });
         log(`[sane] the events of ${organization} could not be read (${err.message}): only events linked in Sanity get tickets from Sane.`);
         return undefined;
       })
     : undefined;
-  await Promise.all(
-    events.map(async (ev) => {
-      const ref = refs.get(ev.id);
-      if (!ref) return;
-      try {
-        linked.set(ev.id, { ref, read: await readEvent(ref, settings, fetchImpl) });
-      } catch (err) {
-        log(`[sane] ${ref.organization}/${ref.event} for event "${ev.slug}" could not be read (${(err as Error).message}): the event links to Meetup instead.`);
-      }
-    }),
-  );
-  const list = await listing;
+  const readLinked = events.map(async (ev) => {
+    const ref = refs.get(ev.id);
+    if (!ref) return;
+    try {
+      linked.set(ev.id, { ref, read: await ask(() => readEvent(ref, settings, fetchImpl)) });
+    } catch (err) {
+      log(`[sane] ${ref.organization}/${ref.event} for event "${ev.slug}" could not be read (${(err as Error).message}): the event links to Meetup instead.`);
+    }
+  });
+  // Together, so that a listing that fails first stops the build instead of being nobody's rejection.
+  const [list] = await Promise.all([listing, ...readLinked]);
   const claimed = new Set([...linked.values()].filter((l) => l.ref.organization === organization).map((l) => l.ref.event));
 
   // Each upcoming event of the organisation that no link has read yet.
@@ -248,9 +310,11 @@ export async function attachSane(
   await Promise.all(
     upcoming.map(async (e) => {
       try {
-        const read = await readEvent({ organization: organization!, event: e.slug }, settings, fetchImpl);
+        const read = await ask(() => readEvent({ organization: organization!, event: e.slug }, settings, fetchImpl));
         if (FORMATS.includes(read.body.event?.kind as EventFormat)) reads.set(e.slug, read);
       } catch (err) {
+        // Sane lists it, so its page belongs to this build. An answer that makes no sense is another matter: its address then leads to Sane.
+        if (required && err instanceof SaneUnavailable) throw new Error(`[sane] ${organization}/${e.slug} could not be read (${err.message}).`, { cause: err });
         log(`[sane] ${organization}/${e.slug} could not be read (${(err as Error).message}): the site leaves it out.`);
       }
     }),
@@ -297,6 +361,8 @@ export async function attachSane(
     const day = zurichDay(e.startsAt);
     const here = events.find((ev) => ev.startsAt && zurichDay(ev.startsAt) === day);
     links[e.slug] = here ? `/events/${here.slug}` : `${settings.webUrl}${e.path}`;
+    // While it was coming up, its page had the day in its name (`added` above): that address stays.
+    if (taken.has(e.slug)) links[`${e.slug}-${day}`] = links[e.slug]!;
   }
   return { events: [...attached, ...added], links, states: Object.fromEntries((list?.upcoming ?? []).map((e) => [e.slug, e.ticketState])) };
 }

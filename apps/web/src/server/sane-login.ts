@@ -3,7 +3,9 @@
  * the emailed link (docs/domains/membership/overview.md). Everything about Sane's side is in this file.
  *
  * It opens nothing the emailed link does not: the session is the same one, and the person is whoever
- * owns the email. So an email counts only when Sane says it is verified; anything else signs nobody in.
+ * owns the email. So an email counts only when Sane says it is verified; anything else signs nobody in and
+ * saves nothing. The link is to the person and that email together: when their email on Sane changes, the
+ * next sign-in is as the new email, and the old one's membership stays with whoever reads its mail.
  * It is off until SANE_CLIENT_ID and SANE_CLIENT_SECRET are set.
  */
 import type { SaneSettings } from '@zurichjs/content/sane-settings';
@@ -23,9 +25,9 @@ interface Person {
 }
 
 /** Whoever Sane says signed in, or null when they may not: no address, or one that nobody verified. */
-export function verifiedPerson(p: Person | null): { id: string; email: string; emailVerified: true; name: string } | null {
+export function verifiedPerson(p: Person | null): { sub: string; email: string; emailVerified: true; name: string } | null {
   if (typeof p?.sub !== 'string' || !p.sub || typeof p.email !== 'string' || !p.email || p.email_verified !== true) return null;
-  return { id: p.sub, email: p.email.toLowerCase(), emailVerified: true, name: typeof p.name === 'string' ? p.name : '' };
+  return { sub: p.sub, email: p.email.toLowerCase(), emailVerified: true, name: typeof p.name === 'string' ? p.name : '' };
 }
 
 export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof fetch = fetch): GenericOAuthConfig | undefined {
@@ -38,6 +40,7 @@ export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof
     clientSecret: env.SANE_CLIENT_SECRET!,
     scopes: ['openid', 'email', 'profile', 'own_tickets:read'],
     pkce: true,
+    accountSubject: ({ profile }) => `${String(profile.sub)} ${String(profile.email)}`,
     // The ID token never has the email, so the person is read from userinfo.
     async getUserInfo(tokens) {
       const discovery = (await (await fetchImpl(`${issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(8_000) })).json()) as { userinfo_endpoint?: string };

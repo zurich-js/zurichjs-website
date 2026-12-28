@@ -42,8 +42,12 @@ export default defineConfig({
   integrations: [preact({ compat: true }), contentRedirects()],
   vite: {
     plugins: [tailwindcss()],
-    // The variables of netlify.toml exist while building, not in a function: the server bundle carries them (src/lib/sane.ts).
-    define: { __SANE_SETTINGS__: JSON.stringify(saneConfig(process.env)) },
+    // The variables of netlify.toml, and a preview's own address, exist while building and not in a function:
+    // the server bundle carries them (src/lib/sane.ts, src/server/auth.ts).
+    define: {
+      __SANE_SETTINGS__: JSON.stringify(saneConfig(process.env)),
+      __PREVIEW_ORIGIN__: JSON.stringify((process.env.CONTEXT && process.env.CONTEXT !== 'production' && process.env.DEPLOY_PRIME_URL) || undefined) ?? 'undefined',
+    },
   },
   // Figtree (variable, 300–900) self-hosted from the design package through the Astro Fonts API:
   // generates @font-face, a metric-matched fallback and the preload link (<Font> in BaseLayout).

@@ -18,7 +18,7 @@ import { ticketGet, type LiveEvent, type TicketSession, type TicketType } from '
 import { useEventState } from '../useEventState.ts';
 import Buy from './Buy.tsx';
 import Register from './Register.tsx';
-import { SignIn } from './SignIn.tsx';
+import { SignIn, signInFailure } from './SignIn.tsx';
 import WaitingList from './WaitingList.tsx';
 
 type Load = { kind: 'loading' } | { kind: 'failed'; error: string } | { kind: 'ready'; event: LiveEvent; session: TicketSession };
@@ -41,7 +41,7 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   const state = useEventState(ev, initial);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [picked, setPicked] = useState('');
-  const [expired, setExpired] = useState(false);
+  const [failure, setFailure] = useState<string>();
 
   const read = async () => {
     setLoad({ kind: 'loading' });
@@ -51,7 +51,7 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     // Back from signing in (SignIn): the page's script brought the reader here, and the address is cleaned up.
-    if (q.has('link')) setExpired(true);
+    setFailure(signInFailure(q.get('link')));
     if (q.has('signed-in')) history.replaceState(history.state, '', `${location.pathname}#${TICKETS_ANCHOR}`);
     void read();
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, when the section comes into view
@@ -104,7 +104,7 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
             <Heading as="h3" size="card">
               Sign in to get your ticket
             </Heading>
-            {expired && <Notice tone="danger" live title="That sign-in link has expired or was already used. Ask for a new one below." />}
+            {failure && <Notice tone="danger" live title={failure} />}
             {plain('Tickets for this event go to people who are signed in. We email you a link, so there is no password to remember.')}
             <SignIn returnTo={`${location.pathname}?signed-in=1`} withSane={session.withSane} contactEmail={contactEmail} />
           </div>

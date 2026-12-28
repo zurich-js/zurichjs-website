@@ -21,6 +21,7 @@ import { lastDay, longDate } from '../../server/dates.ts';
 import type { CertificateView, MemberView } from '../../server/membership.ts';
 import { CYCLES, RESIGN_NOTE_MAX, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
 import { ChoiceGroup, SubmitButton, optional, useFocusWhen } from './forms/shared.tsx';
+import { ContinueWithSane, signInFailure } from './tickets/SignIn.tsx';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
 import MemberJoin, { TermsCheckbox, readChoice, startCheckout } from './MemberJoin.tsx';
 
@@ -64,6 +65,7 @@ const lastPaidDay = (iso: string) => longDate(lastDay(iso));
 /** Notices carried in the URL: an expired link (Better Auth's error callback) and the return from Stripe. */
 function urlNotice() {
   const q = new URLSearchParams(location.search);
+  // `link` says which way of signing in failed; Better Auth adds its own `error`.
   const link = q.get('link') || q.get('error');
   const checkout = q.get('checkout');
   if (link) {
@@ -75,7 +77,7 @@ function urlNotice() {
 
   return {
     attempt: attempt && /^[0-9a-f-]{36}$/.test(attempt) ? attempt : undefined,
-    link: link ? 'That sign-in link has expired or was already used. Ask for a new one below.' : undefined,
+    link: signInFailure(link),
     checkout: checkout === 'done' || checkout === 'automatic' || checkout === 'cancelled' ? checkout : undefined,
   };
 }
@@ -232,6 +234,7 @@ export default function MemberAccount({ contactEmail }: Props) {
           <SubmitButton busy={busy} class="self-start">
             {busy ? 'Sending…' : 'Email me a sign-in link'}
           </SubmitButton>
+          <ContinueWithSane returnTo="/membership/account" />
         </form>
       </div>
     );

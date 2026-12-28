@@ -3,6 +3,7 @@ import netlify from '@astrojs/netlify';
 import preact from '@astrojs/preact';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, fontProviders } from 'astro/config';
+import { saneConfig } from '@zurichjs/content/sane-settings';
 import { font } from '@zurichjs/design/font';
 
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { LEGACY_REDIRECTS } from './src/lib/redirects.mjs';
 
 /**
- * Content-driven 301s (old speaker IDs) are rendered to /content-redirects.txt
+ * Content-driven redirects (old speaker IDs, events by their link name on Sane) are rendered to /content-redirects.txt
  * by a page, then appended to Netlify's _redirects here and the file removed.
  * Runs after the adapter has written _redirects (integrations run in order).
  */
@@ -22,7 +23,7 @@ const contentRedirects = () => ({
       const src = fileURLToPath(new URL('content-redirects.txt', dir));
       if (!existsSync(src)) return;
       const lines = readFileSync(src, 'utf8');
-      if (lines.trim()) appendFileSync(fileURLToPath(new URL('_redirects', dir)), `\n# Content: old speaker IDs\n${lines}`);
+      if (lines.trim()) appendFileSync(fileURLToPath(new URL('_redirects', dir)), `\n# Content: old speaker IDs, and events by their link name on Sane\n${lines}`);
       rmSync(src);
     },
   },
@@ -39,7 +40,11 @@ export default defineConfig({
   // Inline CSS: removes the render-blocking stylesheet request (one Tailwind sheet, small).
   build: { format: 'file', inlineStylesheets: 'always' },
   integrations: [preact({ compat: true }), contentRedirects()],
-  vite: { plugins: [tailwindcss()] },
+  vite: {
+    plugins: [tailwindcss()],
+    // The variables of netlify.toml exist while building, not in a function: the server bundle carries them (src/lib/sane.ts).
+    define: { __SANE_SETTINGS__: JSON.stringify(saneConfig(process.env)) },
+  },
   // Figtree (variable, 300–900) self-hosted from the design package through the Astro Fonts API:
   // generates @font-face, a metric-matched fallback and the preload link (<Font> in BaseLayout).
   fonts: [

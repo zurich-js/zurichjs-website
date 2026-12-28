@@ -27,7 +27,22 @@ export interface SaneEvent {
   /** The event page on Sane, where people get a ticket. */
   url: string;
   state: SaneRegistrationState;
+  /**
+   * Set when tickets for this event are taken on this site, with Sane behind it (SANE_ORGANIZATION).
+   * Without it, the button opens the event page on Sane.
+   */
+  onSite?: SaneOnSite;
 }
+
+export interface SaneOnSite {
+  /** The event's link name on Sane, inside the site's own organisation. */
+  event: string;
+  /** The lowest price now, when every ticket has one. Missing when any ticket is free. */
+  price?: { amountMinor: string; currency: string; from?: true };
+}
+
+/** What kind of event it is. Sanity has meetups only; the others come from Sane. */
+export type EventFormat = 'meetup' | 'workshop' | 'hackathon';
 
 export interface Venue {
   name: string;
@@ -106,6 +121,12 @@ export interface Event {
   /** URL segment: /events/{slug}. Equals the Sanity `id.current` so production URLs are kept. */
   slug: string;
   title: string;
+  /** Missing means a meetup. */
+  format?: EventFormat;
+  /** Happens only online, so there is no venue to wait for. */
+  online?: true;
+  /** The event exists only on Sane, with no document in Sanity (@zurichjs/content, sane.ts). */
+  onlyOnSane?: true;
   status: EventStatus;
   /** ISO 8601 with offset. Missing when status is "tbc" or "postponed". */
   startsAt?: string;
@@ -115,7 +136,7 @@ export interface Event {
   venue?: Venue;
   venueNote?: string;
   meetupUrl?: string;
-  /** Free tickets on Sane, read at build time. Missing when the event is not linked to Sane or Sane could not be read. */
+  /** Tickets on Sane, read at build time. Missing when the event is not linked to Sane or Sane could not be read. */
   sane?: SaneEvent;
   description: string;
   agenda: AgendaItem[];

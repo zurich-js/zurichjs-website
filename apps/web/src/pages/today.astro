@@ -67,14 +67,14 @@ const description = ev
   </section>
 
   <div class="flex flex-col gap-section pt-section pb-6 md:pb-14">
-    {ev && <Tonight client:load part="feedback" ev={ev} now={BUILD_TIME.toISOString()} />}
+    {ev && !ev.onlyOnSane && <Tonight client:load part="feedback" ev={ev} now={BUILD_TIME.toISOString()} />}
 
     {/* The old /today layout: what to do on the left (feedback, sharing, staying in touch), the evening itself on the
         right (programme, getting there, who made it possible). On phones the programme comes first, then the rest. Then supporting ZurichJS, full width. */}
     <div class="px-gut grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-section md:gap-10 items-start">
       <div class="flex flex-col gap-10">
         {
-          ev && (
+          ev && !ev.onlyOnSane && (
             <section aria-labelledby="h-feedback" class="flex flex-col gap-4">
               <h2 id="h-feedback" class="m-0 text-subsection font-bold">
                 Your feedback

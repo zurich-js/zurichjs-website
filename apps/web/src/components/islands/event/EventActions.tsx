@@ -1,4 +1,4 @@
-import { calendarLinks, eventDisplayTitle, eventHref, presentEvent, type Event, type EventState } from '@zurichjs/events';
+import { calendarLinks, eventDisplayTitle, eventHref, eventNoun, presentEvent, type Event, type EventState } from '@zurichjs/events';
 import { useState } from 'preact/hooks';
 import { track } from '@zurichjs/design/analytics';
 import { ticketing } from '~/lib/ticketing';
@@ -51,7 +51,7 @@ export default function EventActions({ ev, initial, url }: Props) {
         { label: 'Apple / iCal', href: `${eventHref(ev)}.ics`, onSelect: () => track('ics_download', { eventId: ev.id, calendar: 'ics' }) },
       ]
     : [];
-  const handoff = p.cta.kind === 'rsvp' || p.cta.kind === 'waitlist';
+  const handoff = p.cta.external && (p.cta.kind === 'rsvp' || p.cta.kind === 'waitlist');
 
   return (
     <div class="flex flex-col gap-4">
@@ -79,13 +79,13 @@ export default function EventActions({ ev, initial, url }: Props) {
           )
         )}
         {p.dateKnown && state !== 'past' && state !== 'cancelled' && calendars.length > 0 && <Menu label="Add to calendar" variant="secondary" inverse items={calendars} />}
-        <Button variant="secondary" inverse icon={SHARE_ICON} label="Share this meetup" onClick={share} />
+        <Button variant="secondary" inverse icon={SHARE_ICON} label={`Share this ${eventNoun(ev)}`} onClick={share} />
       </div>
       <div role="status" class="text-compact text-grey-mid empty:hidden">
         {status}
       </div>
       {state === 'past' && initial !== 'past' ? (
-        <div class="text-compact text-grey-mid">This meetup has taken place. Reload the page for the recap.</div>
+        <div class="text-compact text-grey-mid">This {eventNoun(ev)} has taken place. Reload the page for the recap.</div>
       ) : (
         p.ctaNote && <div class="text-compact text-grey-mid">{p.ctaNote}</div>
       )}

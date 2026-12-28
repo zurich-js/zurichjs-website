@@ -1,12 +1,13 @@
-import { dateShort, dateTime, dateTimeNoYear, dateTimeRange, dateLong } from './format.ts';
+import { price, dateShort, dateTime, dateTimeNoYear, dateTimeRange, dateLong } from './format.ts';
 import { FEEDBACK_WINDOW_MS, resolveState, talkCount } from './state.ts';
 import type { TicketingAction, TicketingProvider } from './ticketing.ts';
-import type { Event, EventState } from './types.ts';
+import type { Event, EventFormat, EventState } from './types.ts';
 
 /** Everything the opening, hero and summary panel need, in words. */
 export interface EventPresentation {
   state: EventState;
   stateLabel: string; // "RSVP open"
+  cost: string; // "Free" or "From CHF 25"
   dateLineShort: string; // "Wed 18th Nov 2026, 18:30" or "October 2026, date to be confirmed"
   whenShort: string; // "Wed 18th Nov 2026, 18:30–21:30"
   crumb: string; // "18th Nov 2026"
@@ -28,13 +29,22 @@ export interface PresentOptions {
   ticketing?: TicketingProvider;
 }
 
-const TYPE_LABEL = 'Meetup';
+const FORMAT_LABEL: Record<EventFormat, string> = { meetup: 'Meetup', workshop: 'Workshop', hackathon: 'Hackathon' };
+
+/** "meetup", "workshop" or "hackathon", for a sentence. */
+export const eventNoun = (ev: Pick<Event, 'format'>) => ev.format ?? 'meetup';
+
+const cost = (ev: Event) => {
+  const p = ev.sane?.onSite?.price;
+  return p ? `${p.from ? 'From ' : ''}${price(p.amountMinor, p.currency)}` : 'Free';
+};
 
 export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresentation {
   const now = opts.now ?? new Date();
   const state = opts.override ?? resolveState(ev, now);
   const dateKnown = !!ev.startsAt && state !== 'postponed' && state !== 'tbc';
-  const venueShort = ev.venue ? `${ev.venue.name}, ${ev.venue.city}` : 'Venue to be confirmed';
+  const typeLabel = FORMAT_LABEL[eventNoun(ev)];
+  const venueShort = ev.venue ? `${ev.venue.name}, ${ev.venue.city}` : ev.online ? 'Online' : 'Venue to be confirmed';
   const venueStreet = ev.venue?.street ? `, ${ev.venue.street}` : '';
   const venueSub = ev.venue?.street ? `${ev.venue.street}, ${ev.venue.zip ?? ''} ${ev.venue.city}`.replace(/\s+/g, ' ').trim() : (ev.venueNote ?? '');
   const tbcText = ev.dateText ? `${ev.dateText}, date to be confirmed` : 'Date to be confirmed';
@@ -42,9 +52,13 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
   const ctaFrom = (fallback: EventPresentation['cta'], fallbackNote: string) =>
     action ? { cta: { kind: action.kind, label: action.label, href: action.href, external: action.external }, ctaNote: action.note } : { cta: fallback, ctaNote: fallbackNote };
 
+  // Registration on this site that Sane has closed before the start: the button says so, and the label must too.
+  const openLabel = ev.sane?.onSite && (ev.sane.state === 'closed' || ev.sane.state === 'ended' || ev.sane.state === 'cancelled') ? 'Registration closed' : 'RSVP open';
+
   const base: EventPresentation = {
     state,
-    stateLabel: 'RSVP open',
+    stateLabel: openLabel,
+    cost: cost(ev),
     dateLineShort: dateKnown ? dateTime(ev.startsAt!) : tbcText,
     whenShort: dateKnown ? dateTimeRange(ev.startsAt!, ev.endsAt) : tbcText,
     crumb: dateKnown ? dateShort(ev.startsAt!) : (ev.dateText ?? 'Upcoming'),
@@ -53,7 +67,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
     venueSub,
     dateKnown,
     ...ctaFrom({ kind: 'rsvp', label: 'RSVP on Meetup', href: ev.meetupUrl, external: true }, ''),
-    pills: [{ text: TYPE_LABEL }, { text: 'RSVP open' }],
+    pills: [{ text: typeLabel }, { text: openLabel }],
   };
 
   switch (state) {
@@ -62,7 +76,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
         ...base,
         stateLabel: 'RSVP opens soon',
         ...ctaFrom({ kind: 'follow', label: 'Follow the group on Meetup' }, 'RSVP opens on Meetup soon. Follow the group to get the announcement.'),
-        pills: [{ text: TYPE_LABEL }, { text: 'RSVP opens soon' }],
+        pills: [{ text: typeLabel }, { text: 'RSVP opens soon' }],
       };
     case 'tbc':
       return {
@@ -72,7 +86,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
         venueStreet: '',
         venueSub: ev.venue ? venueSub : 'In Zürich. We confirm the venue before RSVP opens.',
         ...ctaFrom({ kind: 'follow', label: 'Follow the group on Meetup' }, 'Date and venue are still being arranged.'),
-        pills: [{ text: TYPE_LABEL }, { text: 'Date to be confirmed' }],
+        pills: [{ text: typeLabel }, { text: 'Date to be confirmed' }],
       };
     case 'full':
       return {
@@ -82,7 +96,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
           { kind: 'waitlist', label: 'Join the waitlist on Meetup', href: ev.meetupUrl, external: true },
           'This meetup is full. Meetup runs the waitlist, and places often open up on the day.',
         ),
-        pills: [{ text: TYPE_LABEL }, { text: 'Full, waitlist open' }],
+        pills: [{ text: typeLabel }, { text: 'Full, waitlist open' }],
       };
     case 'postponed':
       return {
@@ -94,10 +108,10 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
         banner: {
           tone: 'yellow',
           title: 'This meetup is postponed.',
-          body: 'The speakers and programme stay the same. We will announce the new date here and on Meetup. Meetup handles existing RSVPs.',
+          body: `The speakers and programme stay the same. We will announce the new date here and on Meetup.${ev.sane?.onSite ? '' : ' Meetup handles existing RSVPs.'}`,
         },
         ...ctaFrom({ kind: 'follow', label: 'Follow the group on Meetup' }, ''),
-        pills: [{ text: TYPE_LABEL }, { text: 'Postponed' }],
+        pills: [{ text: typeLabel }, { text: 'Postponed' }],
       };
     case 'cancelled':
       return {
@@ -109,10 +123,12 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
           body: 'The venue is no longer available on this date. Sorry for the change of plans. This page stays online so existing links keep working.',
         },
         cta: { kind: 'next', label: 'See upcoming events', href: '/events' },
-        ctaNote: 'RSVPs on Meetup were cancelled there.',
-        pills: [{ text: TYPE_LABEL }, { text: 'Cancelled' }],
+        ctaNote: ev.sane?.onSite ? '' : 'RSVPs on Meetup were cancelled there.',
+        pills: [{ text: typeLabel }, { text: 'Cancelled' }],
       };
     case 'live': {
+      // Ratings and comments belong to a document in Sanity, which an event that is only on Sane does not have.
+      if (ev.onlyOnSane) return { ...base, stateLabel: 'Happening now', cta: { kind: 'none', label: '' }, ctaNote: '', pills: [{ text: typeLabel }, { text: 'Happening now' }] };
       const closes = ev.startsAt ? new Date(Date.parse(ev.startsAt) + FEEDBACK_WINDOW_MS).toISOString() : undefined;
       const talks = talkCount(ev) > 0;
       return {
@@ -130,7 +146,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
           ? 'Rating closes 48 hours after the start. After that, this page becomes the recap.'
           : 'Feedback closes 48 hours after the start. After that, this page becomes the recap.',
         feedbackCloses: closes,
-        pills: [{ text: TYPE_LABEL }, { text: 'Feedback open' }],
+        pills: [{ text: typeLabel }, { text: 'Feedback open' }],
       };
     }
     case 'past':
@@ -140,7 +156,7 @@ export function presentEvent(ev: Event, opts: PresentOptions = {}): EventPresent
         banner: ev.recap ? undefined : { tone: 'grey', title: 'This meetup has taken place.', body: 'Registration is closed. Photos from the evening will be added to this page.' },
         cta: { kind: 'next', label: 'See upcoming events', href: '/events' },
         ctaNote: '',
-        pills: [{ text: TYPE_LABEL }, { text: 'Took place' }],
+        pills: [{ text: typeLabel }, { text: 'Took place' }],
       };
     default:
       return base;

@@ -12,6 +12,7 @@ import {
   pastEvents,
   presentEvent,
   resolveState,
+  onSiteTicketing,
   saneTicketing,
   stateChangeTimes,
   upcomingEvents,
@@ -264,5 +265,31 @@ describe('feedback availability', () => {
     expect(live.cta).toMatchObject({ kind: 'feedback', label: 'Feedback on the evening', href: '/feedback?event=forms-types' });
     expect(live.banner?.body).not.toMatch(/talk|speaker/i);
     expect(presentEvent(withTalk, { now: at(doors + HOUR) }).cta).toMatchObject({ label: 'Rate the talks' });
+  });
+});
+
+describe('onSiteTicketing', () => {
+  const onSite = (state: SaneRegistrationState, over: Partial<Event> = {}, price?: { amountMinor: string; currency: string }) =>
+    ev({ sane: { url: 'https://sane.events/events/zurichjs/feb', state, onSite: { event: 'feb', price } }, ...over });
+  const before = at(doors - HOUR);
+  const ticketing = chainTicketing(onSiteTicketing, saneTicketing, meetupTicketing('https://www.meetup.com/zurich-js/'));
+  const shown = (e: Event) => presentEvent(e, { now: before, ticketing });
+
+  it('leads to the ticket section of the event page', () => {
+    expect(shown(onSite('open')).cta).toEqual({ kind: 'rsvp', label: 'Get a free ticket', href: `/events/${ev().slug}#tickets` });
+    expect(shown(onSite('open', {}, { amountMinor: '4950', currency: 'CHF' }))).toMatchObject({ cta: { kind: 'buy', label: 'Get tickets' }, cost: 'CHF 49.50' });
+    expect(shown(onSite('sold_out', { status: 'full' })).cta).toMatchObject({ kind: 'waitlist', label: 'Join the waiting list' });
+    expect(shown(onSite('not_open_yet', { status: 'rsvp-soon' })).cta).toMatchObject({ kind: 'follow', label: 'See when tickets open' });
+  });
+
+  it.each(['closed', 'ended', 'cancelled'] as const)('never sends people to Meetup when Sane says %s', (state) => {
+    const p = shown(onSite(state));
+    expect(p.cta).toMatchObject({ kind: 'none' });
+    expect(p.cta.href).toBeUndefined();
+    expect(p.stateLabel).toBe('Registration closed');
+  });
+
+  it('has no answer for a cancelled, postponed or past event', () => {
+    for (const state of ['tbc', 'postponed', 'cancelled', 'live', 'past'] as const) expect(onSiteTicketing.actionFor(onSite('open'), state)).toBeUndefined();
   });
 });

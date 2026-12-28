@@ -86,6 +86,13 @@ export const dateTimeNoYear = (iso: string) => `${part(iso, { weekday: 'short' }
 
 export const chf = (n: number) => `CHF ${n}`;
 
+/** "CHF 25" or "CHF 25.50" for a price in minor units, as Sane sends it ("2500"). */
+export function price(amountMinor: string | bigint, currency: string): string {
+  const minor = BigInt(amountMinor);
+  const cents = minor % 100n;
+  return `${currency} ${minor / 100n}${cents ? `.${String(cents).padStart(2, '0')}` : ''}`;
+}
+
 export const initials = (name: string) =>
   name
     .split(/\s+/)

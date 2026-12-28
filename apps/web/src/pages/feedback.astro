@@ -5,7 +5,8 @@ import FeedbackForm, { feedbackSub, feedbackTitle, type FeedbackEvent } from '~/
 import BaseLayout from '~/layouts/BaseLayout.astro';
 import { BUILD_TIME, content, nextMeetupHref } from '~/lib/content';
 
-const { events } = await content();
+// Feedback is saved on the event's document in Sanity, which an event that is only on Sane does not have.
+const events = (await content()).events.filter((e) => !e.onlyOnSane);
 const nextHref = await nextMeetupHref();
 const pick = ({ id, slug, title, startsAt, agenda }: Event): FeedbackEvent => ({ id, slug, title, startsAt, hasTalks: agenda.some((a) => a.talk) });
 // Default: the most recent past event as of the build. The island may switch to

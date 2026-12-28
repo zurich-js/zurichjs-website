@@ -100,7 +100,7 @@ describe('login with Sane', () => {
       client_id: 'client',
       response_type: 'code',
       code_challenge_method: 'S256',
-      scope: 'openid email profile own_tickets:read',
+      scope: 'openid email profile',
       redirect_uri: `${SITE}/api/auth/callback/sane`,
     });
     expect(location).toBe('/tickets');

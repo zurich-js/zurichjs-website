@@ -47,7 +47,7 @@ export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof
     discoveryUrl: `${issuer}/.well-known/openid-configuration`,
     clientId: env.SANE_CLIENT_ID!,
     clientSecret: env.SANE_CLIENT_SECRET!,
-    scopes: ['openid', 'email', 'profile', 'own_tickets:read'],
+    scopes: ['openid', 'email', 'profile'],
     pkce: true,
     accountSubject: ({ profile }) => `${String(profile.sub)} ${String(profile.email)}`,
     // The ID token never has the email, so the person is read from userinfo, and has to be the one the token is for.

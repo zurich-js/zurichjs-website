@@ -18,6 +18,7 @@
     "seo:snapshot": "node tools/seo/snapshot.mjs",
     "seo:check": "node tools/seo/compare.mjs",
     "e2e": "playwright test",
+    "e2e:tickets": "playwright test -c playwright.tickets.config.ts",
     "agent": "tsx tools/agent-cli.ts",
     "speaker-link": "tsx tools/speaker-profile-link.ts",
     "membership:import": "tsx tools/membership-import.ts",

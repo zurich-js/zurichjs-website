@@ -5,13 +5,14 @@
 // (they are Netlify Functions). Text responses are compressed (brotli or gzip) as Netlify compresses them,
 // so Lighthouse measures the transfer sizes visitors get.
 //   node tools/serve-dist.mjs [port] [dir]
+// Another script can import serveDist() and pass `functions`, which then answers what no file does, as
+// Astro's server function does on Netlify (e2e/tickets/serve.ts).
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
-const port = Number(process.argv[2] ?? 4321);
-const root = process.argv[3] ?? new URL('../apps/web/dist/', import.meta.url).pathname;
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
@@ -52,67 +53,89 @@ const send = (req, res, status, f) => {
   res.writeHead(status, headers);
   res.end(body);
 };
-const redirects = new Map();
-const rfile = join(root, '_redirects');
-if (existsSync(rfile)) {
-  for (const line of readFileSync(rfile, 'utf8').split('\n')) {
-    const [from, to, code] = line.trim().split(/\s+/);
-    if (from && to && !from.startsWith('#')) redirects.set(from, { to, code: Number(code ?? 301) });
-  }
+/** A Node request as the web Request that a Netlify function gets. */
+async function toRequest(req, url) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = Buffer.concat(chunks);
+  return new Request(new URL(url.pathname + url.search, `http://${req.headers.host}`), { method: req.method, headers: req.headers, body: body.length ? body : undefined });
 }
-/** [[redirects]] from netlify.toml: { from, to, status } with an optional trailing `/*` splat. */
-const tomlRedirects = [];
-const toml = join(root, '..', 'netlify.toml');
-if (existsSync(toml)) {
-  for (const block of readFileSync(toml, 'utf8').split('[[redirects]]').slice(1)) {
-    const get = (k) => block.match(new RegExp(`^\\s*${k}\\s*=\\s*"?([^"\\n]+)"?`, 'm'))?.[1]?.trim();
-    const from = get('from');
-    const to = get('to');
-    if (from && to) tomlRedirects.push({ from, to, code: Number(get('status') ?? 301) });
+
+/**
+ * @param {number} port
+ * @param {string} root
+ * @param {((request: Request) => Promise<Response>)} [functions]
+ */
+export function serveDist(port, root, functions) {
+  const redirects = new Map();
+  const rfile = join(root, '_redirects');
+  if (existsSync(rfile)) {
+    for (const line of readFileSync(rfile, 'utf8').split('\n')) {
+      const [from, to, code] = line.trim().split(/\s+/);
+      if (from && to && !from.startsWith('#')) redirects.set(from, { to, code: Number(code ?? 301) });
+    }
   }
+  /** [[redirects]] from netlify.toml: { from, to, status } with an optional trailing `/*` splat. */
+  const tomlRedirects = [];
+  const toml = join(root, '..', 'netlify.toml');
+  if (existsSync(toml)) {
+    for (const block of readFileSync(toml, 'utf8').split('[[redirects]]').slice(1)) {
+      const get = (k) => block.match(new RegExp(`^\\s*${k}\\s*=\\s*"?([^"\\n]+)"?`, 'm'))?.[1]?.trim();
+      const from = get('from');
+      const to = get('to');
+      if (from && to) tomlRedirects.push({ from, to, code: Number(get('status') ?? 301) });
+    }
+  }
+  const tomlRedirect = (path) => {
+    for (const r of tomlRedirects) {
+      if (r.from.endsWith('/*')) {
+        const base = r.from.slice(0, -2);
+        if (path === base || path.startsWith(`${base}/`)) return { ...r, to: r.to.replace(':splat', path.slice(base.length + 1)) };
+      } else if (path === r.from || path === `${r.from}/`) return r;
+    }
+    return undefined;
+  };
+
+  const file = (p) => {
+    const f = join(root, normalize(p));
+    return existsSync(f) && statSync(f).isFile() ? f : null;
+  };
+  /** The redirect target with the request's query string merged in (before any #fragment), like Netlify. */
+  const withQuery = (to, search) => {
+    if (!search) return to;
+    const [path, hash] = to.split('#');
+    const q = path.includes('?') ? `${path}&${search.slice(1)}` : `${path}${search}`;
+    return hash !== undefined ? `${q}#${hash}` : q;
+  };
+
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const path = decodeURIComponent(url.pathname);
+    // Rules may be written encoded or decoded; try both, like a host would.
+    const r = redirects.get(path) ?? redirects.get(path.replace(/\/$/, '')) ?? redirects.get(url.pathname) ?? redirects.get(path.replace(/\s/g, '%20'));
+    if (r) {
+      res.writeHead(r.code, { location: withQuery(r.to, url.search) });
+      return res.end();
+    }
+    const hit = file(path) ?? file(`${path}.html`) ?? file(join(path, 'index.html'));
+    if (hit) {
+      return send(req, res, 200, hit);
+    }
+    const t = tomlRedirect(path);
+    if (t) {
+      res.writeHead(t.code, { location: withQuery(t.to, url.search) });
+      return res.end();
+    }
+    if (functions) {
+      const answer = await functions(await toRequest(req, url));
+      res.writeHead(answer.status, Object.fromEntries(answer.headers));
+      return res.end(Buffer.from(await answer.arrayBuffer()));
+    }
+    const nf = file('404.html');
+    if (nf) return send(req, res, 404, nf);
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }).listen(port, () => console.log(`serving ${root} on http://localhost:${port}`));
 }
-const tomlRedirect = (path) => {
-  for (const r of tomlRedirects) {
-    if (r.from.endsWith('/*')) {
-      const base = r.from.slice(0, -2);
-      if (path === base || path.startsWith(`${base}/`)) return { ...r, to: r.to.replace(':splat', path.slice(base.length + 1)) };
-    } else if (path === r.from || path === `${r.from}/`) return r;
-  }
-  return undefined;
-};
 
-const file = (p) => {
-  const f = join(root, normalize(p));
-  return existsSync(f) && statSync(f).isFile() ? f : null;
-};
-/** The redirect target with the request's query string merged in (before any #fragment), like Netlify. */
-const withQuery = (to, search) => {
-  if (!search) return to;
-  const [path, hash] = to.split('#');
-  const q = path.includes('?') ? `${path}&${search.slice(1)}` : `${path}${search}`;
-  return hash !== undefined ? `${q}#${hash}` : q;
-};
-
-createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://x');
-  const path = decodeURIComponent(url.pathname);
-  // Rules may be written encoded or decoded; try both, like a host would.
-  const r = redirects.get(path) ?? redirects.get(path.replace(/\/$/, '')) ?? redirects.get(url.pathname) ?? redirects.get(path.replace(/\s/g, '%20'));
-  if (r) {
-    res.writeHead(r.code, { location: withQuery(r.to, url.search) });
-    return res.end();
-  }
-  const hit = file(path) ?? file(`${path}.html`) ?? file(join(path, 'index.html'));
-  if (hit) {
-    return send(req, res, 200, hit);
-  }
-  const t = tomlRedirect(path);
-  if (t) {
-    res.writeHead(t.code, { location: withQuery(t.to, url.search) });
-    return res.end();
-  }
-  const nf = file('404.html');
-  if (nf) return send(req, res, 404, nf);
-  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end('Not found');
-}).listen(port, () => console.log(`serving ${root} on http://localhost:${port}`));
+if (process.argv[1] === fileURLToPath(import.meta.url)) serveDist(Number(process.argv[2] ?? 4321), process.argv[3] ?? fileURLToPath(new URL('../apps/web/dist/', import.meta.url)));

@@ -39,7 +39,7 @@ The site is static, so content changes appear only after a rebuild.
 
 **The sponsorships database** is read only at build time, for who is a current sponsor and at which tier ([Sponsorship](/domains/sponsorship/overview.md), "On the public site"). A change made straight in the database, outside the site, needs a forced build. Queueing never blocks a payment or a change: if the pending build cannot be recorded, a line is logged and the next build of any kind picks the change up.
 
-**Sane** is read at build time for the pages, and live for seats and registration ([Events](/domains/events/overview.md)). For the webhook, `/state-changes.json` also holds what Sane said about each upcoming event of the site's organisation (`tickets`) and when the build started (`builtAt`). Without `SANE_WEBHOOK_SECRET`, publish the event in Sanity or trigger a build so the pages follow. Deploy previews have no scheduled function, so nothing rebuilds them but a push or a deploy by hand.
+**Sane** is read at build time for the pages, and live for seats and registration ([Events](/domains/events/overview.md)). For the webhook, `/state-changes.json` also holds what Sane said about each upcoming event of the site's organisation (`tickets`) and when the build started (`builtAt`). Without `SANE_WEBHOOK_SECRET`, publish the event in Sanity or trigger a build so the pages follow. Deploy previews have no scheduled function, so nothing rebuilds them but a push or a deploy by hand. They share the Blobs store with production, so a preview never records a pending build (`apps/web/src/server/rebuild-store.ts`).
 
 ## Related concepts
 

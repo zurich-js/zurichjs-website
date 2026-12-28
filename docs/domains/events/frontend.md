@@ -26,7 +26,7 @@ Every meetup on one page: upcoming in date order, then past newest first. Each m
 - **Opening:** title, the start ("Starts 18:00 CET"), and the event's artwork beside the title only when it has one.
 - **Summary card:** leads with the date, the main action from the ticketing provider ([Events](/domains/events/overview.md)), a copy-link icon button, and **Add to calendar**, a `Menu`: Google Calendar and Outlook open a prefilled entry; Apple and other apps open `/events/<slug>.ics`. Share is an icon button.
 - **Banner and actions** follow the state: open, RSVP soon, TBC, full, postponed, cancelled, live (feedback mode), past (recap).
-- **Tickets** (`#tickets`, after the description), for events that take them here ([Events](/domains/events/overview.md)): seats and price, a choice of ticket when there are several, then the form to register, buy or join the waiting list, or one line that says why there is none. Gone once the event starts.
+- **Tickets** (`#tickets`, after the description), for events that take them here ([Events](/domains/events/overview.md)): seats and price, a choice of ticket when there are several, then the form to register, buy or join the waiting list, or one line that says why there is none. Below it is the link to `/tickets`. Gone once the event starts.
 - **Programme:** each talk, then who gives it, with larger avatars; times from the agenda, estimated lines marked "Times are approximate", or talks in running order with no times. Long talk descriptions are truncated to five lines with "Read more" / "Show less" (owner, 2nd November 2026); the full text stays in the page for search engines and screen readers.
 - **Venue:** the full address and a Google map under it on every event page, loaded lazily as it scrolls into view (owner, 2nd November 2026), with "Get directions" next to it. With `PUBLIC_GOOGLE_MAPS_EMBED_KEY` it is the Maps Embed API; otherwise Google's keyless embed of the address. A privacy note stays with the map. The venue and summary cards have a frame instead of a grey background.
 - **Thanks:** the evening's hosts and supporters with logos; on upcoming events also this season's sponsors ([Partners](/domains/partners/overview.md)).
@@ -38,7 +38,7 @@ Every meetup on one page: upcoming in date order, then past newest first. Each m
 Server-rendered, noindex and private: their address is a secret ([Tickets API](/domains/events/api.md)). They share `apps/web/src/components/PrivatePage.astro`: a short black opening, then the content, or a sentence when the link is wrong or Sane does not answer.
 
 - **`/tickets`**: sign in, then every ticket of that email, upcoming first.
-- **`/tickets/[token]`**: the QR code and its text, when and where, "Add to calendar", friends' tickets, the answers, and cancelling behind a confirmation.
+- **`/tickets/[token]`**: the QR code and its text, when and where, "Add to calendar", friends' tickets, the answers, and cancelling behind a confirmation, or the refund rule for a paid ticket. A confirmation for giving something up (`apps/web/src/components/islands/tickets/Confirm.tsx`) opens with focus on the choice that keeps it.
 - **`/waiting-list/[token]`**: the place in line, taking a held seat, leaving.
 - **`/orders/[token]`**: paying while the seats are held, then the tickets, the seller and the terms.
 - **`/orders/return/[reference]`**: back from Stripe, waiting until the payment is confirmed.

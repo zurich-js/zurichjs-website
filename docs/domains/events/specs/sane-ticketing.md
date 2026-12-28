@@ -48,8 +48,9 @@ Built and tested against a fake Sane:
 
 - A visitor gets, sees, changes and cancels a free ticket, and waits for one, without leaving the site or making an account.
 - A visitor buys a ticket with Stripe's form on the page, and sees the seller, the terms and the refund rule before paying.
+- Nobody who paid is told that they did not: a buyer who comes back before Sane has heard from Stripe is told that the payment is being confirmed.
 - Someone signed in sees every ticket of their verified email.
-- Without an organisation, nothing on the site changes; when Sane is down, a build falls back to Meetup.
+- Without an organisation, nothing on the site changes; when Sane is down, a preview build falls back to Meetup and a production build with an organisation fails, so that no address is lost.
 
 Open until Sane has it live for the organisation:
 

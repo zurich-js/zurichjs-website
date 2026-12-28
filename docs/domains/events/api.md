@@ -25,16 +25,18 @@ The browser only talks to this site. This site's server talks to Sane's API (`ap
 | `POST waiting-list-take`, `waiting-list-leave` | takes the seat held for someone; leaves the list                                                |
 | `POST discount`                                | what a code takes off                                                                           |
 | `POST order`                                   | holds the seats and opens the checkout; needs an `idempotency-key`                              |
-| `POST order-state`, `POST order-end`           | where an order stands; ends it and frees the seats                                              |
+| `POST order-state`, `POST order-end`           | the order as it stands; asks Sane to end it, and answers the order as Sane has it then          |
 | `POST checkout`                                | where paying stands, by the reference Stripe's return address carries, which opens nothing else |
 
 - **One attempt, one ticket:** the page makes one UUID per filled-in form and sends it as `idempotency-key` on every try, so pressing the button again after a lost answer gives the same ticket.
 - **The event is shared:** `GET events/<slug>` is asked of Sane without the key, kept 10 seconds in the function and at Netlify's edge, and has nothing in it about the visitor.
+- **After an order ended,** the page makes a new UUID. With the old one Sane would answer the ended order again.
 - **An answer without a ticket token** (Sane may only email it) shows "Check your email".
+- **When Sane's seller and terms cannot be read,** a paid event is an error (502, not kept anywhere), never "Registration is closed".
 
 ## What protects them
 
-- **Writes** must come from this site (`Origin`), pass the forms' honeypot, and are limited per visitor and action over 10 minutes (`apps/web/src/server/rateLimit.ts`). Bodies are checked before Sane is asked.
+- **Writes** must come from this site (`Origin`), pass the forms' honeypot, and are limited per address and action over 10 minutes (`apps/web/src/server/rateLimit.ts`). Asking where an order or a checkout stands allows 1500 of them: a page that waits asks after 2 seconds, then ever less often down to every 15 (`apps/web/src/lib/poll.ts`), about 50 times in 10 minutes, so people who buy behind one office address do not stop each other. Bodies are checked before Sane is asked.
 - **Who the visitor is:** with `SANE_API_KEY` set, a call for a visitor carries the key, `sane-visitor-address` (from Netlify's address header) and, only from a verified session, `sane-verified-email`. Neither is ever read from the browser. Without a key the same calls work, and Sane counts its limits for this server as a whole.
 - **Tokens are secrets.** A ticket, place or order opens with the token in its address. On those pages: `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, no framing, no analytics, and no canonical or share address with the token in it (`PRIVATE_HEADERS` in `apps/web/src/server/ticket-pages.ts`, and `secret` on `BaseLayout.astro`). In API calls tokens travel in the body. Logs name the kind of call, never its path. The Tickets section on the event page is hidden from analytics recordings (`ph-no-capture`).
 - **Only this organisation:** a token of another organisation's ticket is not found here.
@@ -43,11 +45,18 @@ The browser only talks to this site. This site's server talks to Sane's API (`ap
 
 `apps/web/src/lib/stripe-checkout.ts` loads Stripe's script from `js.stripe.com` only when someone has reserved seats, and shows Stripe's embedded form on the seller's own account. The site has no Content-Security-Policy, so nothing has to allow it. Stripe sends the buyer to the address set in Sane's settings for the site, else to Sane's own page. The return page knows only a reference; the tab that paid remembers the order's token (`sessionStorage`), and any other browser is told the tickets come by email.
 
+**What an order means to its buyer** is decided in one place, `apps/web/src/lib/order-standing.ts`, for the return page, the order page, the payment form and "Stop":
+
+- **The checkout's state counts before the order's status.** `completed` is a payment being confirmed and `in_review` one a person looks at, also on an order that has expired or failed. Only a checkout that `ended` ends an order.
+- **"Nothing was charged" is said only when Sane says so:** by why the checkout ended (`endedBecause`), or what an organiser recorded about the payment (`handled`).
+- **`open` right after coming back from Stripe is normal:** Stripe's message has not reached Sane yet. The page says the payment is being confirmed and not to pay again, and keeps asking for about 10 minutes. Then it says that the tickets come by email. The way back to the payment form shows only when Sane sends `canReturnUnpaid` (TWINT lets people come back without paying).
+- **`order-end` may still answer `open`:** Sane closes the checkout in the background. The page keeps asking until Sane says how it ended.
+
 None of this uses the site's own Stripe account or webhook ([Stripe](/systems/stripe.md)).
 
 ## Sane's webhook
 
-`POST /api/sane/webhook` (`apps/web/src/server/sane-webhook.ts`), signed the Standard Webhooks way: HMAC-SHA256 with `SANE_WEBHOOK_SECRET` over `<webhook-id>.<webhook-timestamp>.<body>`, at most 5 minutes old. Without the secret the address is a 404. It only queues builds ([Rebuilds](/systems/operations/rebuilds.md)).
+`POST /api/sane/webhook` (`apps/web/src/server/sane-webhook.ts`), signed the Standard Webhooks way: HMAC-SHA256 with `SANE_WEBHOOK_SECRET` over `<webhook-id>.<webhook-timestamp>.<body>`, at most 5 minutes old. Without the secret the address is a 404. It only queues builds ([Rebuilds](/systems/operations/rebuilds.md)). On a deploy preview it queues none, because that build would be production's.
 
 | Type                                                | What happens                                                                                                            |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |

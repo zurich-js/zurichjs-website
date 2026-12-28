@@ -45,7 +45,7 @@ timestamp: "2026-12-28T00:00:00Z"
 
 ### Tickets
 
-`pnpm e2e:tickets` runs `playwright.tickets.config.ts`: getting, seeing and cancelling a ticket, the waiting list, signing in, buying, and the private pages, at both sizes (`e2e/tickets/tickets.spec.ts`). It needs the server, so `e2e/tickets/serve.ts` starts a fake Sane, builds the site against it into `apps/web/.netlify/tickets-dist`, and serves those files with the real server function behind them. It replaces neither `apps/web/dist` nor the visual baselines, which stay without Sane.
+`pnpm e2e:tickets` runs `playwright.tickets.config.ts`: getting, seeing and cancelling a ticket, the waiting list, signing in, buying, and the private pages, at both sizes (`e2e/tickets/tickets.spec.ts`). It needs the server, so `e2e/tickets/serve.ts` starts a fake Sane, builds the site against it into `apps/web/.netlify/tickets-dist`, and serves those files with the real server function behind them. It uses ports 4331 and 4332; `TICKETS_E2E_PORT` moves both, so two worktrees can run it. It replaces neither `apps/web/dist` nor the visual baselines, which stay without Sane.
 
 - **The function runs without `SANE_API_URL`, `SANE_WEB_URL` and `SANE_ORGANIZATION`,** as on Netlify, so the suite fails when the build stops writing them into the bundle.
 - **The fake Sane** (`e2e/fixtures/fake-sane.ts`) keeps everything in memory, answers in the shapes of Sane's OpenAPI document and refuses fields Sane does not know. The unit tests use the same one. **Never point a test at a real Sane:** a registration there emails people.

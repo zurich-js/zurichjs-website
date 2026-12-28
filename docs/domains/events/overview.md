@@ -60,7 +60,7 @@ The Studio shows these as the Readiness tab and badge; the Slack agent's Publish
 
 `TicketingProvider` (`packages/events/src/ticketing.ts`) turns an event and its state into one action (`rsvp`, `waitlist`, `buy`, `follow` or `none`). Pages render the action and never branch on the provider. `apps/web/src/lib/ticketing.ts` chains three; the first with an answer wins:
 
-1. **On this site** (`onSiteTicketing`), for events of the site's own organisation on [Sane](https://sane.events): "Get a free ticket" or "Buy a ticket" leads to the Tickets section of the event page (`#tickets`). Once an event takes tickets here, it never falls back to Meetup.
+1. **On this site** (`onSiteTicketing`), for events of the site's own organisation on [Sane](https://sane.events): "Get a free ticket" or "Get tickets" leads to the Tickets section of the event page (`#tickets`), with a line that says what it takes: a name and an email, an account, answers, or paying. The state beside it uses the same words: "RSVP open", "Tickets on sale" for priced tickets, "Full, waiting list open", or "Sold out" for priced ones, which have no waiting list. Once an event takes tickets here, it never falls back to Meetup.
 2. **On Sane's page** (`saneTicketing`), for an event linked in Sanity to another organisation, while its registration is open.
 3. **Meetup** (`meetupTicketing`): RSVP while open, the waitlist when full, follow otherwise. An outbound RSVP click is not a registration.
 
@@ -71,11 +71,13 @@ The Studio shows these as the Readiness tab and badge; the Slack agent's Publish
 Each build reads the organisation's published events from Sane's public API (`attachSane` in `packages/content/src/sane.ts`):
 
 - **Which event is which:** the link in Sanity ("Tickets on Sane": the organisation and event slugs from the Sane event link), else the one event of the organisation on the same day in Zurich. With two on a day nothing is guessed, and a line is logged.
-- **Events only on Sane** are listed too, with a page of their own: title, times, venue, description, programme and "Good to know" from Sane. What Sane leaves out stays out: a missing venue is "Venue to be confirmed", and no time is estimated. Workshops and hackathons say so. They have no ratings or feedback, because those need the event in Sanity. Speakers are names in the programme, not links to profiles. Cancelled ones and conferences are not listed.
-- **When such an event is over,** its page goes with the next build, and its address leads to its page on Sane.
+- **Events only on Sane** are listed too, with a page of their own: title, times, venue, description, programme and "Good to know" from Sane. What Sane leaves out stays out: a missing venue is "Venue to be confirmed", and no time is estimated. Workshops and hackathons say so. They have no ratings or feedback, because those need the event in Sanity. Speakers are names in the programme, not links to profiles. Cancelled ones and conferences are not listed. Without a programme, the page says that speakers are still being confirmed only for events in Sanity.
+- **When such an event is over,** its page goes with the next build, and its address leads to its page on Sane. The build reads every page of past events, ten to a page, so an old address does not run out. An event whose link name another page has gets the day in its address (`<name>-<day>`), and that one stays too.
 - **Status:** a `scheduled` event follows Sane: sold out shows as full, not open yet as RSVP soon. Any other status in Sanity is the organisers' word and wins.
 - **`/events/<Sane link name>`** redirects (302) to the event's page here, or to Sane for one the site does not show.
-- **Sane failures never fail the build:** a network error, a timeout (8 seconds), a 404 (a draft on Sane) or an unexpected body logs one `[sane] …` line, and the event uses Meetup.
+- **A Sane failure** (a network error, a timeout after 8 seconds, a 404 for a draft, an unexpected body) logs one `[sane] …` line, and the event uses Meetup.
+- **A production build with an organisation fails instead** when Sane cannot be reached for the organisation's events, after three tries. Without them, the addresses of events that are only on Sane would become 404s; the last deploy stays online. Previews and branch deploys go on without them.
+- **What goes into `_redirects`** is checked: a link name or path on Sane that is not a plain one is left out.
 
 ### Getting a ticket here
 
@@ -83,10 +85,11 @@ What people can do, always with Sane as the only place that keeps it:
 
 - **A free ticket:** a name, an email and the event's own questions, with friends when the event allows them. No account is needed. Every refusal is said in plain words.
 - **The waiting list** when every seat is taken: join on the event page; the emailed link shows the place in line, takes a seat that is held, or leaves the list.
-- **An event can need an account** (Sane's `needsAccount`): then people sign in first, with the member area's sign-in, and the ticket goes to that email.
-- **A paid ticket,** for workshops and any priced ticket: up to the maximum per order, with a discount code, the seller's name, terms and refund rule shown before paying. Seats are held while the buyer pays in Stripe's form on the page. The money goes to the seller's own Stripe account through Sane; this site never sees it. Nothing is sold while the organisation cannot sell on Sane (`sellsPaidTickets`).
-- **A ticket's page** shows the QR code, a calendar file and the answers, which can be changed, and cancels a free ticket. Naming the tickets of an order, its receipt and refunds are on Sane's order page, which the order links to.
-- **My tickets** (`/tickets`) lists every ticket of the signed-in email. It needs `SANE_API_KEY`; without it, or on a Sane without that list, the page says the tickets are not available here yet, and never that there are none.
+- **An event can need an account** (Sane's `needsAccount`): then people sign in first, with the member area's sign-in, and the ticket goes to that email. Without `SANE_API_KEY` the site cannot tell Sane who signed in, so the section links to the event's page on Sane.
+- **A paid ticket,** for workshops and any priced ticket: up to the maximum per order, with a discount code, which is checked before the order is placed so that nobody pays another price than the one shown, the seller's name, terms and refund rule shown before paying. Seats are held while the buyer pays in Stripe's form on the page. What each state of an order means is in [Tickets API](/domains/events/api.md), "Paying". The money goes to the seller's own Stripe account through Sane; this site never sees it. Nothing is sold while the organisation cannot sell on Sane (`sellsPaidTickets`).
+- **A ticket's page** shows the QR code, a calendar file and the answers, which can be changed, and cancels a free ticket; friends keep theirs. A paid ticket shows the refund rule and, for whoever bought it, the way to the order. Naming the tickets of an order, its receipt and refunds are on Sane's order page, which the order links to.
+- **The last seat can go while someone fills in the form.** The section says so and shows what is left to do, such as joining the waiting list, with the name and email kept.
+- **My tickets** (`/tickets`), linked from the Tickets section and the account page, lists every ticket of the signed-in email. It needs `SANE_API_KEY`; without it, or on a Sane without that list, the page says the tickets are not available here yet, and never that there are none.
 - **Tickets an organiser approves one by one** are applied for on Sane's event page.
 
 Seats, prices and the state of registration are asked for live when the Tickets section comes into view, and kept for 10 seconds. The buttons above it follow Sane at the next build, which Sane's webhook queues ([Rebuilds](/systems/operations/rebuilds.md)). The endpoints, the pages with a secret address and what protects them are in [Tickets API](/domains/events/api.md).

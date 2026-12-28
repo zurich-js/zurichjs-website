@@ -14,6 +14,7 @@ import {
   resolveState,
   onSiteTicketing,
   saneTicketing,
+  ticketState,
   stateChangeTimes,
   upcomingEvents,
   type Event,
@@ -291,5 +292,23 @@ describe('onSiteTicketing', () => {
 
   it('has no answer for a cancelled, postponed or past event', () => {
     for (const state of ['tbc', 'postponed', 'cancelled', 'live', 'past'] as const) expect(onSiteTicketing.actionFor(onSite('open'), state)).toBeUndefined();
+  });
+});
+
+describe('ticketState: what an event with priced tickets on Sane says', () => {
+  const free = { priceAmountMinor: '0', availability: 'on_sale' as const };
+  const priced = (availability: string) => ({ priceAmountMinor: '4500', availability }) as Parameters<typeof ticketState>[1][number];
+
+  it.each([
+    ['a priced ticket on sale opens it', 'closed', [priced('on_sale'), priced('sold_out')], true, 'open'],
+    ['seats held by people paying are not sold out', 'closed', [priced('held_out')], true, 'open'],
+    ['every priced ticket gone', 'closed', [priced('sold_out')], true, 'sold_out'],
+    ['sales have not started', 'closed', [priced('not_started')], true, 'not_open_yet'],
+    ['a free ticket people can wait for wins', 'sold_out', [free, priced('ended')], true, 'sold_out'],
+    ['the organisation cannot sell', 'closed', [priced('on_sale')], false, 'closed'],
+    ['a cancelled event sells nothing', 'cancelled', [priced('on_sale')], true, 'cancelled'],
+    ['an ended event sells nothing', 'ended', [priced('on_sale')], true, 'ended'],
+  ] as const)('%s', (_, registration, types, sells, expected) => {
+    expect(ticketState(registration, [...types], sells)).toBe(expected);
   });
 });

@@ -64,7 +64,8 @@ const summaries = Object.fromEntries((ev.recap?.talks ?? []).filter((t) => t.sum
 // Recap talks that are not in the programme (older events) still get listed.
 const recapOnly = (ev.recap?.talks ?? []).filter((t) => !eventTalks(ev).some((x) => x.title === t.title));
 const hasTalks = eventTalks(ev).length > 0;
-const speakingOpen = !isPast && !ev.format && state !== 'cancelled' && (!hasTalks || ev.agenda.some((a) => /\b(tba|tbc|to be announced|open slot)\b/i.test(a.title)));
+// An event that is only on Sane has no speakers here to wait for: without a programme, nothing is known about any.
+const speakingOpen = !isPast && !ev.format && state !== 'cancelled' && ((!hasTalks && !ev.onlyOnSane) || ev.agenda.some((a) => /\b(tba|tbc|to be announced|open slot)\b/i.test(a.title)));
 const ticketsOpen = state === 'open' || state === 'full' || state === 'notopen';
 // About this meetup on the left and the venue on the right on wide screens; stacked on phones.
 const ABOUT_GRID = 'grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-start';

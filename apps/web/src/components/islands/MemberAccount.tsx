@@ -20,13 +20,15 @@ import { setSignedIn } from '@zurichjs/design/session';
 import { lastDay, longDate } from '../../server/dates.ts';
 import type { CertificateView, MemberView } from '../../server/membership.ts';
 import { CYCLES, RESIGN_NOTE_MAX, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
-import { ChoiceGroup, SubmitButton, optional, useFocusWhen } from './forms/shared.tsx';
+import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusWhen } from './forms/shared.tsx';
 import { ContinueWithSane, signInFailure } from './tickets/SignIn.tsx';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
 import MemberJoin, { TermsCheckbox, readChoice, startCheckout } from './MemberJoin.tsx';
 
 interface Props {
   contactEmail: string;
+  /** Tickets are taken on this site, so a signed-in person can see theirs. */
+  tickets: boolean;
 }
 
 interface Me {
@@ -82,7 +84,7 @@ function urlNotice() {
   };
 }
 
-export default function MemberAccount({ contactEmail }: Props) {
+export default function MemberAccount({ contactEmail, tickets }: Props) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   // Read from the URL in the browser only (the page is prerendered).
   const [notice, setNotice] = useState<ReturnType<typeof urlNotice>>({ link: undefined, checkout: undefined, attempt: undefined });
@@ -252,6 +254,11 @@ export default function MemberAccount({ contactEmail }: Props) {
           Sign out
         </Button>
       </div>
+      {tickets && (
+        <TextButton href="/tickets" size="body" class="self-start">
+          Your tickets
+        </TextButton>
+      )}
       {notice.checkout === 'done' && !waiting && m?.status === 'active' && m.paymentMode === 'automatic' && (!notice.attempt || me.attemptState === 'paid') && (
         <Notice tone="success" live title="Payment received, thank you.">
           <p class="m-0">Your certificate is on its way by email.</p>

@@ -11,8 +11,9 @@ import Heading from '@zurichjs/design/components/Heading.astro';
 import Notice from '@zurichjs/design/components/Notice.astro';
 import { SITE } from '@zurichjs/content';
 import PrivatePage from '~/components/PrivatePage.astro';
-import { SignIn, signInFailure } from '~/components/islands/tickets/SignIn';
+import { SignIn } from '~/components/islands/tickets/SignIn';
 import SignedIn from '~/components/islands/tickets/SignedIn';
+import { signInFailure } from '~/lib/sign-in';
 import { saneOrganization } from '~/server/sane';
 import { ticketSession } from '~/server/tickets';
 import { loadMyTickets, setPrivate, type MyTicket } from '~/server/ticket-pages';
@@ -33,7 +34,7 @@ const lists = [
   { title: 'Coming up', tickets: all.filter((t) => !over(t)).reverse() },
   { title: 'Past', tickets: all.filter(over) },
 ].filter((l) => l.tickets.length);
-const failure = signInFailure(Astro.url.searchParams.get('link'));
+const failure = signInFailure(Astro.url.searchParams);
 ---
 
 <PrivatePage title="Your tickets" sub="Every ticket your email has for a ZurichJS event." path="/tickets" what="page" empty={here ? undefined : 'missing'}>
@@ -85,9 +86,8 @@ const failure = signInFailure(Astro.url.searchParams.get('link'));
             <p class="m-0 text-body text-pretty text-ink-2">Use the email your tickets go to. We email you a link, so there is no password to remember.</p>
           </div>
           <Card padding="lg">
-            {failure && <Notice tone="danger" title={failure} />}
             {session.signIn ? (
-              <SignIn client:load returnTo="/tickets" withSane={session.withSane} contactEmail={SITE.email} />
+              <SignIn client:load returnTo="/tickets" withSane={session.withSane} contactEmail={SITE.email} failure={failure} />
             ) : (
               <p class="m-0 text-body">Signing in is not available right now. The link in each ticket email works.</p>
             )}

@@ -24,6 +24,15 @@ interface Person {
   name?: unknown;
 }
 
+/** Whose ID token this is. It came from Sane's token endpoint with our secret, so its signature says nothing more. */
+const subjectOf = (idToken: string | undefined): unknown => {
+  try {
+    return (JSON.parse(Buffer.from(idToken!.split('.')[1]!, 'base64url').toString()) as Person).sub;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Whoever Sane says signed in, or null when they may not: no address, or one that nobody verified. */
 export function verifiedPerson(p: Person | null): { sub: string; email: string; emailVerified: true; name: string } | null {
   if (typeof p?.sub !== 'string' || !p.sub || typeof p.email !== 'string' || !p.email || p.email_verified !== true) return null;
@@ -41,12 +50,14 @@ export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof
     scopes: ['openid', 'email', 'profile', 'own_tickets:read'],
     pkce: true,
     accountSubject: ({ profile }) => `${String(profile.sub)} ${String(profile.email)}`,
-    // The ID token never has the email, so the person is read from userinfo.
+    // The ID token never has the email, so the person is read from userinfo, and has to be the one the token is for.
+    // Better Auth compares the two only for an issuer that publishes keys, which Sane does not.
     async getUserInfo(tokens) {
       const discovery = (await (await fetchImpl(`${issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(8_000) })).json()) as { userinfo_endpoint?: string };
       if (!discovery.userinfo_endpoint) return null;
       const res = await fetchImpl(discovery.userinfo_endpoint, { headers: { authorization: `Bearer ${tokens.accessToken}` }, signal: AbortSignal.timeout(8_000) });
-      return res.ok ? verifiedPerson((await res.json()) as Person) : null;
+      const person = res.ok ? verifiedPerson((await res.json()) as Person) : null;
+      return person && person.sub === subjectOf(tokens.idToken) ? person : null;
     },
   };
 }

@@ -14,11 +14,12 @@ import { Loading, LoadFailed } from '@zurichjs/design/islands/Loading';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { cardClass } from '@zurichjs/design/recipes';
 import { Button } from '@zurichjs/design/islands/Button';
+import { signInFailure, type SignInFailure } from '~/lib/sign-in';
 import { ticketGet, type LiveEvent, type TicketSession, type TicketType } from '~/lib/tickets';
 import { useEventState } from '../useEventState.ts';
 import Buy from './Buy.tsx';
 import Register, { type Contact } from './Register.tsx';
-import { SignIn, signInFailure } from './SignIn.tsx';
+import { SignIn } from './SignIn.tsx';
 import WaitingList from './WaitingList.tsx';
 
 type Load = { kind: 'loading' } | { kind: 'failed'; error: string } | { kind: 'ready'; event: LiveEvent; session: TicketSession };
@@ -48,7 +49,7 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   const state = useEventState(ev, initial);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [picked, setPicked] = useState('');
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<SignInFailure>();
   const [who, setWho] = useState<{ name: string; email: string | null }>({ name: '', email: null });
   /** The seats of this ticket type went, or came back, while someone filled in its form: another form took its place. */
   const [turned, setTurned] = useState<{ type: string; to: keyof typeof TURNED }>();
@@ -63,7 +64,7 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     // Back from signing in (SignIn): the page's script brought the reader here, and the address is cleaned up.
-    setFailure(signInFailure(q.get('link')));
+    setFailure(signInFailure(q));
     if (q.has('signed-in')) history.replaceState(history.state, '', `${location.pathname}#${TICKETS_ANCHOR}`);
     void read();
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, when the section comes into view
@@ -125,9 +126,8 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
             <Heading as="h3" size="card">
               Sign in to get your ticket
             </Heading>
-            {failure && <Notice tone="danger" live title={failure} />}
             {plain('Tickets for this event go to people who are signed in. We email you a link, so there is no password to remember.')}
-            <SignIn returnTo={`${location.pathname}?signed-in=1`} withSane={session.withSane} contactEmail={contactEmail} />
+            <SignIn returnTo={`${location.pathname}?signed-in=1`} withSane={session.withSane} contactEmail={contactEmail} failure={failure} />
           </div>
         );
       const contact: Contact = { name: who.name, email: (event.needsAccount && session.email) || (who.email ?? session.email ?? '') };

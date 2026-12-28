@@ -6,7 +6,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { TextField, isEmail } from '@zurichjs/design/islands/Field';
+import { Loading } from '@zurichjs/design/islands/Loading';
 import { Notice } from '@zurichjs/design/islands/Notice';
+import { failedAt, rememberAttempt, SIGN_IN_FAILED, takeAttempt, type SignInFailure } from '~/lib/sign-in';
 import { ticketGet, type TicketSession } from '~/lib/tickets';
 import { SubmitButton, TextButton, useFocusFirstError, useFocusWhen, useSubmitOnce } from '../forms/shared.tsx';
 
@@ -14,31 +16,53 @@ const post = (path: string, body: object) =>
   fetch(`/api/auth/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
 
 /** Leaves for Sane, or answers why not. */
-async function signInWithSane(returnTo: string, failedAt: string): Promise<string | undefined> {
-  const res = await post('sign-in/social', { provider: 'sane', callbackURL: returnTo, errorCallbackURL: failedAt });
+async function signInWithSane(returnTo: string): Promise<string | undefined> {
+  const res = await post('sign-in/social', { provider: 'sane', callbackURL: returnTo, errorCallbackURL: failedAt(returnTo, 'sane') });
   const { url } = ((await res?.json().catch(() => null)) ?? {}) as { url?: string };
   if (!res?.ok || !url) return 'We couldn’t reach Sane. Try again, or ask for a link by email.';
   location.assign(url);
 }
 
-/** What the address says after a sign-in that did not work (`?link=`), in words. */
-const signInFailed = {
-  invalid: 'That sign-in link has expired or was already used. Ask for a new one below.',
-  sane: 'We couldn’t sign you in with Sane. Your email there has to be confirmed. You can ask for a link by email instead.',
-};
-type SignInFailure = keyof typeof signInFailed;
-export const signInFailure = (link: string | null | undefined): string | undefined => (link ? (signInFailed[link as SignInFailure] ?? signInFailed.invalid) : undefined);
+/**
+ * Signing in with Sane. Someone who comes back too late has said yes there already, so the same sign-in starts again by
+ * itself and leads straight back. Only once (`takeAttempt`): after that, `failure` stands and they press the button.
+ */
+function useSane(offered: boolean, returnTo: string, failure: SignInFailure | undefined) {
+  const [error, setError] = useState('');
+  const [again, setAgain] = useState(false);
+  const { busy, run } = useSubmitOnce();
+  useEffect(() => {
+    if (!offered || failure !== 'late') return;
+    const to = takeAttempt();
+    if (!to) return;
+    setAgain(true);
+    void signInWithSane(to).then((why) => {
+      if (!why) return;
+      setAgain(false);
+      setError(why);
+    });
+  }, [offered, failure]);
+  const leave = () =>
+    run(async () => {
+      rememberAttempt(returnTo);
+      setError((await signInWithSane(returnTo)) ?? '');
+    });
+  return { error, again, busy, leave };
+}
 
 export function SignIn({
   returnTo,
   email: fixed,
   withSane,
   contactEmail,
+  failure,
 }: {
   returnTo: string;
   /** Sign in with this email, and no other. */ email?: string;
   withSane: boolean;
   contactEmail: string;
+  /** Why the last try did not work. */
+  failure?: SignInFailure;
 }) {
   const [email, setEmail] = useState(fixed ?? '');
   const [tried, setTried] = useState(false);
@@ -49,7 +73,7 @@ export function SignIn({
   const formRef = useRef<HTMLFormElement>(null);
   const focusError = useFocusFirstError(formRef);
   const bad = tried && !isEmail(email);
-  const failed = (why: SignInFailure) => `${returnTo}${returnTo.includes('?') ? '&' : '?'}link=${why}`;
+  const sane = useSane(withSane, returnTo, failure);
 
   const askForLink = (e: Event) => {
     e.preventDefault();
@@ -59,7 +83,7 @@ export function SignIn({
     }
     void run(async () => {
       setError('');
-      const res = await post('sign-in/magic-link', { email: email.trim().toLowerCase(), callbackURL: returnTo, errorCallbackURL: failed('invalid') });
+      const res = await post('sign-in/magic-link', { email: email.trim().toLowerCase(), callbackURL: returnTo, errorCallbackURL: failedAt(returnTo, 'invalid') });
       if (res?.ok) return setSent(true);
       setError(
         res?.status === 429
@@ -71,11 +95,6 @@ export function SignIn({
     });
   };
 
-  const viaSane = () =>
-    run(async () => {
-      setError((await signInWithSane(returnTo, failed('sane'))) ?? '');
-    });
-
   if (sent)
     return (
       <Notice tone="success" live focusRef={sentRef} title="Check your email">
@@ -84,8 +103,11 @@ export function SignIn({
       </Notice>
     );
 
+  if (sane.again) return <Loading>Signing you in with Sane…</Loading>;
+
   return (
     <form ref={formRef} onSubmit={askForLink} noValidate class="flex flex-col gap-4">
+      {failure && <Notice tone="danger" live title={SIGN_IN_FAILED[failure]} />}
       {!fixed && (
         <TextField
           label="Email"
@@ -103,34 +125,34 @@ export function SignIn({
           {busy ? 'One moment…' : 'Email me a sign-in link'}
         </SubmitButton>
         {withSane && (
-          <Button variant="secondary" grow disabled={busy} onClick={() => void viaSane()}>
+          <Button variant="secondary" grow disabled={busy || sane.busy} onClick={() => void sane.leave()}>
             Continue with Sane
           </Button>
         )}
       </div>
       <span role="alert" class="text-meta text-danger empty:hidden">
-        {error}
+        {error || sane.error}
       </span>
     </form>
   );
 }
 
 /** The way in with Sane beside another sign-in form (the member area's). Nothing until the server says it is set up. */
-export function ContinueWithSane({ returnTo }: { returnTo: string }) {
+export function ContinueWithSane({ returnTo, failure }: { returnTo: string; failure?: SignInFailure }) {
   const [offered, setOffered] = useState(false);
-  const [error, setError] = useState('');
-  const { busy, run } = useSubmitOnce();
+  const sane = useSane(offered, returnTo, failure);
   useEffect(() => {
     void ticketGet<{ session: TicketSession }>('session').then((r) => setOffered(r.ok && r.session.withSane));
   }, []);
   if (!offered) return null;
+  if (sane.again) return <Loading>Signing you in with Sane…</Loading>;
   return (
     <div class="flex flex-col items-start gap-3">
-      <Button variant="secondary" disabled={busy} onClick={() => void run(async () => setError((await signInWithSane(returnTo, `${returnTo}?link=sane`)) ?? ''))}>
+      <Button variant="secondary" disabled={sane.busy} onClick={() => void sane.leave()}>
         Continue with Sane
       </Button>
       <span role="alert" class="text-meta text-danger empty:hidden">
-        {error}
+        {sane.error}
       </span>
     </div>
   );

@@ -77,6 +77,8 @@ export function createAuth(env: Env, { sane, database }: { sane?: Provider; data
       }),
       ...(sane ? [genericOAuth({ config: [sane] })] : []),
     ],
+    // Where a failure ends up when Better Auth no longer knows where the sign-in began: the page that can start it again (SignIn).
+    ...(sane ? { onAPIError: { errorURL: `${origin}/tickets?link=sane` } } : {}),
   });
 }
 

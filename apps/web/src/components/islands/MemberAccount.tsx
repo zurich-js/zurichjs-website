@@ -21,7 +21,8 @@ import { lastDay, longDate } from '../../server/dates.ts';
 import type { CertificateView, MemberView } from '../../server/membership.ts';
 import { CYCLES, RESIGN_NOTE_MAX, RESIGN_REASONS, TIERS, TIER_KEYS, feeLabel, type Cycle, type ResignReason, type TierKey } from '../../lib/membership.ts';
 import { ChoiceGroup, SubmitButton, TextButton, optional, useFocusWhen } from './forms/shared.tsx';
-import { ContinueWithSane, signInFailure } from './tickets/SignIn.tsx';
+import { SIGN_IN_FAILED, signInFailure, type SignInFailure } from '../../lib/sign-in.ts';
+import { ContinueWithSane } from './tickets/SignIn.tsx';
 import { READ_DEADLINE_MS, timeoutSignal } from './read-deadline.ts';
 import MemberJoin, { TermsCheckbox, readChoice, startCheckout } from './MemberJoin.tsx';
 
@@ -52,7 +53,7 @@ interface PendingPlan {
 type View =
   | { kind: 'loading' }
   | { kind: 'unavailable' }
-  | { kind: 'signed-out'; notice?: string }
+  | { kind: 'signed-out'; notice?: SignInFailure }
   | { kind: 'sent'; email: string }
   | { kind: 'ready'; me: Me; waiting?: 'yes' | 'gave-up' | 'no' }
   | { kind: 'error'; message: string };
@@ -67,8 +68,7 @@ const lastPaidDay = (iso: string) => longDate(lastDay(iso));
 /** Notices carried in the URL: an expired link (Better Auth's error callback) and the return from Stripe. */
 function urlNotice() {
   const q = new URLSearchParams(location.search);
-  // `link` says which way of signing in failed; Better Auth adds its own `error`.
-  const link = q.get('link') || q.get('error');
+  const link = signInFailure(q);
   const checkout = q.get('checkout');
   if (link) {
     q.delete('link');
@@ -79,7 +79,7 @@ function urlNotice() {
 
   return {
     attempt: attempt && /^[0-9a-f-]{36}$/.test(attempt) ? attempt : undefined,
-    link: signInFailure(link),
+    link,
     checkout: checkout === 'done' || checkout === 'automatic' || checkout === 'cancelled' ? checkout : undefined,
   };
 }
@@ -217,7 +217,7 @@ export default function MemberAccount({ contactEmail, tickets }: Props) {
           </p>
         </div>
         <form onSubmit={requestLink} noValidate class={cardClass('outline', 'lg', 'gap-5')}>
-          {view.notice && <Notice tone="danger" live title={view.notice} />}
+          {view.notice && <Notice tone="danger" live title={SIGN_IN_FAILED[view.notice]} />}
           <TextField
             label="Email"
             type="email"
@@ -236,7 +236,7 @@ export default function MemberAccount({ contactEmail, tickets }: Props) {
           <SubmitButton busy={busy} class="self-start">
             {busy ? 'Sending…' : 'Email me a sign-in link'}
           </SubmitButton>
-          <ContinueWithSane returnTo="/membership/account" />
+          <ContinueWithSane returnTo="/membership/account" failure={view.notice} />
         </form>
       </div>
     );

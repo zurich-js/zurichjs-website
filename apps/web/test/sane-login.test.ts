@@ -1,6 +1,7 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { signInFailure } from '../src/lib/sign-in.ts';
 import { authFor, createAuth } from '../src/server/auth.ts';
 import { saneLoginConfigured, saneProvider } from '../src/server/sane-login.ts';
 
@@ -8,23 +9,24 @@ const SITE = 'https://zurichjs.test';
 const settings = { apiUrl: 'https://api.sane.test', webUrl: 'https://sane.test', organization: 'zurichjs-test' };
 const ISSUER = 'https://api.sane.test/api/auth/sites';
 const env = { BETTER_AUTH_SECRET: 'a secret of thirty-two characters!', BETTER_AUTH_URL: SITE, SANE_CLIENT_ID: 'client', SANE_CLIENT_SECRET: 'secret' };
-const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
 const jwt = (claims: object) => {
-  const text = `${b64({ alg: 'ES256', kid: 'k', typ: 'JWT' })}.${b64(claims)}`;
-  return `${text}.${sign('sha256', Buffer.from(text), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+  const text = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}`;
+  return `${text}.${createHmac('sha256', env.SANE_CLIENT_SECRET).update(text).digest('base64url')}`;
 };
+
+/** As Sane makes them: 44 characters of base64, another one for each organisation. */
+const SUB = 'Mp/7mUUOlC68lhQA9pxnIdJsbnoVRIYnW4H7MOb+FcA=';
 
 let person: Record<string, unknown>;
 let idTokenSub: string | undefined;
-let nonce: string | null;
 let asked: { url: string; body: URLSearchParams | null }[];
 
 beforeEach(() => {
-  person = { sub: 'sane-1', email: 'Ada@example.com', email_verified: true, name: 'Ada Muster' };
+  person = { sub: SUB, email: 'Ada@example.com', email_verified: true, name: 'Ada Muster' };
   idTokenSub = undefined;
   asked = [];
-  // Sane, as far as signing in goes: discovery, keys, the token and who it belongs to.
+  // Sane, as far as signing in goes: discovery (it publishes no keys), the token and who it belongs to.
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push({ url, body: init?.body ? new URLSearchParams(String(init.body)) : null });
@@ -34,23 +36,24 @@ beforeEach(() => {
         authorization_endpoint: `${ISSUER}/authorize`,
         token_endpoint: `${ISSUER}/token`,
         userinfo_endpoint: `${ISSUER}/userinfo`,
-        jwks_uri: `${ISSUER}/jwks`,
-        id_token_signing_alg_values_supported: ['ES256'],
+        id_token_signing_alg_values_supported: ['HS256'],
       });
-    if (url === `${ISSUER}/jwks`) return Response.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k', alg: 'ES256', use: 'sig' }] });
     const now = Math.floor(Date.now() / 1000);
     if (url === `${ISSUER}/token`)
       return Response.json({
         access_token: 'at',
         token_type: 'Bearer',
-        expires_in: 600,
-        id_token: jwt({ iss: ISSUER, aud: 'client', sub: idTokenSub ?? person.sub, iat: now, exp: now + 600, nonce }),
+        expires_in: 3600,
+        id_token: jwt({ iss: ISSUER, aud: 'client', sub: idTokenSub ?? person.sub, iat: now, exp: now + 3600 }),
       });
     if (url === `${ISSUER}/userinfo`) return Response.json(person);
     throw new Error(`unexpected ${url}`);
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 type Row = Record<string, unknown>;
 function site() {
@@ -63,15 +66,22 @@ function site() {
       .getSetCookie()
       .map((c) => c.split(';')[0]!)
       .join('; ');
-  const signIn = async () => {
+  /** `minutes` on Sane before they come back: a browser has dropped the cookies whose time was up. */
+  const signIn = async (minutes = 0, meanwhile = async (): Promise<unknown> => undefined) => {
     const start = await call('/api/auth/sign-in/social', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'sane', callbackURL: '/tickets', errorCallbackURL: '/tickets?link=sane' }),
     });
     const to = new URL(((await start.json()) as { url: string }).url);
-    nonce = to.searchParams.get('nonce');
-    const back = await call(`/api/auth/callback/sane?code=abc&state=${encodeURIComponent(to.searchParams.get('state')!)}`, { headers: { cookie: cookies(start) } });
+    const kept = minutes * 60;
+    if (kept) vi.setSystemTime(Date.now() + kept * 1000);
+    await meanwhile();
+    const alive = start.headers.getSetCookie().filter((c) => Number(/max-age=(\d+)/i.exec(c)?.[1] ?? Infinity) > kept);
+    const cookie = alive.map((c) => c.split(';')[0]!).join('; ');
+    const back = await call(`/api/auth/callback/sane?code=abc&state=${encodeURIComponent(to.searchParams.get('state')!)}&iss=${encodeURIComponent(ISSUER)}`, {
+      headers: { cookie },
+    });
     const session = await auth.api.getSession({ headers: new Headers({ cookie: cookies(back) }) });
     return { to, location: back.headers.get('location'), user: session?.user };
   };
@@ -97,6 +107,29 @@ describe('login with Sane', () => {
     expect(user).toMatchObject({ email: 'ada@example.com', emailVerified: true });
     expect(asked.find((a) => a.url.endsWith('/token'))!.body!.get('code_verifier')).toBeTruthy();
     expect(JSON.stringify(s.db.account)).not.toContain('"at"');
+  });
+
+  it('keeps Sane’s ID for the person letter by letter, with the email', async () => {
+    const s = site();
+    await s.signIn();
+    expect(s.db.account![0]!.accountId).toBe(`${SUB} ada@example.com`);
+  });
+
+  it.each([
+    ['6 minutes, when only the cookie is gone', 6, false],
+    ['11 minutes, when someone else’s sign-in made Better Auth clear away the rest', 11, true],
+  ])('says that someone came back too late after %s', async (_, minutes, cleared) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T12:00:00Z') });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const s = site();
+    const { location, user } = await s.signIn(minutes, async () => cleared && (await s.signIn()));
+    expect(user).toBeUndefined();
+    // The page can tell this from every other failure, and start again (SignIn).
+    const to = new URL(location!, SITE);
+    expect(to.pathname).toBe('/tickets');
+    expect(signInFailure(to.searchParams)).toBe('late');
+    // Straight back this time: Sane does not ask twice.
+    expect((await s.signIn()).user?.email).toBe('ada@example.com');
   });
 
   it('is the same person as the member with that email', async () => {
@@ -133,7 +166,7 @@ describe('login with Sane', () => {
   it('refuses an answer about someone other than the token’s owner', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const s = site();
-    idTokenSub = 'sane-2';
+    idTokenSub = SUB.toLowerCase();
     expect((await s.signIn()).user).toBeUndefined();
   });
 

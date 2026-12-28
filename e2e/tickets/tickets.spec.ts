@@ -29,8 +29,8 @@ async function openTickets(page: Page, path: string) {
 const accessible = async (page: Page) =>
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`)).toEqual([]);
 /** Signed in for this browser only: the accounts need a database, which has its own tests. */
-const session = (page: Page, email: string | null, tellsSane = true) =>
-  page.route('**/api/tickets/session', (r) => r.fulfill({ json: { ok: true, session: { email, signIn: true, withSane: false, tellsSane } } }));
+const session = (page: Page, email: string | null, tellsSane = true, withSane = false) =>
+  page.route('**/api/tickets/session', (r) => r.fulfill({ json: { ok: true, session: { email, signIn: true, withSane, tellsSane } } }));
 
 /** Stripe's script, played by the test: it shows what it was given. */
 const stripe = (page: Page) =>
@@ -227,6 +227,29 @@ test('asks for a sign-in when an event needs one, and then uses that email', asy
   await expect(page).toHaveURL(/\/events\/members-evening#tickets$/);
   await expect(form.getByLabel('Email')).toBeDisabled();
   await expect(form.getByLabel('Email')).toHaveValue('ada@example.com');
+});
+
+test('starts signing in with Sane again, once, when making an account there took too long', async ({ page }) => {
+  await session(page, null, true, true);
+  // Sane: the first two answers come too late, as when Better Auth's cookie is gone.
+  const asked: unknown[] = [];
+  const late = '/events/members-evening?signed-in=1&link=sane&error=state_mismatch';
+  await page.route('**/api/auth/sign-in/social', (r) => {
+    asked.push(r.request().postDataJSON());
+    return r.fulfill({ json: { url: late } });
+  });
+  // Nobody began a sign-in here: a link to this address starts nothing.
+  let form = await openTickets(page, late);
+  await expect(form.getByText('That took too long. Try again.')).toBeVisible();
+  expect(asked).toHaveLength(0);
+
+  await form.getByRole('button', { name: 'Continue with Sane' }).click();
+  await expect.poll(() => asked.length).toBe(2);
+  form = page.locator('#tickets');
+  await expect(form.getByText('That took too long. Try again.')).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Continue with Sane' })).toBeEnabled();
+  const request = { provider: 'sane', callbackURL: '/events/members-evening?signed-in=1', errorCallbackURL: '/events/members-evening?signed-in=1&link=sane' };
+  expect(asked).toEqual([request, request]);
 });
 
 test('sends someone who is signed in to Sane when this site cannot tell Sane who they are', async ({ page }) => {

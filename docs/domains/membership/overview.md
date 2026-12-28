@@ -36,7 +36,9 @@ Source: `packages/membership` (`@zurichjs/membership`: levels, status machine, `
 - **A changed member email** works as with links: the board changes it, and the member signs in with the new one.
 - **The board's admin area is not touched.** It has a password of its own and knows no sign-in.
 - **Sane being down stops only this button.** Sign-in links and every session check run without it.
-- Better Auth keeps Sane's tokens encrypted. The site never uses them: My tickets asks Sane with the site's own key.
+- **Sane's ID for a person** (`sub`) is text, 44 characters of base64, and different for every organisation. It is kept letter by letter, with the email. The ID token and `userinfo` have to name the same one: the site checks that itself, because Sane publishes no keys and Better Auth then compares nothing.
+- **Coming back too late starts again by itself, once.** Better Auth waits 5 minutes for someone to come back, and making an account on Sane can take longer. They have said yes there by then, so the second time leads straight back, to the page they came from (`apps/web/src/lib/sign-in.ts`, which remembers that page in the browser for an hour). If that fails too, or nobody began a sign-in in this browser, the page says "That took too long. Try again."
+- Better Auth keeps Sane's tokens encrypted. The site never uses them: My tickets asks Sane with the site's own key, because the list a person's token opens has no links to the tickets.
 
 **Setup:** the organisation's owner makes a client in Sane (early access `sane_login`). The redirect address must match letter by letter: `https://zurichjs.com/api/auth/callback/sane` for production. Each deploy preview has a host of its own, so each needs its own entry: `https://deploy-preview-<PR number>--<Netlify site name>.netlify.app/api/auth/callback/sane`. A client takes at most five addresses. A preview is only right on that address, not on a deploy's permalink.
 

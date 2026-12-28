@@ -1,0 +1,96 @@
+---
+/**
+ * My tickets: every ticket of a signed-in person's verified email, from Sane (server/ticket-pages.ts).
+ * Signed out, it is where people sign in. "Not available" is never shown as "you have no tickets".
+ */
+import { dateTime } from '@zurichjs/events';
+import Button from '@zurichjs/design/components/Button.astro';
+import Card from '@zurichjs/design/components/Card.astro';
+import Facts from '@zurichjs/design/components/Facts.astro';
+import Heading from '@zurichjs/design/components/Heading.astro';
+import Notice from '@zurichjs/design/components/Notice.astro';
+import { SITE } from '@zurichjs/content';
+import PrivatePage from '~/components/PrivatePage.astro';
+import { SignIn } from '~/components/islands/tickets/SignIn';
+import SignedIn from '~/components/islands/tickets/SignedIn';
+import { saneOrganization } from '~/server/sane';
+import { ticketSession } from '~/server/tickets';
+import { loadMyTickets, setPrivate, type MyTicket } from '~/server/ticket-pages';
+
+export const prerender = false;
+
+const here = !!saneOrganization();
+const session = here ? await ticketSession(Astro.request) : null;
+const mine = session?.email ? await loadMyTickets(Astro.request, session.email) : null;
+setPrivate(Astro.response.headers);
+Astro.response.status = here ? 200 : 404;
+
+const all = mine?.kind === 'list' ? mine.tickets : [];
+const over = (t: MyTicket) => Date.parse(t.event.endsAt) < Date.now();
+const off = (t: MyTicket) => t.status === 'cancelled' || t.event.status === 'cancelled';
+// Sane sends the newest event first: what comes next reads better with the closest one first.
+const lists = [
+  { title: 'Coming up', tickets: all.filter((t) => !over(t)).reverse() },
+  { title: 'Past', tickets: all.filter(over) },
+].filter((l) => l.tickets.length);
+const expired = Astro.url.searchParams.has('link');
+---
+
+<PrivatePage title="Your tickets" sub="Every ticket your email has for a ZurichJS event." path="/tickets" what="page" empty={here ? undefined : 'missing'}>
+  {
+    session &&
+      (session.email ? (
+        <div class="flex max-w-wide flex-col gap-section">
+          <SignedIn client:load email={session.email} />
+          {mine?.kind === 'unavailable' && (
+            <Notice title="Your tickets are not available here yet.">
+              The link in each ticket email works. If you cannot find one, write to <a href={`mailto:${SITE.email}`} class="font-bold underline">{SITE.email}</a>.
+            </Notice>
+          )}
+          {mine?.kind === 'list' && !all.length && (
+            <div class="flex flex-col items-start gap-4">
+              <p class="m-0 text-body text-ink-2">{`${session.email} has no tickets yet.`}</p>
+              <Button href="/events" variant="primary">
+                See the events
+              </Button>
+            </div>
+          )}
+          {lists.map((l) => (
+            <section class="flex flex-col gap-5">
+              <Heading size="subsection">{l.title}</Heading>
+              <ul class="m-0 grid list-none grid-cols-auto-md gap-4 p-0">
+                {l.tickets.map((t) => (
+                  <Card as="li" title={t.event.title} href={`/tickets/${encodeURIComponent(t.ticketToken)}`} dim={over(t) || off(t)}>
+                    <Facts
+                      slot="facts"
+                      items={[
+                        { label: 'Date', value: dateTime(t.event.startsAt), hideLabel: true, strong: true },
+                        { label: 'Ticket', value: t.ticketTypeName },
+                        { label: 'Venue', value: t.event.attendance === 'online' ? 'Online' : t.event.venueName || 'To be confirmed' },
+                        ...(off(t) ? [{ label: 'Status', value: t.status === 'cancelled' ? 'Cancelled' : 'Event cancelled' }] : []),
+                      ]}
+                    />
+                  </Card>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div class="grid grid-cols-auto-lg items-start gap-12">
+          <div class="flex flex-col gap-3.5">
+            <Heading>Sign in</Heading>
+            <p class="m-0 text-body text-pretty text-ink-2">Use the email your tickets go to. We email you a link, so there is no password to remember.</p>
+          </div>
+          <Card padding="lg">
+            {expired && <Notice tone="danger" title="That sign-in link has expired or was already used. Ask for a new one below." />}
+            {session.signIn ? (
+              <SignIn client:load returnTo="/tickets" withSane={session.withSane} contactEmail={SITE.email} />
+            ) : (
+              <p class="m-0 text-body">Signing in is not available right now. The link in each ticket email works.</p>
+            )}
+          </Card>
+        </div>
+      ))
+  }
+</PrivatePage>

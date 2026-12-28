@@ -1,0 +1,63 @@
+---
+/** Someone's place in line, by the secret link in their email: where they stand, taking a seat held for them, and leaving. */
+import { dateTime, dateTimeRange } from '@zurichjs/events';
+import Button from '@zurichjs/design/components/Button.astro';
+import PrivatePage from '~/components/PrivatePage.astro';
+import PlaceActions from '~/components/islands/tickets/PlaceActions';
+import { loadPlace, pageStatus, setPrivate } from '~/server/ticket-pages';
+
+export const prerender = false;
+
+const token = Astro.params.token!;
+const page = await loadPlace(Astro.request, token);
+setPrivate(Astro.response.headers);
+Astro.response.status = pageStatus(page);
+const { event: ev, entry } = page.kind === 'found' ? page.data : { event: undefined, entry: undefined };
+const gone = !!ev && (ev.status === 'cancelled' || Date.parse(ev.endsAt) < Date.now());
+const status = entry?.status;
+const HOW = { automatic: 'When it is your turn, your ticket comes by email.', timed: 'When it is your turn, we email you and hold a seat for you.', by_hand: 'The organisers choose who gets a seat that opens, and email them.' };
+---
+
+<PrivatePage
+  title={ev?.title ?? 'Your place in line'}
+  sub={ev && dateTimeRange(ev.startsAt, ev.endsAt)}
+  path="/waiting-list"
+  what="place in line"
+  crumb={{ label: 'Events', href: '/events', here: 'Waiting list' }}
+  empty={page.kind === 'found' ? undefined : page.kind}
+>
+  {
+    ev && entry && (
+      <div class="flex max-w-form flex-col items-start gap-6">
+        {gone ? (
+          <p class="m-0 text-lead">{ev.status === 'cancelled' ? 'This event is cancelled.' : 'This event has taken place.'}</p>
+        ) : status === 'took' ? (
+          <>
+            <p class="m-0 text-lead">{`You have a ticket, ${entry.name}.`}</p>
+            {entry.ticketToken && <Button href={`/tickets/${encodeURIComponent(entry.ticketToken)}`} variant="cta">See your ticket</Button>}
+          </>
+        ) : status === 'left' ? (
+          <p class="m-0 text-lead">You left the waiting list. You can join it again on the event page.</p>
+        ) : (
+          <>
+            <p class="m-0 text-lead">
+              {status === 'offered'
+                ? `A seat is held for you${entry.holdUntil ? ` until ${dateTime(entry.holdUntil)}` : ''}.`
+                : entry.place
+                  ? `You are number ${entry.place} in line.`
+                  : 'You are on the waiting list.'}
+            </p>
+            {status === 'waiting' && <p class="m-0 text-body text-ink-2">{HOW[ev.waitingListMode]}</p>}
+            {status === 'waiting' && entry.lastHoldUntil && (
+              <p class="m-0 text-body text-ink-2">{`We held a seat for you until ${dateTime(entry.lastHoldUntil)}, and then offered it to the next person.`}</p>
+            )}
+            <PlaceActions client:load token={token} offered={status === 'offered'} />
+          </>
+        )}
+        <Button href={`/events/${ev.slug}`} variant="secondary">
+          The event page
+        </Button>
+      </div>
+    )
+  }
+</PrivatePage>

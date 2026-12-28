@@ -1,0 +1,49 @@
+/**
+ * Login with Sane: a person signs in here with their Sane account (OAuth code flow with PKCE), next to
+ * the emailed link (docs/domains/membership/overview.md). Everything about Sane's side is in this file.
+ *
+ * It opens nothing the emailed link does not: the session is the same one, and the person is whoever
+ * owns the email. So an email counts only when Sane says it is verified; anything else signs nobody in.
+ * It is off until SANE_CLIENT_ID and SANE_CLIENT_SECRET are set.
+ */
+import type { SaneSettings } from '@zurichjs/content/sane-settings';
+import type { GenericOAuthConfig } from 'better-auth/plugins';
+import type { Env } from './http.ts';
+
+export const SANE_PROVIDER = 'sane';
+
+/** Offered only when its client is set up and the site has an organisation on Sane. */
+export const saneLoginConfigured = (env: Env, settings: SaneSettings) => !!(settings.organization && env.SANE_CLIENT_ID && env.SANE_CLIENT_SECRET);
+
+interface Person {
+  sub?: unknown;
+  email?: unknown;
+  email_verified?: unknown;
+  name?: unknown;
+}
+
+/** Whoever Sane says signed in, or null when they may not: no address, or one that nobody verified. */
+export function verifiedPerson(p: Person | null): { id: string; email: string; emailVerified: true; name: string } | null {
+  if (typeof p?.sub !== 'string' || !p.sub || typeof p.email !== 'string' || !p.email || p.email_verified !== true) return null;
+  return { id: p.sub, email: p.email.toLowerCase(), emailVerified: true, name: typeof p.name === 'string' ? p.name : '' };
+}
+
+export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof fetch = fetch): GenericOAuthConfig | undefined {
+  if (!saneLoginConfigured(env, settings)) return undefined;
+  const issuer = `${settings.apiUrl}/api/auth/sites`;
+  return {
+    providerId: SANE_PROVIDER,
+    discoveryUrl: `${issuer}/.well-known/openid-configuration`,
+    clientId: env.SANE_CLIENT_ID!,
+    clientSecret: env.SANE_CLIENT_SECRET!,
+    scopes: ['openid', 'email', 'profile', 'own_tickets:read'],
+    pkce: true,
+    // The ID token never has the email, so the person is read from userinfo.
+    async getUserInfo(tokens) {
+      const discovery = (await (await fetchImpl(`${issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(8_000) })).json()) as { userinfo_endpoint?: string };
+      if (!discovery.userinfo_endpoint) return null;
+      const res = await fetchImpl(discovery.userinfo_endpoint, { headers: { authorization: `Bearer ${tokens.accessToken}` }, signal: AbortSignal.timeout(8_000) });
+      return res.ok ? verifiedPerson((await res.json()) as Person) : null;
+    },
+  };
+}

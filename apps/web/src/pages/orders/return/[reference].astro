@@ -1,0 +1,20 @@
+---
+/** Where Stripe sends a buyer back to. The reference in the address opens nothing: it only says where paying stands. */
+import { SITE } from '@zurichjs/content';
+import PrivatePage from '~/components/PrivatePage.astro';
+import OrderReturn from '~/components/islands/tickets/OrderReturn';
+import { saneOrganization } from '~/server/sane';
+import { setPrivate } from '~/server/ticket-pages';
+import { isToken } from '~/server/tickets';
+
+export const prerender = false;
+
+const reference = Astro.params.reference;
+const known = !!saneOrganization() && isToken(reference);
+setPrivate(Astro.response.headers);
+Astro.response.status = known ? 200 : 404;
+---
+
+<PrivatePage title="Your payment" path="/orders" what="payment" empty={known ? undefined : 'missing'}>
+  {known && <OrderReturn client:load reference={reference!} contactEmail={SITE.email} />}
+</PrivatePage>

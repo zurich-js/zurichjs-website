@@ -6,7 +6,7 @@
  * scheduled rebuilds at doors and doors + 48 h refresh the HTML.
  */
 import { eventCardAlt } from '~/lib/og';
-import { ROLE_LABEL, type Partner, type SupporterRole, dateLong, eventHref, eventSpeakerIds, eventThanks, eventTalks, nextMeetup, presentEvent, recapSummary, resolveState, type Event } from '@zurichjs/events';
+import { ROLE_LABEL, type Partner, type SupporterRole, dateLong, eventHref, eventNoun, eventSpeakerIds, eventThanks, eventTalks, nextMeetup, presentEvent, recapSummary, resolveState, type Event } from '@zurichjs/events';
 import { breadcrumbSchema, canonicalUrl, eventSchema } from '@zurichjs/seo';
 import PageOpening from '@zurichjs/design/components/PageOpening.astro';
 import Heading from '@zurichjs/design/components/Heading.astro';
@@ -15,6 +15,7 @@ import EventBanner from '~/components/islands/event/EventBanner';
 import EventSummary from '~/components/islands/event/EventSummary';
 import FeedbackGate from '~/components/islands/event/FeedbackGate';
 import Programme from '~/components/islands/event/Programme';
+import Tickets from '~/components/islands/tickets/Tickets';
 import { avatarSrc } from '@zurichjs/design/images';
 import VenueCard from '~/components/islands/event/VenueCard';
 import LogoRow from '@zurichjs/design/components/LogoRow.astro';
@@ -63,7 +64,8 @@ const summaries = Object.fromEntries((ev.recap?.talks ?? []).filter((t) => t.sum
 // Recap talks that are not in the programme (older events) still get listed.
 const recapOnly = (ev.recap?.talks ?? []).filter((t) => !eventTalks(ev).some((x) => x.title === t.title));
 const hasTalks = eventTalks(ev).length > 0;
-const speakingOpen = !isPast && state !== 'cancelled' && (!hasTalks || ev.agenda.some((a) => /\b(tba|tbc|to be announced|open slot)\b/i.test(a.title)));
+const speakingOpen = !isPast && !ev.format && state !== 'cancelled' && (!hasTalks || ev.agenda.some((a) => /\b(tba|tbc|to be announced|open slot)\b/i.test(a.title)));
+const ticketsOpen = state === 'open' || state === 'full' || state === 'notopen';
 // About this meetup on the left and the venue on the right on wide screens; stacked on phones.
 const ABOUT_GRID = 'grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-start';
 // "Thanks to": each logo with its name, role and note as a caption (only when there is a role or note).
@@ -81,7 +83,7 @@ const thanksRow = (items: { partner: Partner; role?: SupporterRole; note?: strin
           <div class="text-lead">
             <b>{p.whenShort}</b>
             <br />
-            <a href="#venue" class="text-body text-grey-mid underline hover:text-white">{`${p.venueShort}${p.venueStreet}`}</a>
+            {ev.venue ? <a href="#venue" class="text-body text-grey-mid underline hover:text-white">{`${p.venueShort}${p.venueStreet}`}</a> : <span class="text-body text-grey-mid">{p.venueShort}</span>}
           </div>
           <EventActions client:load ev={ev} initial={state} url={url} />
         </div>
@@ -210,10 +212,14 @@ const thanksRow = (items: { partner: Partner; role?: SupporterRole; note?: strin
 
           <EventBanner client:load ev={ev} initial={state} />
 
-          <section class="flex flex-col gap-3.5">
-            <Heading size="subsection">About this meetup</Heading>
-            <p class="m-0 text-body text-ink-2 max-w-reading text-pretty">{ev.description}</p>
-          </section>
+          {ev.description && (
+            <section class="flex flex-col gap-3.5">
+              <Heading size="subsection">{`About this ${eventNoun(ev)}`}</Heading>
+              <p class:list={['m-0 text-body text-ink-2 max-w-reading text-pretty', ev.onlyOnSane && 'whitespace-pre-line']}>{ev.description}</p>
+            </section>
+          )}
+
+          {ticketsOpen && ev.sane?.onSite && <Tickets client:visible ev={ev} initial={state} contactEmail={SITE.email} />}
 
           {ev.agenda.length > 0 && <Programme client:load ev={ev} initial={state} speakers={progSpeakers} preview={PREVIEW} />}
 
@@ -253,7 +259,7 @@ const thanksRow = (items: { partner: Partner; role?: SupporterRole; note?: strin
                 {ev.practical.map((x) => (
                   <div class="flex flex-col gap-1">
                     <h3 class="m-0 text-body font-bold">{x.label}</h3>
-                    <p class="m-0 text-body text-ink-2">
+                    <p class:list={['m-0 text-body text-ink-2', ev.onlyOnSane && 'whitespace-pre-line']}>
                       {x.label === 'Code of conduct' ? (
                         <>
                           All ZurichJS events follow our <a href="/policies/code-of-conduct">code of conduct</a>.
@@ -278,3 +284,7 @@ const thanksRow = (items: { partner: Partner; role?: SupporterRole; note?: strin
     )
   }
 </BaseLayout>
+<script>
+  // Back from signing in for a ticket (tickets/SignIn.tsx): go on where the reader left, at the tickets.
+  if (new URLSearchParams(location.search).has('signed-in')) document.getElementById('tickets')?.scrollIntoView();
+</script>

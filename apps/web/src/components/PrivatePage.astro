@@ -1,0 +1,49 @@
+---
+/**
+ * The frame of a page whose address is a secret (a ticket, a place in line, an order): its black opening,
+ * the content, and what it says when there is nothing to show. The page sets the answer's headers and
+ * status itself (server/ticket-pages.ts), and passes a `path` without the secret.
+ */
+import Button from '@zurichjs/design/components/Button.astro';
+import PageOpening from '@zurichjs/design/components/PageOpening.astro';
+import { SITE } from '@zurichjs/content';
+import BaseLayout from '~/layouts/BaseLayout.astro';
+
+interface Props {
+  title: string;
+  sub?: string;
+  path: string;
+  crumb?: { label: string; href: string; here: string };
+  pills?: { text: string }[];
+  /** Nothing to show: the link is wrong or old (missing), or Sane did not answer (down). */
+  empty?: 'missing' | 'down';
+  /** What was looked for: "ticket". */
+  what: string;
+}
+const { title, sub, path, crumb, pills, empty, what } = Astro.props;
+const shown = empty === 'missing' ? { title: `We couldn’t find that ${what}`, sub: 'The link may be incomplete. Open it from your email again.' } : empty === 'down' ? { title: `We couldn’t load your ${what}`, sub: 'This is on our side. Reload the page in a minute.' } : { title, sub };
+---
+
+<BaseLayout title={shown.title} description={`A ${what} for a ZurichJS event.`} path={path} secret>
+  <PageOpening slot="opening" title={shown.title} sub={shown.sub} crumb={empty ? undefined : crumb} pills={empty ? undefined : pills} short />
+  <div class="px-gut py-section">
+    {
+      empty ? (
+        <div class="flex flex-col items-start gap-5">
+          <p class="m-0 max-w-reading text-body text-ink-2">
+            If it keeps happening, write to{' '}
+            <a href={`mailto:${SITE.email}`} class="font-bold text-black underline">
+              {SITE.email}
+            </a>
+            .
+          </p>
+          <Button href="/events" variant="primary">
+            See the events
+          </Button>
+        </div>
+      ) : (
+        <slot />
+      )
+    }
+  </div>
+</BaseLayout>

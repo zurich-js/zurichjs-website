@@ -1,0 +1,121 @@
+---
+/** Someone's ticket, by the secret link in their email: the QR code, when and where, their answers, and giving the seat back. */
+import { dateTimeRange, dateTime } from '@zurichjs/events';
+import Button from '@zurichjs/design/components/Button.astro';
+import Card from '@zurichjs/design/components/Card.astro';
+import Facts from '@zurichjs/design/components/Facts.astro';
+import Heading from '@zurichjs/design/components/Heading.astro';
+import Notice from '@zurichjs/design/components/Notice.astro';
+import PrivatePage from '~/components/PrivatePage.astro';
+import TicketActions from '~/components/islands/tickets/TicketActions';
+import { loadTicket, pageStatus, setPrivate } from '~/server/ticket-pages';
+
+export const prerender = false;
+
+const token = Astro.params.token!;
+const page = await loadTicket(Astro.request, token);
+setPrivate(Astro.response.headers);
+Astro.response.status = pageStatus(page);
+const t = page.kind === 'found' ? page.data : null;
+const ev = t?.event;
+const off = ev?.status === 'cancelled';
+const over = !!ev && Date.parse(ev.endsAt) < Date.now();
+const where = ev && [ev.venueName, ev.venueAddress].filter(Boolean).join(', ');
+const base = `/tickets/${encodeURIComponent(token)}`;
+---
+
+<PrivatePage
+  title={ev?.title ?? 'Your ticket'}
+  sub={ev && dateTimeRange(ev.startsAt, ev.endsAt)}
+  path="/tickets"
+  what="ticket"
+  crumb={{ label: 'Your tickets', href: '/tickets', here: 'Ticket' }}
+  pills={t ? [{ text: t.cancelled ? 'Cancelled' : off ? 'Event cancelled' : over ? 'Took place' : 'Your ticket' }] : undefined}
+  empty={page.kind === 'found' ? undefined : page.kind}
+>
+  {
+    t && ev && (
+      <div class="grid grid-cols-auto-md items-start gap-12">
+        <Card surface="filled" padding="lg">
+          {t.cancelled ? (
+            <p class="m-0 text-body">This ticket is cancelled, so it does not open the door any more.</p>
+          ) : (
+            <>
+              {t.qr && <img src={`data:image/svg+xml;base64,${Buffer.from(t.qr).toString('base64')}`} alt="QR code of your ticket" width="256" height="256" class="size-64 max-w-full self-center rounded-card bg-white p-card-sm" />}
+              <p class="m-0 text-body text-ink-2">Show this at the door. If the code does not scan, say this one:</p>
+              <p class="m-0 text-subsection font-bold wrap-anywhere">{t.code}</p>
+            </>
+          )}
+        </Card>
+
+        <div class="flex min-w-0 flex-col gap-8">
+          {off && <Notice title="This event is cancelled.">Your ticket no longer works. You do not have to do anything.</Notice>}
+          <section class="flex flex-col gap-3">
+            <Heading size="subsection">When and where</Heading>
+            <p class="m-0 text-body">
+              <b>{dateTimeRange(ev.startsAt, ev.endsAt)}</b>
+              <br />
+              {t.online ? 'Online' : where || 'Venue to be confirmed'}
+            </p>
+            {t.online && !t.cancelled && (
+              <p class="m-0 text-body text-ink-2">
+                {t.online.joinUrl ? (
+                  <a href={t.online.joinUrl} class="font-bold text-black underline" rel="noopener noreferrer" target="_blank">
+                    Join online (opens in a new tab)
+                  </a>
+                ) : (
+                  `The link to join appears here on ${dateTime(t.online.joinsAt)}.`
+                )}
+              </p>
+            )}
+            {ev.beforeTheDay && <p class="m-0 max-w-reading text-body whitespace-pre-line text-ink-2">{ev.beforeTheDay}</p>}
+            <div class="flex flex-wrap gap-3">
+              {!t.cancelled && !off && !over && (
+                <Button href={`${base}/calendar.ics`} variant="secondary">
+                  Add to calendar
+                </Button>
+              )}
+              <Button href={`/events/${ev.slug}`} variant="secondary">
+                The event page
+              </Button>
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-3">
+            <Heading size="subsection">Your details</Heading>
+            <Facts
+              items={[
+                { label: 'Name', value: t.name },
+                { label: 'Email', value: t.email },
+                { label: 'Ticket', value: t.type },
+              ]}
+            />
+            {t.boughtBy && <p class="m-0 text-body text-ink-2">{`${t.boughtBy} bought this ticket. A refund is theirs to ask for.`}</p>}
+          </section>
+
+          {t.friends.length > 0 && (
+            <section class="flex flex-col gap-3">
+              <Heading size="subsection">Your friends</Heading>
+              <ul class="m-0 flex list-none flex-col gap-2 p-0">
+                {t.friends.map((f) => (
+                  <li class="text-body">
+                    {f.token ? (
+                      <a href={`/tickets/${encodeURIComponent(f.token)}`} class="font-bold text-black underline">
+                        {f.name}
+                      </a>
+                    ) : (
+                      <b>{f.name}</b>
+                    )}
+                    <span class="text-ink-2">{f.cancelled ? ' (cancelled)' : `, ticket sent to ${f.sentTo}`}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {!t.cancelled && !off && !over && <TicketActions client:load token={token} paid={t.paid} questions={t.questions} answers={t.answers} />}
+        </div>
+      </div>
+    )
+  }
+</PrivatePage>

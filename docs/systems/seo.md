@@ -3,7 +3,7 @@ type: System
 title: SEO and LLM surface
 description: What search engines and LLM crawlers get, the SEO parity gate and its rules, the production baseline it compares against, and what happens to every old URL.
 tags: [seo, llms, ci]
-timestamp: '2026-11-25T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # SEO and LLM surface
@@ -83,6 +83,8 @@ Kept as the reason for the gate's rules. The new site fixes these defects rather
 | `/admin/*`, `/profile/*`, `/invite/*`                                                                                                                                                                                                                                                   | `/profile/*` 301 → `/`; `/invite/*` 301 → `/about`; `/admin` is the board's admin area (noindex, password; owner, 11th November 2026) |
 | `/media-demo`                                                                                                                                                                                                                                                                           | 301 → `/media`                                                                                                                        |
 | `/api/og/*`, `/api/sitemap.xml`                                                                                                                                                                                                                                                         | 301 → the generated `/og/*.png` cards, `/sitemap.xml`                                                                                 |
+
+The ticket pages (`/tickets`, `/waiting-list/…`, `/orders/…`) are noindex, in the page and in an `X-Robots-Tag` header, and their canonical URL leaves the secret token out. They are not in the sitemap or `llms.txt`. An event that is only on Sane is indexable while it is listed, with Event JSON-LD that has its price; afterwards its address redirects (302) to Sane.
 
 The static invitation at `/josh` sets `noindex,nofollow` through BaseLayout. It stays out of the sitemap and `llms.txt`. Crawlers can fetch the page to read the directive.
 

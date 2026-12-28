@@ -3,7 +3,7 @@ type: Content Model
 title: Events content model
 description: The Sanity types behind meetups (events, talk, speaker, feedback) with their fields, and how the content layer maps them to the site's domain types.
 tags: [events, sanity, schema]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Events content model
@@ -32,12 +32,12 @@ The type name is `events` (plural): renaming a type would mean migrating every d
 | `agenda`                                        | array of `agendaItem`: `time` (HH:MM, Zurich), `kind` (`doors`, `intro`, `talk`, `break`, `networking`, `close`, `other`), `title`, `talk` reference, `note` |
 | `practical`                                     | array of `practicalInfo` (`label`, `value`): "Good to know" lines                                                                                            |
 | `meetupUrl`                                     | the Meetup event link                                                                                                                                        |
-| `sane`                                          | optional object (`organization`, `event` slugs): "Free tickets on Sane" in the Studio's Meetup tab                                                           |
+| `sane`                                          | optional object (`organization`, `event` slugs): "Tickets on Sane" in the Studio's Meetup tab                                                                |
 | `image`, `photoCredit`                          | the event's artwork (promotional; never part of a gallery)                                                                                                   |
 | `photos`                                        | images with `alt`, from the evening                                                                                                                          |
 | `recap`                                         | object: `talks` (array of `recapTalk`: a `talk` reference, `summary`, `format`) for the recap after the event                                                |
 | `attendees`, `excludeFromStats`                 | kept for stats, not shown                                                                                                                                    |
-| `isProMeetup`, `stripePriceId`, `ticketSaleUrl` | deprecated (pro meetups and paid tickets are gone): read-only, hidden when empty, values kept. The site reads none of them.                                  |
+| `isProMeetup`, `stripePriceId`, `ticketSaleUrl` | deprecated (prices are set on Sane, never here): read-only, hidden when empty, values kept. The site reads none of them.                                     |
 
 ## `talk`
 
@@ -77,7 +77,7 @@ The type name is `events` (plural): renaming a type would mean migrating every d
 - `startsAt = datetime`; the venue comes from `venue`, falling back to `location` and `address`.
 - The programme comes from `agenda`, falling back to `talks` in order ([schedules](/domains/events/overview.md)).
 - The generated query types are wrapped in `Loose<>`, because production documents predate the schema's required fields; mappers stay defensive.
-- Workshops have no schema (de-scoped); every event is a meetup.
+- Workshops and hackathons have no schema: they come from Sane ([Events](/domains/events/overview.md)). Every event in Sanity is a meetup.
 
 ## Related concepts
 

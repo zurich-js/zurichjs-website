@@ -83,7 +83,8 @@ export default function Programme({
   useEffect(() => {
     if (forced) requestAnimationFrame(() => document.getElementById('programme')?.scrollIntoView());
   }, [forced]);
-  const rating = state === 'live' || forced;
+  // A rating is saved on the event's document in Sanity, which an event that is only on Sane does not have.
+  const rating = !ev.onlyOnSane && (state === 'live' || forced);
   const [rated, setRated] = useState<Record<string, number>>({});
   const [target, setTarget] = useState<RateTarget | null>(null);
   const byId = new Map(speakers.map((s) => [s.id, s]));

@@ -8,6 +8,8 @@ const PORT = Number(process.env.E2E_PORT ?? 4321);
 
 export default defineConfig({
   testDir: './e2e',
+  // Tickets need the server function and a Sane to talk to: playwright.tickets.config.ts.
+  testIgnore: 'tickets/**',
   // Baselines live next to the spec; VISUAL_SNAPSHOT_DIR points a run at another set (e.g. a reference build).
   snapshotPathTemplate: process.env.VISUAL_SNAPSHOT_DIR ? `${process.env.VISUAL_SNAPSHOT_DIR}/{projectName}/{arg}{ext}` : '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
   timeout: 30_000,

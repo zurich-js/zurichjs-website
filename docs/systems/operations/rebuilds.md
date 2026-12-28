@@ -3,7 +3,7 @@ type: System
 title: Rebuilds
 description: What triggers a build of the static site, how Sanity publishes are debounced, how event state changes reach the HTML, and how to force a build.
 tags: [operations, netlify, sanity, rebuilds]
-timestamp: '2026-11-25T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Rebuilds
@@ -15,6 +15,7 @@ The site is static, so content changes appear only after a rebuild.
 | Publish in Sanity                  | The webhook calls `/api/rebuild`, which records a pending build in Netlify Blobs. `scheduled-rebuild` runs every 2 minutes and calls the build hook once nothing has been published for 2 minutes, so ten quick publishes produce one build, or once the first unbuilt publish is 15 minutes old, so steady publishing is still built.                                                                                                                                               | 2–4 min, plus the build |
 | An event's start, and start + 48 h | `scheduled-rebuild` reads `/state-changes.json`, which each build writes, and builds once per time. That build moves the event page to its live and feedback state, then to the recap.                                                                                                                                                                                                                                                                                               | ≤ 2 min, plus the build |
 | A sponsorship or partner changes   | A partner record or logo the board changes in `/admin/partners`, or a sponsorship that starts, ends, changes tier, has its partner id, company name or website changed, or (running and one-time) has its meetups moved records a pending build in the same Blobs store (`apps/web/src/server/sponsor-rebuild.ts`), from whoever made the change: the sponsor, the board, Stripe's webhook or the daily check. `scheduled-rebuild` builds once things have been quiet for 2 minutes. | 2–4 min, plus the build |
+| An event changes on Sane           | Sane's webhook calls `/api/sane/webhook`, which records a pending build in the same Blobs store when an event changed, or when its tickets opened, sold out or came back ([Tickets API](/domains/events/api.md)).                                                                                                                                                                                                                                                                    | 2–4 min, plus the build |
 | Code merged to `main`              | Netlify builds automatically.                                                                                                                                                                                                                                                                                                                                                                                                                                                        | the build               |
 
 - **No nightly rebuild** (owner, 2026-11-01).
@@ -31,13 +32,14 @@ The site is static, so content changes appear only after a rebuild.
 - the state in Netlify Blobs: `apps/web/src/server/rebuild-store.ts`
 - the webhook: `apps/web/src/pages/api/rebuild.ts`
 - the timer: `apps/web/netlify/functions/scheduled-rebuild.mts`
+- Sane's webhook: `apps/web/src/server/sane-webhook.ts`, tested in `apps/web/test/sane-webhook.test.ts`
 - sponsorship changes: `apps/web/src/server/sponsor-rebuild.ts`, tested in `apps/web/test/sponsor-rebuild.test.ts`
 
 **To force a rebuild:** in Netlify, Deploys › Trigger deploy, or `curl -X POST "$NETLIFY_BUILD_HOOK_URL?trigger_title=Manual"`.
 
 **The sponsorships database** is read only at build time, for who is a current sponsor and at which tier ([Sponsorship](/domains/sponsorship/overview.md), "On the public site"). A change made straight in the database, outside the site, needs a forced build. Queueing never blocks a payment or a change: if the pending build cannot be recorded, a line is logged and the next build of any kind picks the change up.
 
-**Sane** is read only at build time: when an event's state changes on Sane, publish the event in Sanity or trigger a build so the button follows ([Events](/domains/events/overview.md)).
+**Sane** is read at build time for the pages, and live for seats and registration ([Events](/domains/events/overview.md)). For the webhook, `/state-changes.json` also holds what Sane said about each upcoming event of the site's organisation (`tickets`) and when the build started (`builtAt`). Without `SANE_WEBHOOK_SECRET`, publish the event in Sanity or trigger a build so the pages follow. Deploy previews have no scheduled function, so nothing rebuilds them but a push or a deploy by hand. They share the Blobs store with production, so a preview never records a pending build (`apps/web/src/server/rebuild-store.ts`).
 
 ## Related concepts
 

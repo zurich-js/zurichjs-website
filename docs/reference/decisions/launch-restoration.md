@@ -12,7 +12,7 @@ Each entry: date · decision · why · who. "Owner" means confirmed in the plann
 
 ## Launch restoration after the V2 audit (owner, 2026-11-01)
 
-An audit of V2 against production found missing functionality and inaccurate content. The owner's brief kept workshops, T-shirt sales and accounts removed, and restored the rest.
+An audit of V2 against production found missing functionality and inaccurate content. The owner's brief kept workshops, T-shirt sales and accounts removed, and restored the rest. (Replaced on 2026-12-28 for workshops: they come from Sane.)
 
 - **Donations are online again (reverses "No payments: pro meetups and Stripe removed" in [Building the platform](/reference/decisions/platform-build.md)).** Stripe Checkout through a fetch-based function (`/api/donate/checkout`), one-time or monthly in CHF, presets CHF 10–50 as on production plus a custom amount (CHF 5–1000). Return pages say back only what Stripe confirmed. Monthly donors manage or cancel through `PUBLIC_STRIPE_PORTAL_URL` (Stripe customer portal) or by email. Twint and email stay. Membership requests still charge nothing. The legal pages are unchanged (owner); the refund policy does not mention donations yet.
 - **Slides are shown when a speaker shared them; talks are still never recorded** (owner). Videos in the media archive are shown as event clips, never as talk recordings.

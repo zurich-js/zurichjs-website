@@ -12,10 +12,13 @@ import {
   pastEvents,
   presentEvent,
   resolveState,
+  onSiteTicketing,
   saneTicketing,
+  ticketState,
   stateChangeTimes,
   upcomingEvents,
   type Event,
+  type SaneOnSite,
   type SaneRegistrationState,
 } from '../src/index.ts';
 
@@ -264,5 +267,69 @@ describe('feedback availability', () => {
     expect(live.cta).toMatchObject({ kind: 'feedback', label: 'Feedback on the evening', href: '/feedback?event=forms-types' });
     expect(live.banner?.body).not.toMatch(/talk|speaker/i);
     expect(presentEvent(withTalk, { now: at(doors + HOUR) }).cta).toMatchObject({ label: 'Rate the talks' });
+  });
+});
+
+describe('onSiteTicketing', () => {
+  const chf = { amountMinor: '4950', currency: 'CHF' };
+  const onSite = (state: SaneRegistrationState, over: Partial<Event> = {}, more: Partial<SaneOnSite> = {}) =>
+    ev({ sane: { url: 'https://sane.events/events/zurichjs/feb', state, onSite: { event: 'feb', ...more } }, ...over });
+  const before = at(doors - HOUR);
+  const ticketing = chainTicketing(onSiteTicketing, saneTicketing, meetupTicketing('https://www.meetup.com/zurich-js/'));
+  const shown = (e: Event) => presentEvent(e, { now: before, ticketing });
+
+  it('leads to the ticket section of the event page', () => {
+    expect(shown(onSite('open')).cta).toEqual({ kind: 'rsvp', label: 'Get a free ticket', href: `/events/${ev().slug}#tickets` });
+    expect(shown(onSite('open', {}, { price: chf }))).toMatchObject({ cta: { kind: 'buy', label: 'Get tickets' }, cost: 'CHF 49.50' });
+    expect(shown(onSite('sold_out', { status: 'full' })).cta).toMatchObject({ kind: 'waitlist', label: 'Join the waiting list' });
+    expect(shown(onSite('not_open_yet', { status: 'rsvp-soon' })).cta).toMatchObject({ kind: 'follow', label: 'See when tickets open' });
+  });
+
+  it('says what a ticket takes', () => {
+    const note = (more: Partial<SaneOnSite>) => shown(onSite('open', {}, more)).ctaNote;
+    expect(note({})).toBe('You need a name and an email. Your ticket arrives by email.');
+    expect(note({ hasQuestions: true })).toBe('You need a name, an email and answers to the organisers’ questions. Your ticket arrives by email.');
+    expect(note({ needsAccount: true })).toBe('You sign in first. Your ticket arrives by email.');
+    expect(note({ needsAccount: true, hasQuestions: true })).toBe('You sign in first, and answer the organisers’ questions. Your ticket arrives by email.');
+    expect(note({ price: chf })).toBe('You pay on this site. Your ticket arrives by email.');
+    expect(note({ price: chf, needsAccount: true })).toBe('You sign in first, then pay. Your ticket arrives by email.');
+  });
+
+  it('uses the words of the button in the label', () => {
+    expect(shown(onSite('open')).stateLabel).toBe('RSVP open');
+    expect(shown(onSite('open', {}, { price: chf })).stateLabel).toBe('Tickets on sale');
+    expect(shown(onSite('sold_out', { status: 'full' })).stateLabel).toBe('Full, waiting list open');
+    // Sane has a waiting list for free tickets only.
+    expect(shown(onSite('sold_out', { status: 'full' }, { price: chf }))).toMatchObject({ stateLabel: 'Sold out', cta: { kind: 'none', label: 'Sold out' } });
+    expect(shown(ev({ status: 'full' })).stateLabel).toBe('Full, waitlist open');
+  });
+
+  it.each(['closed', 'ended', 'cancelled'] as const)('never sends people to Meetup when Sane says %s', (state) => {
+    const p = shown(onSite(state));
+    expect(p.cta).toMatchObject({ kind: 'none' });
+    expect(p.cta.href).toBeUndefined();
+    expect(p.stateLabel).toBe('Registration closed');
+  });
+
+  it('has no answer for a cancelled, postponed or past event', () => {
+    for (const state of ['tbc', 'postponed', 'cancelled', 'live', 'past'] as const) expect(onSiteTicketing.actionFor(onSite('open'), state)).toBeUndefined();
+  });
+});
+
+describe('ticketState: what an event with priced tickets on Sane says', () => {
+  const free = { priceAmountMinor: '0', availability: 'on_sale' as const };
+  const priced = (availability: string) => ({ priceAmountMinor: '4500', availability }) as Parameters<typeof ticketState>[1][number];
+
+  it.each([
+    ['a priced ticket on sale opens it', 'closed', [priced('on_sale'), priced('sold_out')], true, 'open'],
+    ['seats held by people paying are not sold out', 'closed', [priced('held_out')], true, 'open'],
+    ['every priced ticket gone', 'closed', [priced('sold_out')], true, 'sold_out'],
+    ['sales have not started', 'closed', [priced('not_started')], true, 'not_open_yet'],
+    ['a free ticket people can wait for wins', 'sold_out', [free, priced('ended')], true, 'sold_out'],
+    ['the organisation cannot sell', 'closed', [priced('on_sale')], false, 'closed'],
+    ['a cancelled event sells nothing', 'cancelled', [priced('on_sale')], true, 'cancelled'],
+    ['an ended event sells nothing', 'ended', [priced('on_sale')], true, 'ended'],
+  ] as const)('%s', (_, registration, types, sells, expected) => {
+    expect(ticketState(registration, [...types], sells)).toBe(expected);
   });
 });

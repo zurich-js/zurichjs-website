@@ -3,7 +3,7 @@
  * Every page: <head> with the full SEO and LLM surface (@zurichjs/seo), the
  * black opening (header + slot "opening"), white content, black footer.
  */
-import { buildMeta, type MetaInput } from '@zurichjs/seo';
+import { buildMeta, jsonLdText, type MetaInput } from '@zurichjs/seo';
 import Footer from '@zurichjs/design/components/Footer.astro';
 import Header from '@zurichjs/design/components/Header.astro';
 import { Font } from 'astro:assets';
@@ -17,11 +17,17 @@ type Props = Omit<MetaInput, 'path' | 'title'> & {
   fullTitle?: string;
   path?: string;
   jsonLd?: (Record<string, unknown> | null)[];
+  /**
+   * A page whose URL is a secret (someone's ticket, place or order). Not indexed, no analytics, no link
+   * back to the URL in the head (pass a `path` without the secret), and rendered without the site's
+   * content, which a function would have to load for one page. The page sets the headers (server/private-page.ts).
+   */
+  secret?: boolean;
 };
 
 // build.format 'file' renders /events/x as events/x.html; the public URL has no extension.
 const cleanPath = Astro.url.pathname.replace(/\.html$/, '').replace(/\/index$/, '') || '/';
-const { title, fullTitle, path = cleanPath, jsonLd = [], ...meta } = Astro.props;
+const { title, fullTitle, path = cleanPath, jsonLd = [], secret = false, ...meta } = Astro.props;
 const docTitle = fullTitle ?? (title === 'ZurichJS' ? 'ZurichJS · JavaScript meetups in Zurich' : `${title} · ZurichJS`);
 // Draft preview builds are never indexed, whatever the page says.
 // Every page shares a generated card: its own, or the policies or default card (lib/og.ts).
@@ -30,8 +36,8 @@ const image = meta.image ?? `/og/${pageCard.name}.png`;
 const imageAlt = meta.imageAlt ?? (meta.image ? undefined : pageCard.title === 'ZurichJS' ? pageCard.title : `${pageCard.title} · ZurichJS`);
 // Deploy previews point share images at themselves; production and CI builds use zurichjs.com.
 const assetOrigin = process.env.CONTEXT && process.env.CONTEXT !== 'production' ? process.env.DEPLOY_PRIME_URL : undefined;
-const head = buildMeta({ ...meta, image, imageAlt, assetOrigin, noindex: meta.noindex || PREVIEW, title: docTitle, path });
-const c = await content();
+const head = buildMeta({ ...meta, image, imageAlt, assetOrigin, noindex: meta.noindex || secret || PREVIEW, title: docTitle, path });
+const c = secret ? null : await content();
 // NEXT_PUBLIC_* are the production site's existing variable names.
 const posthogKey = import.meta.env.PUBLIC_POSTHOG_KEY ?? process.env.PUBLIC_POSTHOG_KEY ?? process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const posthogHost = import.meta.env.PUBLIC_POSTHOG_HOST ?? process.env.PUBLIC_POSTHOG_HOST ?? process.env.NEXT_PUBLIC_POSTHOG_HOST ?? 'https://eu.i.posthog.com';
@@ -79,10 +85,11 @@ const schemas = jsonLd.filter((j): j is Record<string, unknown> => !!j);
     <Font cssVariable="--font-figtree" preload />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM summary" />
     <link rel="sitemap" href="/sitemap.xml" />
-    {schemas.length > 0 && <script type="application/ld+json" set:html={JSON.stringify(schemas.length === 1 ? schemas[0] : schemas)} />}
-    {c.source === 'sample' && <meta name="zurichjs-content" content="sample" />}
+    {schemas.length > 0 && <script type="application/ld+json" set:html={jsonLdText(schemas)} />}
+    {secret && <meta name="referrer" content="no-referrer" />}
+    {c?.source === 'sample' && <meta name="zurichjs-content" content="sample" />}
     {
-      cleanPath !== '/raffle/manage' && cleanPath !== '/raffle/manage/' && posthogKey && (
+      cleanPath !== '/raffle/manage' && cleanPath !== '/raffle/manage/' && !secret && posthogKey && (
         <script is:inline define:vars={{ posthogKey, posthogHost }}>
           window.addEventListener('load', () => {
             const s = document.createElement('script');
@@ -112,7 +119,7 @@ const schemas = jsonLd.filter((j): j is Record<string, unknown> => !!j);
       </div>
       <slot />
     </main>
-    <Footer site={SITE} confState={c.conference.state} />
+    <Footer site={SITE} confState={c?.conference.state ?? 'unknown'} />
     <script>
       import { startReveal } from '@zurichjs/design/reveal';
 

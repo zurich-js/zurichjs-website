@@ -17,7 +17,7 @@ import { MILESTONES, TEAM, VOLUNTEERS } from './community.ts';
 import { isDelisted, withEventPartners, withPartnerFallback } from './partners.ts';
 import { applySponsorships, type ContentDatabase, type PartnerSource, type SponsorshipSource } from './sponsorships.ts';
 import { loadMedia, MediaUnavailableError, type MediaCollection } from './media.ts';
-import { attachSane } from './sane.ts';
+import { attachSane, NO_SANE, type SaneContent } from './sane.ts';
 import * as sample from './sample.ts';
 
 export * from './map.ts';
@@ -27,6 +27,7 @@ export * from './partners.ts';
 export { venueHost } from './venue.ts';
 export * from './sponsorships.ts';
 export * from './sane.ts';
+export * from './sane-settings.ts';
 export { PHOTOS, SITE } from './sample.ts';
 export { BEGINNINGS, SPEAKER_COMPANIES, type SpeakerCompany } from './community.ts';
 
@@ -52,6 +53,8 @@ export interface SiteContent {
   settings: SiteSettings;
   /** Photos and videos from events (ImageKit and Sanity). */
   media: MediaCollection;
+  /** What the build knows of the site's own organisation on Sane, beyond the events (sane.ts). */
+  sane: Omit<SaneContent, 'events'>;
 }
 
 export interface SiteSettings {
@@ -148,7 +151,15 @@ function sampleContent(): SiteContent {
     // No sample Slack invite either: an unverified link would ship.
     settings: {},
     media: { items: sample.MEDIA, imagekit: 'sample' },
+    sane: NO_SANE,
   };
+}
+
+/** The sample content, with the events of the site's own organisation on Sane when it has one (deploy previews, e2e). */
+async function sampleWithSane(env: Env): Promise<SiteContent> {
+  const content = sampleContent();
+  const { events, ...sane } = await attachSane(content.events, [], env);
+  return { ...content, events, sane };
 }
 
 async function sanityContent(env: Env): Promise<SiteContent> {
@@ -162,8 +173,7 @@ async function sanityContent(env: Env): Promise<SiteContent> {
   const fallback = sampleContent();
   const conf = singletons.conference;
   // Until Sanity has partner documents, production's sourced partner list (partners.ts) is used.
-  // Events linked to Sane get its link and registration state; on any Sane failure they keep Meetup.
-  const mappedEvents = await attachSane(events.map(mapEvent), events, env);
+  const { events: mappedEvents, ...sane } = await attachSane(events.map(mapEvent), events, env);
   return {
     source: 'sanity',
     events: mappedEvents,
@@ -186,6 +196,7 @@ async function sanityContent(env: Env): Promise<SiteContent> {
       conferenceMediaFolder: singletons.site?.conferenceMediaFolder ?? undefined,
     },
     media: await loadMedia(env, mappedEvents, { collections: [singletons.site?.conferenceMediaFolder ?? undefined] }),
+    sane,
   };
 }
 
@@ -212,7 +223,7 @@ let overlaid: { at: number; value: Promise<SiteContent> } | undefined;
  */
 export function loadContent(env: Env = process.env, fetchSanity: (env: Env) => Promise<SiteContent> = sanityContent, db?: ContentDatabase): Promise<SiteContent> {
   cached ??= (async () => {
-    if (env.CONTENT_SOURCE === 'sample') return sampleContent();
+    if (env.CONTENT_SOURCE === 'sample') return sampleWithSane(env);
     // A misconfigured preview build fails loudly instead of falling back to sample content.
     perspective(env);
     try {
@@ -221,7 +232,7 @@ export function loadContent(env: Env = process.env, fetchSanity: (env: Env) => P
       // A build that needs the photo archive and cannot read it fails too (sample content would not help).
       if (err instanceof MediaUnavailableError || env.CONTEXT === 'production' || env.CONTENT_REQUIRE_SANITY === '1') throw err;
       console.warn(`\n[content] Sanity is not reachable (${(err as Error).message}). USING SAMPLE CONTENT. Do not deploy this build.\n`);
-      return sampleContent();
+      return sampleWithSane(env);
     }
   })();
   if (!db?.partners && !db?.sponsorships) return cached.then(attributed);

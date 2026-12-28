@@ -3,12 +3,12 @@ type: System
 title: Stripe
 description: How the site talks to Stripe for donations, memberships and sponsorships, the one shared webhook and how it routes events, the move off the old endpoints, and the settings every part shares.
 tags: [stripe, payments, webhook]
-timestamp: '2026-12-01T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Stripe
 
-Three parts of the site take payments through one Stripe account: [donations](/domains/donations/overview.md), [memberships](/domains/membership/api.md) and [sponsorships](/domains/sponsorship/api.md). This concept owns what they share.
+Three parts of the site take payments through one Stripe account: [donations](/domains/donations/overview.md), [memberships](/domains/membership/api.md) and [sponsorships](/domains/sponsorship/api.md). This concept owns what they share. **Event tickets are not among them:** they are paid on the seller's own Stripe account through Sane, with Stripe's form on this site's page, and use none of the keys, calls or webhooks here ([Tickets API](/domains/events/api.md)).
 
 ## Calls
 

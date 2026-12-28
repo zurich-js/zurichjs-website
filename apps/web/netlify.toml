@@ -27,13 +27,20 @@ CONTENT_REQUIRE_SANITY = "1"
 MEDIA_REQUIRE_IMAGEKIT = "1"
 
 # Deploy previews and branch deploys may fall back to sample content (with a warning) when Sanity is down,
-# and build without the photo archive (pages then say it is unavailable).
+# and build without the photo archive (pages then say it is unavailable). They take tickets on Sane's staging
+# (docs/domains/events/overview.md); production has no SANE_ORGANIZATION until the owner sets one.
 [context.deploy-preview.environment]
 CONTENT_REQUIRE_SANITY = "0"
 MEDIA_REQUIRE_IMAGEKIT = "0"
+SANE_API_URL = "https://staging.sane.events"
+SANE_WEB_URL = "https://staging.sane.events"
+SANE_ORGANIZATION = "zurichjs-conf-2028"
 [context.branch-deploy.environment]
 CONTENT_REQUIRE_SANITY = "0"
 MEDIA_REQUIRE_IMAGEKIT = "0"
+SANE_API_URL = "https://staging.sane.events"
+SANE_WEB_URL = "https://staging.sane.events"
+SANE_ORGANIZATION = "zurichjs-conf-2028"
 
 [context.production]
 functions = ".netlify/functions-bundled"

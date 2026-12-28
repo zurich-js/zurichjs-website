@@ -28,6 +28,7 @@ A static shell with a Preact island; it holds no member data in the HTML. Not in
 - **Back from Stripe:** while Stripe has not confirmed the payment, the page says so instead of showing the join form again, and asks again with growing pauses for about a minute; after that it says to reload in a minute and that there is nothing to pay again.
 - **A member:** level, status, billing, paid until, member since; certificates to download; "Manage payment" (a Stripe billing portal session); "Change level or billing" from the next renewal, which shows as pending and can be taken back; resign, with optional reasons; resubscribe while resigning. An error shows next to the action that failed.
 - **Paid manually (cash/bank):** a plain note under "Signed in as" asks them to switch to automatic payment (it was a soft yellow banner until 18th November 2026). When the paid term has ended (or ends within two days), it says so and that Stripe charges the first payment at once.
+- **Your tickets:** with an organisation on Sane, a link to `/tickets` ([Tickets API](/domains/events/api.md)).
 
 ## The admin area (`/admin`, `/admin/memberships`)
 

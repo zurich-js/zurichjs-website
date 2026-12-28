@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Event } from '@zurichjs/events';
-import { buildMeta, canonicalUrl, eventSchema, llmsTxt, sitemapXml } from '../src/index.ts';
+import { buildMeta, canonicalUrl, eventSchema, jsonLdText, llmsTxt, sitemapXml } from '../src/index.ts';
 
 const ev: Event = {
   id: 'e1',
@@ -17,6 +17,12 @@ const ev: Event = {
 };
 
 describe('seo', () => {
+  it('keeps structured data inside its script element, whatever a title holds', () => {
+    const schema = { '@type': 'Event', name: 'A</script><script>alert(1)</script><!--' };
+    expect(jsonLdText([schema])).not.toContain('<');
+    expect(JSON.parse(jsonLdText([schema]))).toEqual(schema);
+    expect(JSON.parse(jsonLdText([schema, schema]))).toEqual([schema, schema]);
+  });
   it('builds absolute canonical and OG URLs without query strings', () => {
     expect(canonicalUrl('/events/?tab=past')).toBe('https://zurichjs.com/events');
     expect(canonicalUrl('/')).toBe('https://zurichjs.com');

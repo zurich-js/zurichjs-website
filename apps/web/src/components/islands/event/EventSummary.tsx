@@ -1,4 +1,4 @@
-import { presentEvent, type Event, type EventState } from '@zurichjs/events';
+import { eventNoun, presentEvent, type Event, type EventState } from '@zurichjs/events';
 import { useState } from 'preact/hooks';
 import { track } from '@zurichjs/design/analytics';
 import { ticketing } from '~/lib/ticketing';
@@ -14,7 +14,7 @@ export default function EventSummary({ ev, initial, url }: { ev: Event; initial:
   const state = useEventState(ev, initial);
   const p = presentEvent(ev, { override: state, ticketing });
   const [copied, setCopied] = useState<'' | 'ok' | 'fail'>('');
-  const handoff = p.cta.kind === 'rsvp' || p.cta.kind === 'waitlist';
+  const handoff = p.cta.external && (p.cta.kind === 'rsvp' || p.cta.kind === 'waitlist');
   const copy = () => {
     const done = (r: 'ok' | 'fail') => {
       setCopied(r);
@@ -32,7 +32,7 @@ export default function EventSummary({ ev, initial, url }: { ev: Event; initial:
       <div class="grid grid-cols-2 gap-3">
         <div>
           <div class="text-compact text-ink-2">Cost</div>
-          <div class="text-body font-bold">Free</div>
+          <div class="text-body font-bold">{p.cost}</div>
         </div>
         <div>
           <div class="text-compact text-ink-2">Status</div>
@@ -57,7 +57,7 @@ export default function EventSummary({ ev, initial, url }: { ev: Event; initial:
             </Button>
           )
         )}
-        <Button variant="secondary" icon={LINK_ICON} label="Copy the link to this meetup" onClick={copy} />
+        <Button variant="secondary" icon={LINK_ICON} label={`Copy the link to this ${eventNoun(ev)}`} onClick={copy} />
       </div>
       {p.ctaNote && <div class="text-compact text-ink-2">{p.ctaNote}</div>}
       <div role="status" class={cx('text-compact empty:hidden', copied === 'ok' ? 'font-bold text-success' : 'text-ink-2')}>

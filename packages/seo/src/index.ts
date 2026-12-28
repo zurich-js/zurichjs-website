@@ -1,4 +1,4 @@
-import { dateLong, eventEndsAt, eventSpeakerIds, type Event, type Partner, type Speaker } from '@zurichjs/events';
+import { dateLong, eventEndsAt, eventNoun, eventSpeakerIds, type Event, type Partner, type Speaker } from '@zurichjs/events';
 
 export const SITE_URL = 'https://zurichjs.com';
 /** The generated default share card (apps/web/src/lib/og.ts); pages normally pass their own card. */
@@ -187,6 +187,7 @@ const STATUS: Record<Event['status'], string> = {
 export function eventSchema(ev: Event, speakers: Speaker[], hosts: Partner[] = []): JsonLd | null {
   if (!ev.startsAt) return null;
   const url = canonicalUrl(`/events/${ev.slug}`);
+  const price = ev.sane?.onSite?.price;
   const endDate = ev.endsAt ?? eventEndsAt(ev)?.toISOString();
   const performers = eventSpeakerIds(ev)
     .map((id) => speakers.find((s) => s.id === id))
@@ -196,11 +197,11 @@ export function eventSchema(ev: Event, speakers: Speaker[], hosts: Partner[] = [
     ...ctx,
     '@type': 'Event',
     name: ev.title,
-    description: ev.description || `ZurichJS meetup on ${dateLong(ev.startsAt)}.`,
+    description: ev.description || `ZurichJS ${eventNoun(ev)} on ${dateLong(ev.startsAt)}.`,
     startDate: ev.startsAt,
     ...(endDate ? { endDate } : {}),
     eventStatus: STATUS[ev.status],
-    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    eventAttendanceMode: `https://schema.org/${ev.online ? 'Online' : 'Offline'}EventAttendanceMode`,
     url,
     ...(ev.photos[0] ? { image: [absoluteUrl(ev.photos[0].src)] } : { image: [`${SITE_URL}/og/event-${ev.slug}.png`] }),
     location: ev.venue
@@ -209,15 +210,17 @@ export function eventSchema(ev: Event, speakers: Speaker[], hosts: Partner[] = [
           name: ev.venue.name,
           address: { '@type': 'PostalAddress', streetAddress: ev.venue.street, postalCode: ev.venue.zip, addressLocality: ev.venue.city, addressCountry: 'CH' },
         }
-      : { '@type': 'Place', name: 'Zurich', address: { '@type': 'PostalAddress', addressLocality: 'Zurich', addressCountry: 'CH' } },
+      : ev.online
+        ? { '@type': 'VirtualLocation', url }
+        : { '@type': 'Place', name: 'Zurich', address: { '@type': 'PostalAddress', addressLocality: 'Zurich', addressCountry: 'CH' } },
     organizer: { '@type': 'Organization', '@id': ORG_ID, name: 'ZurichJS', url: SITE_URL },
     ...(performers.length ? { performer: performers } : {}),
     ...(hosts.length ? { sponsor: hosts.map((h) => ({ '@type': 'Organization', name: h.name, ...(h.url ? { url: h.url } : {}) })) } : {}),
     offers: {
       '@type': 'Offer',
-      url: ev.meetupUrl ?? url,
-      price: 0,
-      priceCurrency: 'CHF',
+      url: ev.sane?.onSite ? url : (ev.meetupUrl ?? url),
+      price: price ? Number(price.amountMinor) / 100 : 0,
+      priceCurrency: price?.currency ?? 'CHF',
       availability: ev.status === 'full' ? 'https://schema.org/SoldOut' : 'https://schema.org/InStock',
     },
   };
@@ -248,6 +251,12 @@ export interface SitemapEntry {
   changefreq?: 'daily' | 'weekly' | 'monthly' | 'yearly';
   priority?: number;
 }
+
+/**
+ * Structured data as the text of a script element. A `<` in it is written as an escape JSON reads the same way, so a
+ * title that holds `</script>` cannot end the element.
+ */
+export const jsonLdText = (schemas: JsonLd[]): string => JSON.stringify(schemas.length === 1 ? schemas[0] : schemas).replace(/</g, '\\u003c');
 
 const xmlEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

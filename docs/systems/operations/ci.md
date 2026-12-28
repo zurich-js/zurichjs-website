@@ -3,7 +3,7 @@ type: System
 title: CI and GitHub workflows
 description: The GitHub Actions workflows, what each CI job checks, and the dependency audit policy.
 tags: [operations, ci, github-actions]
-timestamp: '2026-11-27T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # CI and GitHub workflows
@@ -23,6 +23,7 @@ timestamp: '2026-11-27T00:00:00Z'
   - the build, with sample content and a fixed clock
   - Playwright end-to-end, accessibility and visual regression for that project, with 4 workers (one per vCPU; the default 2 left the runner half idle), every spec with reduced motion, and `e2e/motion.spec.ts` with motion on ([Testing](/systems/testing.md))
   - a "Visual diff summary" step that shows where each screenshot differs
+- **tickets** (Tickets on Sane): `pnpm e2e:tickets`, which builds the site against a fake Sane and runs the real server function ([Testing](/systems/testing.md))
 - **site** (Build, SEO parity, Lighthouse on main):
   - the same build
   - the SEO and LLM parity gate ([SEO](/systems/seo.md))

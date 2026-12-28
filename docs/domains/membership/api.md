@@ -3,7 +3,7 @@ type: API
 title: Membership payments and API
 description: The membership endpoints, the Stripe objects and webhook lifecycle, the dashboard settings, and the owner's one-time setup for the database, Stripe, email and Slack.
 tags: [membership, stripe, api, webhook]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Membership payments and API
@@ -14,7 +14,7 @@ All routes are Astro endpoints with `prerender = false` under `apps/web/src/page
 
 | Route                                                   | For                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/auth/[...all]`                                    | Better Auth: the sign-in link and session                                                                                                                                                                                                                                                                                                                       |
+| `/api/auth/[...all]`                                    | Better Auth: the sign-in link, signing in with Sane, and the session                                                                                                                                                                                                                                                                                            |
 | `/api/membership/me`                                    | the signed-in member's record                                                                                                                                                                                                                                                                                                                                   |
 | `/api/membership/checkout`                              | starts Stripe Checkout (subscription) for joining (with the member register details) or switching to automatic payment                                                                                                                                                                                                                                          |
 | `/api/membership/plan`                                  | a level or cycle change from the next renewal, or taking it back                                                                                                                                                                                                                                                                                                |

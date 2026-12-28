@@ -10,14 +10,18 @@
  * change is applied again to their state, up to ATTEMPTS times. Once a write has counted a publish
  * blob, the blob is deleted; one whose delete failed stays counted (`absorbed`) and is deleted by
  * the next write.
+ *
+ * The store belongs to the whole Netlify site, previews included, and `scheduled-rebuild` only runs on
+ * production. So a preview never writes a publish: it would build production.
  */
 import { getStore } from '@netlify/blobs';
+import { PREVIEW_ORIGIN } from './deploy.ts';
 import { absorb, emptyState, PUBLISH_PREFIX, publishKey, type RebuildState, type StateStore } from './rebuild.ts';
 
 const KEY = 'state';
 const ATTEMPTS = 5;
 
-export function rebuildStore(): StateStore {
+export function rebuildStore({ preview = !!PREVIEW_ORIGIN }: { preview?: boolean } = {}): StateStore {
   const blobs = getStore('rebuild', { consistency: 'strong' });
   const published = async () => (await blobs.list({ prefix: PUBLISH_PREFIX })).blobs.map((b) => b.key);
   return {
@@ -25,7 +29,10 @@ export function rebuildStore(): StateStore {
       const [state, keys] = await Promise.all([blobs.get(KEY, { type: 'json' }) as Promise<RebuildState | null>, published()]);
       return state || keys.length ? absorb(state ?? emptyState(), keys) : null;
     },
-    publish: async (at) => void (await blobs.setJSON(publishKey(at, crypto.randomUUID()), { at: at.toISOString() })),
+    async publish(at) {
+      if (preview) return console.log('[rebuild] a deploy preview queues no build');
+      await blobs.setJSON(publishKey(at, crypto.randomUUID()), { at: at.toISOString() });
+    },
     async update(change) {
       for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         const [entry, keys] = await Promise.all([blobs.getWithMetadata(KEY, { type: 'json' }), published()]);

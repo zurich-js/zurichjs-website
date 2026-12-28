@@ -51,6 +51,12 @@ beforeEach(() => {
 });
 
 describe('the rebuild state store', () => {
+  it('takes no publish from a deploy preview: the store is production’s', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await rebuildStore({ preview: true }).publish(new Date('2026-11-18T10:00:00Z'));
+    expect(blob.others.size).toBe(0);
+  });
+
   it('reapplies a change when another writer saved in between', async () => {
     const first = new Date('2026-11-18T10:00:00Z');
     const second = new Date('2026-11-18T10:00:30Z');

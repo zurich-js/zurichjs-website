@@ -3,7 +3,7 @@ type: System
 title: System map
 description: The zurichjs.com repository, its apps and packages, who owns which contract, and the external services it talks to.
 tags: [architecture, monorepo, integrations]
-timestamp: '2026-11-19T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # System map
@@ -77,7 +77,7 @@ Packages are split where a second consumer exists: the app, the Studio, the Netl
 | ImageKit      | The photo and clip archive, read at build time                                                                        | [Media archive](/systems/media.md)                                                 |
 | PostHog       | Analytics (`NEXT_PUBLIC_POSTHOG_*` or `PUBLIC_POSTHOG_*`)                                                             | [Environment variables](/systems/operations/environment.md)                        |
 | EmailOctopus  | The conference waitlist (`/api/subscribe`)                                                                            | [Forms](/domains/forms/overview.md)                                                |
-| Sane          | Free tickets beside Meetup, read at build time                                                                        | [Events](/domains/events/overview.md)                                              |
+| Sane          | Tickets, orders and the waiting list behind the site's own pages; read at build time and live; signing in             | [Events](/domains/events/overview.md)                                              |
 | Meetup        | RSVPs (outbound links); the rating is copied by hand                                                                  | [Events](/domains/events/overview.md)                                              |
 | Google Maps   | The venue map embed on event pages                                                                                    | [Events frontend](/domains/events/frontend.md)                                     |
 | LLM provider  | The Slack bots' model, chosen by environment variables                                                                | [Slack content agent](/systems/slack-agent.md)                                     |

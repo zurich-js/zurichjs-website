@@ -1,6 +1,7 @@
 /**
- * 301s that come from content: a speaker whose ID changed keeps their old
- * URL working (Sanity `speaker.legacySlugs`). This file is merged into
+ * Redirects that come from content: a speaker whose ID changed keeps their old
+ * URL working (Sanity `speaker.legacySlugs`), and /events/<link name on Sane> leads to that
+ * event's page, for the ticket pages, which know only that name. This file is merged into
  * dist/_redirects after the build (astro.config.mjs) and then removed.
  * Also warns about IDs that are not clean URL segments.
  */
@@ -10,7 +11,7 @@ import { content } from '~/lib/content';
 const CLEAN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const GET: APIRoute = async () => {
-  const { speakers } = await content();
+  const { speakers, events, sane } = await content();
   const current = new Set(speakers.map((s) => s.id));
   const lines: string[] = [];
   for (const s of speakers) {
@@ -27,5 +28,8 @@ export const GET: APIRoute = async () => {
       if (CLEAN.test(old)) lines.push(`/og/speaker-${old}.png /og/speaker-${s.id}.png 301`);
     }
   }
+  // Temporary: a link on either side can change with the next build.
+  const pages = new Set(events.map((e) => e.slug));
+  for (const [slug, to] of Object.entries(sane.links)) if (!pages.has(slug)) lines.push(`/events/${slug} ${to} 302`);
   return new Response(lines.join('\n') + (lines.length ? '\n' : ''), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
 };

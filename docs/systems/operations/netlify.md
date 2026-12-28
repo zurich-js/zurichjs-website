@@ -3,7 +3,7 @@ type: System
 title: Netlify deploys
 description: How zurichjs.com builds and deploys on Netlify, the owner's go-live steps, rollback, and the optional draft preview site.
 tags: [operations, netlify, deploy]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Netlify deploys
@@ -16,6 +16,7 @@ Production deploys are owner actions. Agents never deploy.
 - **Build command:** `node scripts/db-migrate.mjs && node scripts/bundle-functions.mjs && pnpm --filter @zurichjs/web build`. The membership database is migrated first ([Membership](/domains/membership/overview.md)); a production build without `DATABASE_URL` fails on purpose. Then the Netlify Functions are bundled with esbuild ([Web app](/systems/web.md)).
 - **Publish** `dist`, **functions** `netlify/functions` locally and `.netlify/functions-bundled` on production, deploy previews and branch deploys, **Node** 22.23.4 (`NODE_VERSION`, the same as `.nvmrc`; Astro 7.4 needs at least 22.23.4).
 - **Production must read Sanity and ImageKit:** `CONTENT_REQUIRE_SANITY=1` and `MEDIA_REQUIRE_IMAGEKIT=1`, so a production build that would ship sample content or an empty media archive fails, and the previous deploy stays live. Deploy previews and branch deploys set both to `0`.
+- **Previews and branch deploys take tickets on Sane's staging** (`SANE_API_URL`, `SANE_WEB_URL`, `SANE_ORGANIZATION`); production has no organisation on Sane until the owner sets one ([Events](/domains/events/overview.md)). A ticket taken on a preview is real on staging, and its email is sent.
 - **`NETLIFY_NEXT_PLUGIN_SKIP=true`** makes the old app's Next.js plugin, still installed from the Netlify UI, skip itself on an Astro build (checked in `@netlify/plugin-nextjs` 5.16.3).
 - **A failed build never replaces a deploy,** so the site stays up when a build fails.
 - **Code merged to `main`** builds automatically; content builds come from the rebuild triggers ([Rebuilds](/systems/operations/rebuilds.md)).

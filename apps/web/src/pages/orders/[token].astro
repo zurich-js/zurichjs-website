@@ -1,0 +1,26 @@
+---
+/** A paid order, by the secret link in the buyer's email: paying for it, and its tickets once it is paid. */
+import { dateTime } from '@zurichjs/events';
+import PrivatePage from '~/components/PrivatePage.astro';
+import Order from '~/components/islands/tickets/Order';
+import { loadOrder, pageStatus, setPrivate } from '~/server/ticket-pages';
+
+export const prerender = false;
+
+const token = Astro.params.token!;
+const page = await loadOrder(Astro.request, token);
+setPrivate(Astro.response.headers);
+Astro.response.status = pageStatus(page);
+const order = page.kind === 'found' ? page.data : null;
+---
+
+<PrivatePage
+  title={order?.eventTitle ?? 'Your order'}
+  sub={order ? dateTime(order.startsAt) : undefined}
+  path="/orders"
+  what="order"
+  crumb={{ label: 'Events', href: '/events', here: 'Your order' }}
+  empty={page.kind === 'found' ? undefined : page.kind}
+>
+  {order && <Order client:load token={token} first={order} />}
+</PrivatePage>

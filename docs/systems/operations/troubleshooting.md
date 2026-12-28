@@ -3,7 +3,7 @@ type: Reference
 title: Troubleshooting
 description: What each known build, CI and runtime failure means and what to do about it.
 tags: [operations, troubleshooting]
-timestamp: '2026-11-24T00:00:00Z'
+timestamp: '2026-12-28T00:00:00Z'
 ---
 
 # Troubleshooting
@@ -13,7 +13,11 @@ A failed Netlify build never replaces the live deploy, so the previous version s
 - **"Sanity is not reachable" on a production build:** deliberate. Production never ships sample content. Check Sanity's status and the token, then retry.
 - **"SANITY_PERSPECTIVE=drafts needs SANITY_READ_TOKEN":** the draft preview site is missing its Viewer token.
 - **"[media] IMAGEKIT_PRIVATE_KEY missing" or "ImageKit could not be read" failing a production build:** deliberate, so `/media` never ships empty. Check the key in Netlify (build scope) and ImageKit's status, then retry. To check the archive locally without the key, see [Local development](/systems/local-development.md).
-- **"[sane] … could not be read":** the event links to Meetup in this build instead of Sane. Never fails the build. Check that the event is published on Sane and that the slugs in "Free tickets on Sane" match its link, then publish in Sanity (or trigger a build) to try again.
+- **"[sane] … could not be read":** the event links to Meetup in this build instead of taking tickets, or is left out when it is only on Sane. Check that the event is published on Sane and that the slugs in "Tickets on Sane" match its link, then publish in Sanity (or trigger a build) to try again.
+- **The production build failed with "[sane] the events of … could not be read", or "[sane] …/… could not be read":** Sane did not answer three times, and building without it would drop the addresses of events that are only there ([Events](/domains/events/overview.md)). The last deploy stays online. Trigger a build once Sane answers. If it stays down and the site has to be built, removing `SANE_ORGANIZATION` from production turns tickets on this site off.
+- **"[sane] … events of … are on …":** the organisation has two events that day, and the site does not guess. Fill in "Tickets on Sane" on the event in the Studio.
+- **"[sane] SANE_API_KEY was refused" in the function log:** the key was deleted, or belongs to another Sane (staging or live). Registering fails until it is replaced or removed ([Environment variables](/systems/operations/environment.md)).
+- **"We couldn’t reach the ticket service":** Sane did not answer this site's server. The log has a `[sane] no answer` line with the kind of call.
 - **A content change broke the build:** the previous deploy stays live. Fix or revert the document in Sanity's history.
 - **A production build fails without `DATABASE_URL`:** deliberate; the membership migrations run before every build ([Membership](/domains/membership/overview.md)).
 - **CI, the SEO parity gate:** a URL, title, canonical URL, JSON-LD type or sitemap entry was lost. Fix it, or record an intended change, with a reason, in `tools/seo/scope.json` or `tools/seo/allowlist.json` ([SEO](/systems/seo.md)). Never weaken the gate to get green.

@@ -85,8 +85,13 @@ interface Order {
   lines: Line[];
   off: number;
   code: string | null;
-  status: 'pending_payment' | 'paid' | 'expired';
-  state: 'open' | 'completed' | 'ended';
+  status: 'pending_payment' | 'paid' | 'expired' | 'refunded';
+  state: 'open' | 'completed' | 'in_review' | 'ended';
+  /** TWINT is offered: the buyer can come back without having paid. */
+  twint?: true;
+  endedBecause: 'timed_out' | 'closed' | null;
+  /** The buyer stopped: the provider's checkout ends in the background, after the answer. */
+  givenUp?: true;
 }
 /** A request body: any of the fields the routes read. */
 interface Body {
@@ -332,7 +337,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
         ticketTypeName: typeName(e, t.type),
         paid: !!t.orderToken,
         boughtBy: null,
-        refundRule: null,
+        refundRule: t.orderToken ? refundRule : null,
         createdAt: '2026-11-01T11:00:00.000Z',
         event: facts(e),
         online: null,
@@ -344,6 +349,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
     };
   };
 
+  const orderTotal = (o: Order) => String(o.lines.reduce((n, l) => n + l.quantity * (Number(l.unitPriceMinor) - o.off), 0));
   const orderView = (o: Order) => {
     const e = event(o.event);
     const open = o.state === 'open';
@@ -352,8 +358,8 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
       id: o.token.slice(6),
       token: o.token,
       status: o.status,
-      totalAmountMinor: String(o.lines.reduce((n, l) => n + l.quantity * (Number(l.unitPriceMinor) - o.off), 0)),
-      refundedAmountMinor: '0',
+      totalAmountMinor: orderTotal(o),
+      refundedAmountMinor: o.status === 'refunded' ? orderTotal(o) : '0',
       currency: 'CHF',
       discountCode: o.code,
       lineItems: o.lines.map((l) => ({
@@ -376,7 +382,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
       event: shown,
       buyer: o.buyer,
       billingDetails: null,
-      paidAt: o.status === 'paid' ? '2026-11-01T11:05:00.000Z' : null,
+      paidAt: o.status === 'paid' || o.status === 'refunded' ? '2026-11-01T11:05:00.000Z' : null,
       receipt: null,
       refundRule,
       tickets: [...tickets.values()]
@@ -399,9 +405,10 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
         clientSecret: open ? 'cs_test_secret' : null,
         provider: open ? { name: 'stripe', publicKey: 'pk_test_fake', accountId: 'acct_fake' } : null,
         returnReference: open ? o.reference : null,
+        ...(open && o.twint ? { canReturnUnpaid: true } : {}),
         expiresAt: '2026-11-01T11:30:00.000Z',
         seatsHeldUntil: null,
-        endedBecause: o.state === 'ended' ? 'closed' : null,
+        endedBecause: o.state === 'ended' ? o.endedBecause : null,
       },
     };
   };
@@ -415,6 +422,11 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
     const answer = make();
     byKey.set(key, { request, answer });
     return [201, again(answer)];
+  };
+
+  const end = (o: Order, endedBecause: Order['endedBecause']) => {
+    delete o.givenUp;
+    if (o.status === 'pending_payment' && o.state === 'open') Object.assign(o, { status: 'expired', state: 'ended', endedBecause });
   };
 
   /** One call. Answers [status, body, content type]. */
@@ -437,9 +449,19 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
     if (is('GET', 'public/organizations/*')) {
       if (p[2] !== ORG) no(404, 'not_found');
       const all = [...events.values()];
+      const past = all.filter((e) => e.past).sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+      const page = Number(url.searchParams.get('pastPage') ?? 1);
       return [
         200,
-        { organization, host, description: '', series: [], upcoming: all.filter((e) => !e.past).map(listed), past: all.filter((e) => e.past).map(listed), hasMorePast: false },
+        {
+          organization,
+          host,
+          description: '',
+          series: [],
+          upcoming: all.filter((e) => !e.past).map(listed),
+          past: past.slice((page - 1) * 10, page * 10).map(listed),
+          hasMorePast: past.length > page * 10,
+        },
       ];
     }
     if (is('GET', 'public/legal')) return [200, { company: null, versions: { buyerTerms: '2026-12-01', privacyNotice: '2026-12-28', organizerTerms: '2026-12-25' } }];
@@ -586,6 +608,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
             code: b.discountCode ?? null,
             status: 'pending_payment',
             state: 'open',
+            endedBecause: null,
           };
           orders.set(o.token, o);
           return o.token;
@@ -593,10 +616,15 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
         (token) => orderView(order(token as string)),
       );
     }
-    if (is('GET', 'public/orders/*')) return [200, orderView(order(p[2]!))];
+    if (is('GET', 'public/orders/*')) {
+      const o = order(p[2]!);
+      if (o.givenUp) end(o, 'closed');
+      return [200, orderView(o)];
+    }
     if (is('POST', 'public/orders/*/end')) {
       const o = order(p[2]!);
-      if (o.status === 'pending_payment') Object.assign(o, { status: 'expired', state: 'ended' });
+      // As Sane does: the answer can still say it is open, and one that is paid or being paid stays as it is.
+      if (o.status === 'pending_payment' && o.state === 'open') o.givenUp = true;
       return [200, orderView(o)];
     }
     if (is('GET', 'public/checkouts/*')) {
@@ -669,8 +697,16 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
     /** The provider says an order is paid: its tickets exist from now on. */
     pay(token: string) {
       const o = order(token);
-      Object.assign(o, { status: 'paid', state: 'completed' });
+      Object.assign(o, { status: 'paid', state: 'ended', endedBecause: null });
       for (const l of o.lines) for (let i = 0; i < l.quantity; i++) issue(event(o.event), l.ticketTypeId, o.buyer.name, o.buyer.email, { orderToken: token });
+    },
+    /** What else happens to an order inside Sane, by the word for it (`__test/<word>/<token>`). */
+    happens(token: string, what: string) {
+      const o = order(token);
+      if (what === 'complete') o.state = 'completed';
+      if (what === 'review') Object.assign(o, { status: 'expired', state: 'in_review' });
+      if (what === 'expire') end(o, 'timed_out');
+      if (what === 'twint') o.twint = true;
     },
     /** A seat opened, and it is held for this place. */
     offer(token: string) {
@@ -686,7 +722,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
       });
     }) as typeof fetch,
     /**
-     * The same behind a port. `/__test/<pay|offer>/<token>` does what happens inside Sane, and
+     * The same behind a port. `/__test/<pay|offer|complete|review|expire|twint>/<token>` does what happens inside Sane, and
      * `/__test/state` shows what it holds, for tests that run in another process.
      */
     async serve(port: number) {
@@ -699,6 +735,7 @@ export function fakeSane(seeds: EventSeed[] = [], opts: { emailsOnly?: boolean; 
           if (test === '__test') {
             if (act === 'pay') fake.pay(token!);
             if (act === 'offer') fake.offer(token!);
+            if (act && ['complete', 'review', 'expire', 'twint'].includes(act)) fake.happens(token!, act);
             return res.end(JSON.stringify({ tickets: [...tickets.values()], places: [...places.values()], orders: [...orders.values()] }));
           }
           const answer = respond({

@@ -3,12 +3,12 @@
  * area), and "Continue with Sane" when it is set up. The person lands on `returnTo` afterwards: a path,
  * maybe with a query, never with a #fragment (Better Auth refuses one).
  */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { TextField, isEmail } from '@zurichjs/design/islands/Field';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { ticketGet, type TicketSession } from '~/lib/tickets';
-import { SubmitButton, TextButton, useFocusWhen, useSubmitOnce } from '../forms/shared.tsx';
+import { SubmitButton, TextButton, useFocusFirstError, useFocusWhen, useSubmitOnce } from '../forms/shared.tsx';
 
 const post = (path: string, body: object) =>
   fetch(`/api/auth/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
@@ -46,12 +46,17 @@ export function SignIn({
   const [sent, setSent] = useState(false);
   const { busy, run } = useSubmitOnce();
   const sentRef = useFocusWhen<HTMLDivElement>(sent);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusError = useFocusFirstError(formRef);
   const bad = tried && !isEmail(email);
   const failed = (why: SignInFailure) => `${returnTo}${returnTo.includes('?') ? '&' : '?'}link=${why}`;
 
   const askForLink = (e: Event) => {
     e.preventDefault();
-    if (!isEmail(email)) return setTried(true);
+    if (!isEmail(email)) {
+      setTried(true);
+      return focusError();
+    }
     void run(async () => {
       setError('');
       const res = await post('sign-in/magic-link', { email: email.trim().toLowerCase(), callbackURL: returnTo, errorCallbackURL: failed('invalid') });
@@ -80,7 +85,7 @@ export function SignIn({
     );
 
   return (
-    <form onSubmit={askForLink} noValidate class="flex flex-col gap-4">
+    <form ref={formRef} onSubmit={askForLink} noValidate class="flex flex-col gap-4">
       {!fixed && (
         <TextField
           label="Email"

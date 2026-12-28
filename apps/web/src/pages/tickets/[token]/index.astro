@@ -8,7 +8,7 @@ import Heading from '@zurichjs/design/components/Heading.astro';
 import Notice from '@zurichjs/design/components/Notice.astro';
 import PrivatePage from '~/components/PrivatePage.astro';
 import TicketActions from '~/components/islands/tickets/TicketActions';
-import { loadTicket, pageStatus, setPrivate } from '~/server/ticket-pages';
+import { loadOrderOf, loadTicket, pageStatus, setPrivate } from '~/server/ticket-pages';
 
 export const prerender = false;
 
@@ -21,6 +21,8 @@ const ev = t?.event;
 const off = ev?.status === 'cancelled';
 const over = !!ev && Date.parse(ev.endsAt) < Date.now();
 const where = ev && [ev.venueName, ev.venueAddress].filter(Boolean).join(', ');
+const valid = !!t && !t.cancelled && !off && !over;
+const order = t && valid && t.paid && !t.boughtBy ? await loadOrderOf(Astro.request, t) : null;
 const base = `/tickets/${encodeURIComponent(token)}`;
 ---
 
@@ -70,7 +72,7 @@ const base = `/tickets/${encodeURIComponent(token)}`;
             )}
             {ev.beforeTheDay && <p class="m-0 max-w-reading text-body whitespace-pre-line text-ink-2">{ev.beforeTheDay}</p>}
             <div class="flex flex-wrap gap-3">
-              {!t.cancelled && !off && !over && (
+              {valid && (
                 <Button href={`${base}/calendar.ics`} variant="secondary">
                   Add to calendar
                 </Button>
@@ -90,7 +92,7 @@ const base = `/tickets/${encodeURIComponent(token)}`;
                 { label: 'Ticket', value: t.type },
               ]}
             />
-            {t.boughtBy && <p class="m-0 text-body text-ink-2">{`${t.boughtBy} bought this ticket. A refund is theirs to ask for.`}</p>}
+            {t.boughtBy && <p class="m-0 text-body text-ink-2">{`${t.boughtBy} bought this ticket.`}</p>}
           </section>
 
           {t.friends.length > 0 && (
@@ -113,7 +115,26 @@ const base = `/tickets/${encodeURIComponent(token)}`;
             </section>
           )}
 
-          {!t.cancelled && !off && !over && <TicketActions client:load token={token} paid={t.paid} questions={t.questions} answers={t.answers} />}
+          {valid && (
+            <TicketActions client:load token={token} paid={t.paid} questions={t.questions} answers={t.answers} friends={t.friends.filter((f) => !f.cancelled).map((f) => f.name)} />
+          )}
+          {valid && t.paid && (
+            <section class="flex max-w-reading flex-col gap-3">
+              <Heading size="subsection">Can’t come?</Heading>
+              {t.refundWords && <p class="m-0 text-body text-ink-2">{t.refundWords}</p>}
+              <p class="m-0 text-body text-ink-2">
+                {t.boughtBy ? (
+                  `Only ${t.boughtBy} can ask for a refund, and it goes to them.`
+                ) : order ? (
+                  <>
+                    To ask for a refund, or put another name on this ticket, open <a href={`/orders/${encodeURIComponent(order)}`} class="font-bold text-black underline">your order</a>.
+                  </>
+                ) : (
+                  'To ask for a refund, or put another name on this ticket, open your order. The link is in your receipt email.'
+                )}
+              </p>
+            </section>
+          )}
         </div>
       </div>
     )

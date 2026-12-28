@@ -96,6 +96,18 @@ export function useFocusFirstError(root: RefObject<HTMLElement>) {
   return () => setTick((t) => t + 1);
 }
 
+/**
+ * Moves focus to what comes next, when what had it is about to go or to be disabled. Call the returned function with a
+ * selector inside `root`; the effect runs after the change is on screen.
+ */
+export function useFocusNext(root: RefObject<HTMLElement>) {
+  const [next, setNext] = useState<{ selector: string } | null>(null);
+  useEffect(() => {
+    if (next) root.current?.querySelector<HTMLElement>(next.selector)?.focus();
+  }, [next, root]);
+  return (selector: string) => setNext({ selector });
+}
+
 /** Focuses an element (e.g. a success message) whenever `when` turns true. */
 export function useFocusWhen<T extends HTMLElement>(when: boolean) {
   const ref = useRef<T>(null);

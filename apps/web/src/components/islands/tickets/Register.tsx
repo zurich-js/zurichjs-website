@@ -7,7 +7,7 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { cardClass } from '@zurichjs/design/recipes';
 import { ticketApi, type LiveEvent, type Registered, type TicketSession, type TicketType } from '~/lib/tickets';
-import { Appear, Honeypot, honeypotValue, optional, SubmitButton, TextButton, useFocusFirstError, useFocusWhen, useSubmitOnce } from '../forms/shared.tsx';
+import { Appear, Honeypot, honeypotValue, optional, SubmitButton, TextButton, useFocusFirstError, useFocusNext, useFocusWhen, useSubmitOnce } from '../forms/shared.tsx';
 import { useAttemptKey } from './attempt.ts';
 import { Questions, toAnswers, unanswered, type Draft } from './questions.tsx';
 import { SignIn } from './SignIn.tsx';
@@ -17,6 +17,14 @@ export interface TicketFormProps {
   type: TicketType;
   session: TicketSession;
   contactEmail: string;
+  /** Kept by the section around the forms, so nothing has to be typed again when one form replaces another. */
+  who: Contact;
+  onWho: (change: Partial<Contact>) => void;
+}
+
+export interface Contact {
+  name: string;
+  email: string;
 }
 
 interface Friend {
@@ -27,22 +35,11 @@ interface Friend {
   draft: Draft;
 }
 
+/** The button that adds a friend: it has the focus after one was taken out. */
+const BRING = 'bring-a-friend';
+
 /** Name and email. With an event for people who are signed in, the email is the one they signed in with. */
-export function Who({
-  name,
-  email,
-  locked,
-  tried,
-  onName,
-  onEmail,
-}: {
-  name: string;
-  email: string;
-  locked: boolean;
-  tried: boolean;
-  onName: (v: string) => void;
-  onEmail: (v: string) => void;
-}) {
+export function Who({ who: { name, email }, onWho, locked, tried }: Pick<TicketFormProps, 'who' | 'onWho'> & { locked: boolean; tried: boolean }) {
   const badName = tried && !name.trim();
   const badEmail = tried && !isEmail(email);
   return (
@@ -54,7 +51,7 @@ export function Who({
         required
         maxLength={120}
         value={name}
-        onInput={(e) => onName(e.currentTarget.value)}
+        onInput={(e) => onWho({ name: e.currentTarget.value })}
         invalid={badName}
         error={badName ? 'Add your name.' : ''}
       />
@@ -69,7 +66,7 @@ export function Who({
         disabled={locked}
         hint={locked ? 'The email you signed in with.' : undefined}
         value={email}
-        onInput={(e) => onEmail(e.currentTarget.value)}
+        onInput={(e) => onWho({ email: e.currentTarget.value })}
         invalid={badEmail}
         error={badEmail ? 'Enter an email like name@example.com.' : ''}
       />
@@ -77,20 +74,29 @@ export function Who({
   );
 }
 
-export default function Register({ event, type, session, contactEmail, onSoldOut }: TicketFormProps & { onSoldOut: () => void }) {
+export default function Register({
+  event,
+  type,
+  session,
+  contactEmail,
+  who,
+  onWho,
+  onSoldOut,
+  onTaken,
+}: TicketFormProps & { onSoldOut: () => void; /** So many seats fewer are left. */ onTaken: (seats: number) => void }) {
   const locked = event.needsAccount && !!session.email;
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState(session.email ?? '');
+  const { name, email } = who;
   const [draft, setDraft] = useState<Draft>({});
   const [friends, setFriends] = useState<Friend[]>([]);
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<Registered | null>(null);
   const { busy, run } = useSubmitOnce();
-  const keyFor = useAttemptKey();
+  const { keyFor } = useAttemptKey();
   const formRef = useRef<HTMLFormElement>(null);
   const nextFriend = useRef(1);
   const focusError = useFocusFirstError(formRef);
+  const focusNext = useFocusNext(formRef);
   const doneRef = useFocusWhen<HTMLDivElement>(!!done);
   const mayBring = Math.min(event.friendsAllowed, type.remaining - 1);
 
@@ -124,11 +130,13 @@ export default function Register({ event, type, session, contactEmail, onSoldOut
       );
       if (r.ok) {
         track('form_submit', { form: 'ticket' });
+        onTaken(1 + friends.length);
         return setDone(r.registration);
       }
       // With friends along, a few seats can still be left: then the group is too big, and the form stays.
       if ((r.code === 'sold_out' || r.code === 'ticket_type_sold_out') && !friends.length) return onSoldOut();
       setError(friends.length && r.code === 'sold_out' ? 'There are not enough seats left for all of you. Take a friend out and try again.' : r.error);
+      focusNext('[type="submit"]');
     });
   };
 
@@ -137,7 +145,7 @@ export default function Register({ event, type, session, contactEmail, onSoldOut
   return (
     <form ref={formRef} onSubmit={submit} noValidate class="relative flex flex-col gap-4">
       <Honeypot />
-      <Who name={name} email={email} locked={locked} tried={tried} onName={setName} onEmail={setEmail} />
+      <Who who={who} onWho={onWho} locked={locked} tried={tried} />
       <Questions questions={event.questions} draft={draft} onChange={setDraft} tried={tried} prefix="me" />
       {friends.map((f, i) => {
         const badName = tried && !f.name.trim();
@@ -149,7 +157,12 @@ export default function Register({ event, type, session, contactEmail, onSoldOut
               <Heading as="h3" size="card">
                 Friend {i + 1}
               </Heading>
-              <TextButton onClick={() => setFriends((all) => all.filter((x) => x.key !== f.key))}>
+              <TextButton
+                onClick={() => {
+                  setFriends((all) => all.filter((x) => x.key !== f.key));
+                  focusNext(`#${BRING}`);
+                }}
+              >
                 Take out<span class="sr-only"> friend {i + 1}</span>
               </TextButton>
             </div>
@@ -182,7 +195,7 @@ export default function Register({ event, type, session, contactEmail, onSoldOut
       })}
       {friends.length > 0 && <p class="m-0 text-compact text-ink-2">Without an email of their own, a friend’s ticket goes to yours.</p>}
       {friends.length < mayBring && (
-        <Button variant="secondary" class="self-start" onClick={() => setFriends((all) => [...all, { key: nextFriend.current++, name: '', email: '', draft: {} }])}>
+        <Button id={BRING} variant="secondary" class="self-start" onClick={() => setFriends((all) => [...all, { key: nextFriend.current++, name: '', email: '', draft: {} }])}>
           {friends.length ? 'Bring another friend' : 'Bring a friend'}
         </Button>
       )}

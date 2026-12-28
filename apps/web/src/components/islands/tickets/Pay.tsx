@@ -9,9 +9,9 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { Loading } from '@zurichjs/design/islands/Loading';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { mountCheckout } from '~/lib/stripe-checkout';
+import { orderStanding } from '~/lib/order-standing';
+import { poll } from '~/lib/poll';
 import { ticketApi, type OrderView } from '~/lib/tickets';
-
-const EVERY_MS = 2_000;
 
 /**
  * The page Stripe sends the buyer back to knows only a reference, which opens nothing. This tab knows
@@ -40,37 +40,48 @@ export default function Pay({
 }: {
   token: string;
   first: OrderView;
-  /** The order moved on: it is paid, it ended, or it is being checked. */ onChange: (o: OrderView) => void;
+  /** The order is no longer `payable` (lib/order-standing.ts). */
+  onChange: (o: OrderView) => void;
 }) {
   const [order, setOrder] = useState(first);
-  const [failed, setFailed] = useState('');
+  const [failed, setFailed] = useState<{ at: 'form' | 'stop'; title: string } | null>(null);
   const [stopping, setStopping] = useState(false);
   const [tries, setTries] = useState(0);
+  /** Counts up to ask often again. */
+  const [round, setRound] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const checkout = order.checkout;
-  const secret = checkout?.state === 'open' ? checkout.clientSecret : null;
-  const provider = secret ? checkout!.provider : null;
+  // While the seats go back there is no form to pay with.
+  const secret = checkout.state === 'open' && !stopping ? checkout.clientSecret : null;
+  const provider = secret ? checkout.provider : null;
+
+  /** Whether the order still waits for its payment here. Anything else is for the page around this one. */
+  const take = (o: OrderView) => {
+    if (orderStanding(o) !== 'payable') {
+      onChange(o);
+      return false;
+    }
+    setOrder(o);
+    return true;
+  };
 
   useEffect(() => {
-    const id = setInterval(async () => {
+    return poll(async (wanted) => {
       const r = await ticketApi<{ order: OrderView }>('order-state', { token });
-      if (!r.ok) return;
-      setOrder(r.order);
-      if (r.order.status !== 'pending_payment' || (r.order.checkout && r.order.checkout.state !== 'opening' && r.order.checkout.state !== 'open')) onChange(r.order);
-    }, EVERY_MS);
-    return () => clearInterval(id);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one timer per order
-  }, [token]);
+      return wanted() && (!r.ok || take(r.order));
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one timer per order, started again by `round`
+  }, [token, round]);
 
   useEffect(() => {
     if (!secret || !provider || !box.current) return;
-    if (checkout?.returnReference) rememberOrder(checkout.returnReference, token);
+    if (checkout.returnReference) rememberOrder(checkout.returnReference, token);
     let takeDown: (() => void) | undefined;
     let gone = false;
-    setFailed('');
+    setFailed(null);
     mountCheckout(box.current, provider, secret).then(
       (off) => (gone ? off() : (takeDown = off)),
-      () => !gone && setFailed('The payment form did not load. Check your connection, and that nothing blocks js.stripe.com.'),
+      () => !gone && setFailed({ at: 'form', title: 'The payment form did not load. Check your connection, and that nothing blocks js.stripe.com.' }),
     );
     return () => {
       gone = true;
@@ -81,24 +92,29 @@ export default function Pay({
 
   const stop = async () => {
     setStopping(true);
-    const r = await ticketApi('order-end', { token });
-    setStopping(false);
-    if (!r.ok) return setFailed(r.error);
-    onChange({ ...order, status: 'expired', checkout: null });
+    const r = await ticketApi<{ order: OrderView }>('order-end', { token });
+    if (!r.ok) {
+      setStopping(false);
+      return setFailed({ at: 'stop', title: r.error });
+    }
+    // Sane may still be closing the checkout, or have heard of the payment meanwhile: what it says next decides.
+    if (take(r.order)) setRound((n) => n + 1);
   };
 
   return (
     <div class="flex flex-col gap-5">
       <p class="m-0 text-body text-ink-2 text-pretty">
-        Your seats are held{checkout?.expiresAt ? ` until ${time(checkout.expiresAt)}` : ''}. The total is {price(order.total.amountMinor, order.total.currency)}.
+        Your seats are held{checkout.expiresAt ? ` until ${time(checkout.expiresAt)}` : ''}. The total is {price(order.total.amountMinor, order.total.currency)}.
         {order.vatLine && ` ${order.vatLine}`}
       </p>
-      {!provider && !failed && <Loading>Opening the payment form…</Loading>}
-      {failed && (
-        <Notice tone="danger" live title={failed}>
-          <Button variant="secondary" class="self-start" onClick={() => setTries((n) => n + 1)}>
-            Try again
-          </Button>
+      {stopping ? <Loading>Giving the seats back…</Loading> : !provider && !failed && <Loading>Opening the payment form…</Loading>}
+      {failed && !stopping && (
+        <Notice tone="danger" live title={failed.title}>
+          {failed.at === 'form' && (
+            <Button variant="secondary" class="self-start" onClick={() => setTries((n) => n + 1)}>
+              Try again
+            </Button>
+          )}
         </Notice>
       )}
       <div ref={box} data-checkout />

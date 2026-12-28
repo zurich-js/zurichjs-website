@@ -74,6 +74,8 @@ export interface TicketSession {
   signIn: boolean;
   /** Whether "Continue with Sane" is offered. */
   withSane: boolean;
+  /** Whether Sane hears from this deploy who is signed in. Without it, no event that needs an account gives a ticket here. */
+  tellsSane: boolean;
 }
 
 /** A ticket just taken. `token` is missing when Sane only answers "check your email". */
@@ -118,7 +120,13 @@ export interface OrderView {
     provider: { publicKey: string; accountId: string } | null;
     returnReference: string | null;
     expiresAt: string | null;
-  } | null;
+    /** The buyer can come back from the provider without having paid (TWINT): then they need a way to the form again. */
+    canReturnUnpaid: boolean;
+    /** Why it ended with nothing paid. Null otherwise. */
+    endedBecause: 'timed_out' | 'payment_failed' | 'closed' | 'could_not_open' | null;
+  };
+  /** What an organiser said became of the money, once they settled the payment by hand. */
+  handled: 'refunded_at_provider' | 'no_money_taken' | 'sorted_another_way' | null;
   /** The order's page on Sane, for a receipt, a refund or a name on a ticket. */
   saneUrl: string;
 }

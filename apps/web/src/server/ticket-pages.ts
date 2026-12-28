@@ -6,7 +6,7 @@
 import type { Answer, OrderView, Question } from '../lib/tickets.ts';
 import { SANE } from '../lib/sane.ts';
 import { callSane, saneOrganization, visitorAddress, type SaneAnswer, type SaneDeps } from './sane.ts';
-import { isToken, orderView, type SaneOrder } from './tickets.ts';
+import { isToken, orderView, signedInEmail, type SaneOrder, type TicketDeps } from './tickets.ts';
 
 /** Netlify's own headers (netlify.toml) cover files, not a function's answer, so the site-wide ones are here too. */
 export const PRIVATE_HEADERS: Record<string, string> = {
@@ -60,6 +60,7 @@ interface SaneTicket {
     ticketTypeName: string;
     paid: boolean;
     boughtBy: string | null;
+    refundRule: { words: string } | null;
     event: EventFacts & { venueAddress: string; beforeTheDay: string };
     online: { joinsAt: string; joinUrl: string | null; hasLink: boolean } | null;
     friends: { name: string; status: 'issued' | 'cancelled'; ticketUrl: string; sentTo: string }[];
@@ -74,6 +75,8 @@ export interface TicketPage {
   type: string;
   paid: boolean;
   boughtBy: string | null;
+  /** The refund rule it was sold under, in Sane's words. */
+  refundWords: string | null;
   event: SaneTicket['ticket']['event'];
   online: SaneTicket['ticket']['online'];
   /** The QR code as an SVG document. Missing for a cancelled ticket. */
@@ -101,6 +104,7 @@ export async function loadTicket(request: Request, token: string | undefined, de
       type: t.ticketTypeName,
       paid: t.paid,
       boughtBy: t.boughtBy,
+      refundWords: t.refundRule?.words ?? null,
       event: t.event,
       online: t.online,
       ...(qr.ok && t.status === 'issued' ? { qr: qr.data } : {}),
@@ -181,4 +185,16 @@ export async function loadMyTickets(request: Request, email: string, deps: SaneD
   if (r.ok && Array.isArray(r.data)) return { kind: 'list', tickets: r.data };
   console.error(`[tickets] the tickets of a signed-in person could not be listed (${r.ok ? 'not a list' : `${r.status} ${r.code}`})`);
   return { kind: 'unavailable' };
+}
+
+/**
+ * The order a ticket came from, when whoever opened the ticket is signed in with the email that holds it. The
+ * ticket itself does not name its order: only the receipt's email and this list do.
+ */
+export async function loadOrderOf(request: Request, ticket: Pick<TicketPage, 'code' | 'event'>, deps: TicketDeps = {}): Promise<string | null> {
+  if (!(deps.env ?? process.env).SANE_API_KEY) return null;
+  const email = await signedInEmail(request, deps);
+  if (!email) return null;
+  const mine = await loadMyTickets(request, email, deps);
+  return (mine.kind === 'list' && mine.tickets.find((t) => t.code === ticket.code && t.eventSlug === ticket.event.slug)?.orderToken) || null;
 }

@@ -5,65 +5,80 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { StatusBanner } from '@zurichjs/design/islands/StatusBanner';
 import { statusButton, type StatusTone } from '@zurichjs/design/recipes';
+import { CHECKING, orderEnd, orderStanding } from '~/lib/order-standing';
+import { poll } from '~/lib/poll';
 import { ticketApi, type OrderView } from '~/lib/tickets';
+import { useFocusWhen } from '../forms/shared.tsx';
 import { Seller } from './Buy.tsx';
 import Pay from './Pay.tsx';
 
-const CHECK_MS = 3_000;
-
-/** Paid at Stripe, but not confirmed by Sane yet. */
-const settling = (o: OrderView) => o.status === 'pending_payment' && (o.checkout?.state === 'completed' || o.checkout?.state === 'in_review');
-
 function said(o: OrderView): { tone: StatusTone; title: string; text?: string } {
-  if (o.checkout?.state === 'in_review' && o.status === 'pending_payment')
-    return { tone: 'waiting', title: 'Your payment is being checked', text: `This can take a while. We email ${o.buyerEmail} when it is done.` };
-  if (settling(o)) return { tone: 'waiting', title: 'We are confirming your payment', text: 'This takes a few seconds.' };
-  if (o.status === 'pending_payment' || o.status === 'draft') return { tone: 'action', title: 'Pay to get your tickets' };
-  if (o.status === 'paid') return { tone: 'good', title: 'Paid. Your tickets are ready.', text: `We also emailed them to ${o.buyerEmail}.` };
-  if (o.status === 'partially_refunded') return { tone: 'good', title: 'Paid, and refunded in part', text: `${price(o.refundedMinor, o.total.currency)} went back to you.` };
-  if (o.status === 'refunded') return { tone: 'neutral', title: 'This order was refunded', text: `${price(o.refundedMinor, o.total.currency)} went back to you.` };
-  return { tone: 'neutral', title: 'This order ended without a payment', text: 'Nothing was charged, and the seats are free again.' };
+  const back = `${price(o.refundedMinor, o.total.currency)} went back to you.`;
+  const stands = orderStanding(o);
+  switch (stands) {
+    case 'payable':
+      return { tone: 'action', title: 'Pay to get your tickets', text: 'Did you just pay? Don’t pay again: this page changes by itself once the payment is confirmed.' };
+    case 'confirming':
+      return { tone: 'waiting', title: 'We are confirming your payment', text: `Please don’t pay again. We email your tickets to ${o.buyerEmail} as soon as it is confirmed.` };
+    case 'checking':
+      return { tone: 'waiting', title: 'We are checking your payment', text: CHECKING };
+    case 'paid':
+      return { tone: 'good', title: 'Paid. Your tickets are ready.', text: `We also emailed them to ${o.buyerEmail}.` };
+    case 'partly-refunded':
+      return { tone: 'good', title: 'Paid, and refunded in part', text: back };
+    case 'refunded':
+      return { tone: 'neutral', title: 'This order was refunded', text: back };
+    case 'ended':
+      return { tone: 'neutral', ...orderEnd(o) };
+    default:
+      return stands satisfies never;
+  }
 }
 
 export default function Order({ token, first }: { token: string; first: OrderView }) {
   const [order, setOrder] = useState(first);
-  const wait = settling(order);
+  const stands = orderStanding(order);
+  const wait = stands === 'confirming' || stands === 'checking';
+  /** Where the focus goes when the payment form is gone. */
+  const bannerRef = useFocusWhen<HTMLDivElement>(stands !== 'payable' && orderStanding(first) === 'payable');
 
   useEffect(() => {
     if (!wait) return;
-    const id = setInterval(async () => {
+    return poll(async (wanted) => {
       const r = await ticketApi<{ order: OrderView }>('order-state', { token });
-      if (r.ok) setOrder(r.order);
-    }, CHECK_MS);
-    return () => clearInterval(id);
+      if (r.ok && wanted()) setOrder(r.order);
+      return true;
+    });
   }, [wait, token]);
 
   const s = said(order);
-  const paying = order.status === 'pending_payment' && !wait && (order.checkout?.state === 'opening' || order.checkout?.state === 'open');
-  const paid = order.status === 'paid' || order.status === 'partially_refunded';
-  const ended = order.status === 'expired' || order.status === 'failed';
+  /** Several of the same ticket need a number, or their links read the same. */
+  const ticketName = (type: string, i: number) => (order.tickets.length > 1 ? `Ticket ${i + 1}: ${type}` : type);
+  const paid = stands === 'paid' || stands === 'partly-refunded';
   return (
     <div class="flex max-w-wide flex-col gap-section">
-      <StatusBanner tone={s.tone} title={s.title} text={s.text} live>
-        {ended && (
-          <Button {...statusButton(s.tone)} href={`/events/${order.eventSlug}`}>
-            Back to the event
-          </Button>
-        )}
-      </StatusBanner>
-      {paying && <Pay token={token} first={order} onChange={setOrder} />}
+      <div ref={bannerRef} tabIndex={-1} class="outline-hidden">
+        <StatusBanner tone={s.tone} title={s.title} text={s.text} live>
+          {stands === 'ended' && (
+            <Button {...statusButton(s.tone)} href={`/events/${order.eventSlug}`}>
+              Back to the event
+            </Button>
+          )}
+        </StatusBanner>
+      </div>
+      {stands === 'payable' && <Pay token={token} first={order} onChange={setOrder} />}
       {order.tickets.length > 0 && (
         <section class="flex flex-col gap-4">
           <Heading size="subsection">Tickets</Heading>
           <ul class="m-0 flex list-none flex-col gap-2 p-0">
-            {order.tickets.map((t) => (
+            {order.tickets.map((t, i) => (
               <li key={t.id} class="text-body">
                 {t.token ? (
                   <a href={`/tickets/${encodeURIComponent(t.token)}`} class="font-bold text-black underline">
-                    {t.type}
+                    {ticketName(t.type, i)}
                   </a>
                 ) : (
-                  <b>{t.type}</b>
+                  <b>{ticketName(t.type, i)}</b>
                 )}
                 <span class="text-ink-2">{t.cancelled ? ' (cancelled)' : `, for ${t.name}`}</span>
               </li>

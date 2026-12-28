@@ -1,84 +1,126 @@
-/** Back from Stripe: waits for the payment to be confirmed, then leads on to the order when this tab knows it. */
+/**
+ * Back from Stripe. Its webhook reaches Sane seconds later, so until then the order still reads as open: that is
+ * a payment being confirmed, never one that is missing. When this tab knows the order (Pay), the page leads on to it
+ * as soon as something is decided.
+ */
 import { useEffect, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Loading } from '@zurichjs/design/islands/Loading';
 import { StatusBanner } from '@zurichjs/design/islands/StatusBanner';
 import { statusButton } from '@zurichjs/design/recipes';
-import { ticketApi } from '~/lib/tickets';
+import { CHECKING, orderStanding, standing, type CheckoutState, type OrderStatus, type Standing } from '~/lib/order-standing';
+import { poll } from '~/lib/poll';
+import { ticketApi, type OrderView } from '~/lib/tickets';
 import { recallOrder } from './Pay.tsx';
 
-const EVERY_MS = 2_000;
-/** After this long the page stops asking: the email comes either way. */
-const GIVE_UP_AFTER = 30;
+/** Questions after which this takes longer than usual (about 30 seconds), and after which the page stops asking (about 10 minutes). */
+const SLOW_AFTER = 8;
+const STOP_AFTER = 46;
 
-type Stands = 'asking' | 'paid' | 'unfinished' | 'ended' | 'later' | 'unknown';
+type Stands = Exclude<Standing, 'payable'> | 'unknown';
+
+interface Read {
+  stands: Stands;
+  /** The way back to the payment form, for someone who came back without paying (TWINT). */
+  form?: string;
+}
+
+/** Straight after paying, `payable` only means that Stripe's word has not arrived yet. */
+const back = (s: Standing): Stands => (s === 'payable' ? 'confirming' : s);
+
+/** What Sane says now. Undefined when it could not be asked. */
+async function read(reference: string, token: string | null): Promise<Read | undefined> {
+  if (token) {
+    const r = await ticketApi<{ order: OrderView }>('order-state', { token });
+    if (r.ok) return { stands: back(orderStanding(r.order)), form: r.order.checkout.canReturnUnpaid ? orderPath(token) : undefined };
+    if (r.status !== 404) return undefined;
+  }
+  const r = await ticketApi<{ checkout: { status: OrderStatus; state: CheckoutState } }>('checkout', { reference });
+  if (r.ok) return { stands: back(standing(r.checkout.status, r.checkout.state)) };
+  return r.status === 404 ? { stands: 'unknown' } : undefined;
+}
+
+const orderPath = (token: string) => `/orders/${encodeURIComponent(token)}`;
 
 export default function OrderReturn({ reference, contactEmail }: { reference: string; contactEmail: string }) {
-  const [stands, setStands] = useState<Stands>('asking');
-  const [token, setToken] = useState<string | null>(null);
+  const [now, setNow] = useState<Read>();
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
-    const known = recallOrder(reference);
-    setToken(known);
-    let on = true;
-    let timer: number | undefined;
-    const ask = async (n: number) => {
-      const r = await ticketApi<{ checkout: { status: string; state: string } }>('checkout', { reference });
-      if (!on) return;
-      if (r.ok) {
-        const { status, state } = r.checkout;
-        if (status === 'paid') {
-          setStands('paid');
-          if (known) location.replace(`/orders/${encodeURIComponent(known)}`);
-          return;
+    const token = recallOrder(reference);
+    return poll(
+      async (wanted, n) => {
+        const r = await read(reference, token);
+        if (!wanted()) return false;
+        setAsked(n + 1);
+        setNow((last) => r ?? last ?? { stands: 'confirming' });
+        if (r) {
+          if (token && r.stands !== 'confirming' && r.stands !== 'unknown') {
+            location.replace(orderPath(token));
+            return false;
+          }
+          if (r.stands !== 'confirming') return false;
         }
-        if (state === 'open') return setStands('unfinished');
-        if (status !== 'pending_payment' && status !== 'draft') return setStands('ended');
-      } else if (r.status === 404) return setStands('unknown');
-      if (n >= GIVE_UP_AFTER) return setStands('later');
-      timer = window.setTimeout(() => void ask(n + 1), EVERY_MS);
-    };
-    void ask(1);
-    return () => {
-      on = false;
-      window.clearTimeout(timer);
-    };
+        return n + 1 < STOP_AFTER;
+      },
+      { now: true },
+    );
   }, [reference]);
 
-  const order = token && `/orders/${encodeURIComponent(token)}`;
-  if (stands === 'asking') return <Loading>Confirming your payment…</Loading>;
-  if (stands === 'paid')
-    return (
-      <StatusBanner tone="good" live title="Paid, thank you" text="Your tickets and the receipt are on their way by email.">
-        {order && (
-          <Button {...statusButton('good')} href={order}>
-            See your order
+  const contact = (
+    <a href={`mailto:${contactEmail}`} class="font-bold underline">
+      {contactEmail}
+    </a>
+  );
+  if (!now) return <Loading>Confirming your payment…</Loading>;
+  switch (now.stands) {
+    case 'confirming': {
+      const slow = asked >= SLOW_AFTER;
+      const stopped = asked >= STOP_AFTER;
+      return (
+        <div class="flex flex-col gap-5">
+          <StatusBanner
+            tone="waiting"
+            live
+            title={slow ? 'This is taking longer than usual' : 'We are confirming your payment'}
+            text={
+              slow ? (
+                <>
+                  Your payment is not confirmed yet. Please don’t pay again. We email your tickets as soon as it is
+                  {stopped ? ', so you can close this page. Reload it to look again.' : '.'} Questions? Write to {contact}.
+                </>
+              ) : (
+                'Please don’t pay again. This page updates by itself, and we email your tickets as soon as the payment is confirmed.'
+              )
+            }
+          />
+          {now.form && (
+            <p class="m-0 text-body text-ink-2">
+              Didn’t finish paying in TWINT?{' '}
+              <a href={now.form} class="font-bold text-black underline">
+                Back to the payment form
+              </a>
+            </p>
+          )}
+        </div>
+      );
+    }
+    case 'checking':
+      return <StatusBanner tone="waiting" live title="We are checking your payment" text={CHECKING} />;
+    case 'paid':
+    case 'partly-refunded':
+      return <StatusBanner tone="good" live title="Paid, thank you" text="Your tickets and the receipt are on their way by email." />;
+    case 'refunded':
+      return <StatusBanner tone="neutral" live title="This order was refunded" text="The money goes back to the way you paid." />;
+    case 'ended':
+      return (
+        <StatusBanner tone="neutral" live title="This order has ended" text={<>There is nothing left to pay. If money left your account, write to {contact}.</>}>
+          <Button {...statusButton('neutral')} href="/events">
+            See the events
           </Button>
-        )}
-      </StatusBanner>
-    );
-  if (stands === 'unfinished')
-    return (
-      <StatusBanner
-        tone="action"
-        live
-        title="The payment is not finished"
-        text={order ? 'Your seats are still held.' : 'Nothing was charged. Open the link in your email to finish paying, or start again from the event page.'}
-      >
-        <Button {...statusButton('action')} href={order ?? '/events'}>
-          {order ? 'Finish paying' : 'See the events'}
-        </Button>
-      </StatusBanner>
-    );
-  if (stands === 'ended')
-    return (
-      <StatusBanner tone="neutral" live title="This order ended without a payment" text="Nothing was charged, and the seats are free again.">
-        <Button {...statusButton('neutral')} href="/events">
-          See the events
-        </Button>
-      </StatusBanner>
-    );
-  if (stands === 'later')
-    return <StatusBanner tone="waiting" live title="Your payment is still being checked" text="You do not need to pay again. We email you as soon as it is done." />;
-  return <StatusBanner tone="neutral" live title="We couldn’t find that payment" text={`If you paid, your tickets come by email. Nothing there? Write to ${contactEmail}.`} />;
+        </StatusBanner>
+      );
+    case 'unknown':
+      return <StatusBanner tone="neutral" live title="We couldn’t find that payment" text={<>If you paid, your tickets come by email. Nothing there? Write to {contact}.</>} />;
+  }
 }

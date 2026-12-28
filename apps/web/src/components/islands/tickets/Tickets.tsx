@@ -7,7 +7,7 @@
  * `ph-no-capture` on the section keeps names, emails and ticket links out of analytics.
  */
 import { dateTime, price, TICKETS_ANCHOR, type Event, type EventState } from '@zurichjs/events';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ChoiceCard } from '@zurichjs/design/islands/ChoiceCard';
 import { Heading } from '@zurichjs/design/islands/Heading';
 import { Loading, LoadFailed } from '@zurichjs/design/islands/Loading';
@@ -17,17 +17,24 @@ import { Button } from '@zurichjs/design/islands/Button';
 import { ticketGet, type LiveEvent, type TicketSession, type TicketType } from '~/lib/tickets';
 import { useEventState } from '../useEventState.ts';
 import Buy from './Buy.tsx';
-import Register from './Register.tsx';
+import Register, { type Contact } from './Register.tsx';
 import { SignIn, signInFailure } from './SignIn.tsx';
 import WaitingList from './WaitingList.tsx';
 
 type Load = { kind: 'loading' } | { kind: 'failed'; error: string } | { kind: 'ready'; event: LiveEvent; session: TicketSession };
 
-const NOBODY: TicketSession = { email: null, signIn: false, withSane: false };
+/** What happened when a form went away while someone filled it in. */
+const TURNED = {
+  full: { title: 'The last seat was just taken.', text: 'You have no ticket yet. You can join the waiting list below: we kept your name and email.' },
+  seats: { title: 'There are seats again.', text: 'You can get your ticket below: we kept your name and email.' },
+  priced: { title: 'The last ticket was just taken.', text: 'Nothing was charged. A ticket can come back when someone does not finish paying, so try again later.' },
+};
+
+const NOBODY: TicketSession = { email: null, signIn: false, withSane: false, tellsSane: false };
 
 const seats = (t: TicketType) => {
   if (t.needsApproval) return 'The organisers confirm people for this ticket.';
-  if (t.availability === 'sold_out') return 'Every seat is taken.';
+  if (t.availability === 'sold_out' || (t.availability === 'on_sale' && t.remaining <= 0)) return 'Every seat is taken.';
   if (t.availability === 'held_out') return 'Every seat left is in someone’s checkout.';
   if (t.availability === 'not_started') return t.salesStartsAt ? `Available from ${dateTime(t.salesStartsAt)}.` : 'Not available yet.';
   if (t.availability === 'ended') return 'Not available any more.';
@@ -42,6 +49,11 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [picked, setPicked] = useState('');
   const [failure, setFailure] = useState<string>();
+  const [who, setWho] = useState<{ name: string; email: string | null }>({ name: '', email: null });
+  /** The seats of this ticket type went, or came back, while someone filled in its form: another form took its place. */
+  const [turned, setTurned] = useState<{ type: string; to: keyof typeof TURNED }>();
+  const turnedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => turnedRef.current?.focus(), [turned]);
 
   const read = async () => {
     setLoad({ kind: 'loading' });
@@ -60,9 +72,9 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
   // Doors are open, or the evening is over: the page is about something else now.
   if (!(state === 'open' || state === 'full' || state === 'notopen')) return null;
 
-  /** Sane said a seat is gone (or back) after the page was read: show it at once, whatever a cache still says. */
-  const correct = (id: string, change: Partial<TicketType>) =>
-    setLoad((l) => (l.kind === 'ready' ? { ...l, event: { ...l.event, ticketTypes: l.event.ticketTypes.map((t) => (t.id === id ? { ...t, ...change } : t)) } } : l));
+  /** Seats went (or came back) after the page was read: show it at once, whatever a cache still says. */
+  const correct = (id: string, change: (t: TicketType) => Partial<TicketType>) =>
+    setLoad((l) => (l.kind === 'ready' ? { ...l, event: { ...l.event, ticketTypes: l.event.ticketTypes.map((t) => (t.id === id ? { ...t, ...change(t) } : t)) } } : l));
 
   const body = () => {
     if (load.kind === 'loading') return <Loading>Loading the tickets…</Loading>;
@@ -87,7 +99,6 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
     const type = types.find((t) => t.id === picked) ?? types.find((t) => t.availability === 'on_sale') ?? types[0];
     if (!type) return plain('There are no tickets for this event right now.');
 
-    const signIn = event.needsAccount && !session.email;
     const form = () => {
       if (type.needsApproval)
         return (
@@ -98,8 +109,18 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
             </Button>
           </div>
         );
-      if (signIn)
-        return session.signIn ? (
+      // Sane only gives this ticket to someone it knows is signed in, which this deploy may not be able to tell it.
+      if (event.needsAccount && !(session.tellsSane && (session.email || session.signIn)))
+        return (
+          <div class="flex flex-col items-start gap-3">
+            {plain('Tickets for this event go to people who are signed in. You sign in and get yours on Sane, where our tickets run.')}
+            <Button href={event.url} variant="cta" external>
+              Get your ticket on Sane
+            </Button>
+          </div>
+        );
+      if (event.needsAccount && !session.email)
+        return (
           <div class={cardClass('outline', 'lg')}>
             <Heading as="h3" size="card">
               Sign in to get your ticket
@@ -108,17 +129,26 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
             {plain('Tickets for this event go to people who are signed in. We email you a link, so there is no password to remember.')}
             <SignIn returnTo={`${location.pathname}?signed-in=1`} withSane={session.withSane} contactEmail={contactEmail} />
           </div>
-        ) : (
-          plain(`You need to sign in for this event, and that is not available right now. Write to ${contactEmail}.`)
         );
-      const shared = { event, type, session, contactEmail };
+      const contact: Contact = { name: who.name, email: (event.needsAccount && session.email) || (who.email ?? session.email ?? '') };
+      const shared = { event, type, session, contactEmail, who: contact, onWho: (change: Partial<Contact>) => setWho((w) => ({ ...w, ...change })) };
+      const turn = (to: keyof typeof TURNED, change: Partial<TicketType>) => () => {
+        correct(type.id, () => change);
+        setTurned({ type: type.id, to });
+      };
       if (type.availability === 'sold_out') {
         if (type.price) return plain('This ticket is sold out.');
-        return <WaitingList key={type.id} {...shared} onSeats={() => correct(type.id, { availability: 'on_sale', remaining: Math.max(1, type.remaining) })} />;
+        return <WaitingList key={type.id} {...shared} onSeats={turn('seats', { availability: 'on_sale', remaining: Math.max(1, type.remaining) })} />;
       }
       if (type.availability !== 'on_sale') return plain(seats(type));
-      const onSoldOut = () => correct(type.id, { availability: 'sold_out', remaining: 0 });
-      return type.price ? <Buy key={type.id} {...shared} onSoldOut={onSoldOut} /> : <Register key={type.id} {...shared} onSoldOut={onSoldOut} />;
+      const seatsMove = {
+        onSoldOut: turn(type.price ? 'priced' : 'full', { availability: 'sold_out', remaining: 0 }),
+        onTaken: (n: number) => {
+          setTurned(undefined);
+          correct(type.id, (t) => ({ remaining: Math.max(0, t.remaining - n) }));
+        },
+      };
+      return type.price ? <Buy key={type.id} {...shared} {...seatsMove} /> : <Register key={type.id} {...shared} {...seatsMove} />;
     };
 
     return (
@@ -137,6 +167,11 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
         ) : (
           plain([`${costOf(type)}.`, seats(type)].join(' '))
         )}
+        {turned?.type === type.id && (
+          <Notice live focusRef={turnedRef} title={TURNED[turned.to].title}>
+            <p class="m-0">{TURNED[turned.to].text}</p>
+          </Notice>
+        )}
         {form()}
         <p class="m-0 text-meta text-ink-2">
           Our tickets run on Sane, which gets what you enter here.{' '}
@@ -154,6 +189,13 @@ export default function Tickets({ ev, initial, contactEmail }: { ev: Event; init
         Tickets
       </Heading>
       {body()}
+      <p class="m-0 text-compact text-ink-2">
+        Got a ticket already? Find it in{' '}
+        <a href="/tickets" class="font-bold text-black underline">
+          Your tickets
+        </a>
+        .
+      </p>
     </section>
   );
 }

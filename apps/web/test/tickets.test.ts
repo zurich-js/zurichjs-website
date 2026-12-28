@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeSane, KEY, ORG, type EventSeed } from '../../../e2e/fixtures/fake-sane.ts';
 import type { LiveEvent, OrderView, Registered, TicketSession } from '../src/lib/tickets.ts';
+import { pollDelay } from '../src/lib/poll.ts';
 import { resetRateLimits } from '../src/server/rateLimit.ts';
-import { loadCalendar, loadMyTickets, loadPlace, loadTicket, PRIVATE_HEADERS } from '../src/server/ticket-pages.ts';
+import { loadCalendar, loadMyTickets, loadOrderOf, loadPlace, loadTicket, PRIVATE_HEADERS } from '../src/server/ticket-pages.ts';
 import { resetLiveEvents, ticketsApi, type TicketDeps } from '../src/server/tickets.ts';
 
 const SITE = 'https://zurichjs.test';
@@ -66,7 +67,7 @@ describe('the event, now', () => {
     const event = await s.live();
     expect(event).toMatchObject({ state: 'open', ticketTypes: [{ price: { amountMinor: '4950', currency: 'CHF' }, max: 5, availability: 'on_sale' }] });
     expect(event.paid).toMatchObject({
-      seller: { name: 'Test Association' },
+      seller: { name: 'Test Association', country: 'Switzerland' },
       terms: { buyerTerms: '2026-12-01', termsUrl: 'https://sane.test/legal/terms' },
       refundWords: expect.stringContaining('No refunds'),
     });
@@ -79,6 +80,20 @@ describe('the event, now', () => {
     expect(res.status).toBe(502);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect((await body(res)).error).toBe('We couldn’t reach the ticket service. Try again in a moment.');
+  });
+
+  it('says that the tickets cannot be loaded, never that registration is closed, when the terms cannot be read', async () => {
+    const s = site([seed({ types: [{ price: '4950', seats: 5 }] })]);
+    const ok = s.deps.fetch!;
+    let down = true;
+    s.deps.fetch = async (url, init) => (down && String(url).endsWith('/public/legal') ? new Response('no', { status: 503 }) : ok(url, init));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await s.get('events/feb');
+    expect(res.status).toBe(502);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect((await body(res)).error).toBe('We can’t load the tickets for this event right now. Try again in a moment.');
+    down = false;
+    expect(await s.live()).toMatchObject({ state: 'open' });
   });
 
   it('only knows link names, and nothing at all without an organisation', async () => {
@@ -132,13 +147,13 @@ describe('registering', () => {
     expect(got).toMatchObject({ ok: false, code, error });
   });
 
-  it('tells someone who has a ticket already that it was sent again', async () => {
+  it('tells someone who has a ticket already where it is', async () => {
     const s = site([seed()]);
     const ticketTypeId = (await s.live()).ticketTypes[0]!.id;
     await s.post('register', { ...ada, ticketTypeId });
     const res = await s.post('register', { ...ada, ticketTypeId });
     expect(res.status).toBe(409);
-    expect((await body(res)).error).toContain('We sent it again');
+    expect((await body(res)).error).toBe('This email already has a ticket for this event. Look in your inbox, we’ve sent it to you.');
   });
 });
 
@@ -290,6 +305,22 @@ describe('my tickets', () => {
     expect(await loadMyTickets(page(), 'new@example.com', s.deps)).toEqual({ kind: 'list', tickets: [] });
   });
 
+  it('finds the order of a bought ticket for whoever is signed in with its email, and for nobody else', async () => {
+    const env = { SANE_API_KEY: KEY };
+    const s = site([seed({ types: [{ price: '4950', seats: 5 }] })], { env, session: async () => ({ id: '1', email: me }) });
+    const event = await s.live();
+    const lines = [{ ticketTypeId: event.ticketTypes[0]!.id, quantity: 1, unitPriceMinor: '4950', currency: 'CHF' }];
+    const { token } = await body<{ token: string }>(await s.post('order', { ...ada, lines, terms: event.paid!.terms }));
+    s.sane.pay(token);
+    const signedIn = new Request(`${SITE}/x`, { headers: { cookie: 'x=1' } });
+    const t = await loadTicket(signedIn, [...s.sane.tickets.keys()][0]!, s.deps);
+    if (t.kind !== 'found') throw new Error(t.kind);
+    expect(t.data).toMatchObject({ paid: true, refundWords: expect.stringContaining('No refunds') });
+    expect(await loadOrderOf(signedIn, t.data, s.deps)).toBe(token);
+    expect(await loadOrderOf(page(), t.data, s.deps)).toBeNull();
+    expect(await loadOrderOf(signedIn, t.data, { ...s.deps, session: async () => ({ id: '2', email: 'bo@example.com' }) })).toBeNull();
+  });
+
   it('is "not available", never "no tickets", without a key or on a Sane that has no such list', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect((await loadMyTickets(page(), me, site([seed()]).deps)).kind).toBe('unavailable');
@@ -336,8 +367,39 @@ describe('buying', () => {
     const changed = await body(await s.post('order', { ...s.order, lines: [{ ...s.line, unitPriceMinor: '3950' }] }));
     expect(changed.error).toBe('The price changed to CHF 49.50 while you were choosing. Nothing was charged.');
     const { token } = await body<{ token: string }>(await s.post('order', s.order));
-    expect((await s.post('order-end', { token })).status).toBe(200);
-    expect(s.sane.orders.get(token)!.status).toBe('expired');
+    // Sane closes the checkout in the background: its answer is the order as it is, and the next one says it ended.
+    const stopped = await body<{ order: OrderView }>(await s.post('order-end', { token }));
+    expect(stopped.order).toMatchObject({ status: 'pending_payment', checkout: { state: 'open' } });
+    const ended = await body<{ order: OrderView }>(await s.post('order-state', { token }));
+    expect(ended.order).toMatchObject({ status: 'expired', checkout: { state: 'ended', endedBecause: 'closed' } });
+  });
+
+  it('answers the paid order when someone stops after paying', async () => {
+    const s = await shop();
+    const { token } = await body<{ token: string }>(await s.post('order', s.order));
+    s.sane.pay(token);
+    const stopped = await body<{ order: OrderView }>(await s.post('order-end', { token }));
+    expect(stopped.order).toMatchObject({ status: 'paid', tickets: [{}, {}] });
+  });
+
+  it('claims nothing about money when an order cannot be read', async () => {
+    const s = await shop();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    s.deps.fetch = async () => new Response('no', { status: 500 });
+    for (const action of ['order-state', 'order-end'])
+      expect((await body(await s.post(action, { token: 'order.some-token' }))).error).toMatch(/^We couldn’t reach your order right now/);
+  });
+
+  it('lets a room full of people behind one address wait for their payments', async () => {
+    // What one page asks in 10 minutes, twice as many people as an office usually has buying at once.
+    let questions = 0;
+    for (let at = 0; at < 10 * 60_000; at += pollDelay(questions++));
+    const buyers = 20;
+    const s = await shop();
+    const { token } = await body<{ token: string }>(await s.post('order', s.order));
+    let refusals = 0;
+    for (let i = 0; i < questions * buyers; i++) if ((await s.post('order-state', { token })).status === 429) refusals++;
+    expect(refusals).toBe(0);
   });
 });
 
@@ -345,7 +407,8 @@ describe('the session', () => {
   it('says who is signed in and what the deploy offers', async () => {
     const env = { BETTER_AUTH_SECRET: 'x'.repeat(32), DATABASE_URL: 'postgres://x', SANE_CLIENT_ID: 'id', SANE_CLIENT_SECRET: 'secret' };
     const s = site([], { env, session: async () => ({ id: '1', email: 'ada@example.com' }) });
-    expect((await body<{ session: TicketSession }>(await s.get('session'))).session).toEqual({ email: 'ada@example.com', signIn: true, withSane: true });
-    expect((await body<{ session: TicketSession }>(await site([]).get('session'))).session).toEqual({ email: null, signIn: false, withSane: false });
+    expect((await body<{ session: TicketSession }>(await s.get('session'))).session).toEqual({ email: 'ada@example.com', signIn: true, withSane: true, tellsSane: false });
+    expect((await body<{ session: TicketSession }>(await site([]).get('session'))).session).toEqual({ email: null, signIn: false, withSane: false, tellsSane: false });
+    expect((await body<{ session: TicketSession }>(await site([], { env: { SANE_API_KEY: KEY } }).get('session'))).session.tellsSane).toBe(true);
   });
 });

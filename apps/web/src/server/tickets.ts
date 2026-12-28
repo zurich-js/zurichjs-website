@@ -29,6 +29,10 @@ export interface TicketDeps extends SaneDeps {
 
 const NOT_HERE = 'We couldn’t find that. Tickets for this event are not on this site.';
 
+const countries = new Intl.DisplayNames(['en'], { type: 'region' });
+/** "Switzerland" for "CH". Anything that is no country code stays as it is. */
+const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? (countries.of(code) ?? code) : code);
+
 const settingsOf = (deps: TicketDeps): SaneSettings => deps.settings ?? SANE;
 const envOf = (deps: TicketDeps): Env => deps.env ?? process.env;
 
@@ -80,6 +84,9 @@ interface PublicEvent {
   }[];
 }
 
+const isPriced = (t: { priceAmountMinor: string; priceCurrency: string | null }) => t.priceAmountMinor !== '0' && !!t.priceCurrency;
+const sellsPriced = (e: PublicEvent) => e.sellsPaidTickets && e.ticketTypes.some(isPriced);
+
 interface Legal {
   versions: { buyerTerms: string; privacyNotice: string };
 }
@@ -89,7 +96,7 @@ export function liveEvent(body: PublicEvent, legal: Legal | null, webUrl: string
   const sells = body.sellsPaidTickets && !!legal;
   const promotion = body.promotion && !body.promotion.needsCombination ? body.promotion : null;
   const ticketTypes = body.ticketTypes.map((t): TicketType => {
-    const price = t.priceAmountMinor !== '0' && t.priceCurrency ? { amountMinor: t.priceAmountMinor, currency: t.priceCurrency } : null;
+    const price = isPriced(t) ? { amountMinor: t.priceAmountMinor, currency: t.priceCurrency! } : null;
     const offer = price && promotion?.prices.find((p) => p.ticketTypeId === t.id && p.currency === price.currency)?.unitPriceMinor;
     return {
       id: t.id,
@@ -120,7 +127,7 @@ export function liveEvent(body: PublicEvent, legal: Legal | null, webUrl: string
     ticketTypes,
     paid: sells
       ? {
-          seller: { name: seller.legalName ?? seller.name, address: seller.postalAddress, country: seller.country, vatId: seller.vatId, email: seller.contactEmail },
+          seller: { name: seller.legalName ?? seller.name, address: seller.postalAddress, country: countryName(seller.country), vatId: seller.vatId, email: seller.contactEmail },
           agencyNotice: body.agencyNotice,
           vatLine: body.vatLine,
           refundWords: body.refundRule?.words ?? null,
@@ -147,9 +154,11 @@ export const resetLiveEvents = () => live.clear();
 async function readLive(slug: string, organization: string, deps: TicketDeps): Promise<SaneAnswer<LiveEvent>> {
   const read = await callSane<PublicEvent>({ path: ['public', 'events', organization, slug], unkeyed: true }, deps);
   if (!read.ok) return read;
-  // The versions of Sane's terms a buyer agrees to; only when there is something to buy.
-  const legal = read.data.sellsPaidTickets ? await callSane<Legal>({ path: ['public', 'legal'], unkeyed: true }, deps) : null;
-  return { ok: true, status: 200, data: liveEvent(read.data, legal?.ok ? legal.data : null, settingsOf(deps).webUrl) };
+  // The versions of Sane's terms a buyer agrees to; only when there is something to buy. Without them nobody can buy, and
+  // that is a failure to load, not a closed registration.
+  const legal = sellsPriced(read.data) ? await callSane<Legal>({ path: ['public', 'legal'], unkeyed: true }, deps) : null;
+  if (legal && !legal.ok) return { ok: false, status: 0, code: 'tickets_not_loaded' };
+  return { ok: true, status: 200, data: liveEvent(read.data, legal?.data ?? null, settingsOf(deps).webUrl) };
 }
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -296,12 +305,15 @@ export interface SaneOrder {
   buyer: { email: string };
   tickets: { id: string; ticketTypeName: string; status: string; attendeeName: string; attendeeEmail: string; token: string | null }[];
   checkout: {
-    state: NonNullable<OrderView['checkout']>['state'];
+    state: OrderView['checkout']['state'];
     clientSecret: string | null;
     provider: { name: string; publicKey: string; accountId: string } | null;
     returnReference?: string | null;
+    canReturnUnpaid?: true;
     expiresAt: string | null;
-  } | null;
+    endedBecause?: OrderView['checkout']['endedBecause'];
+  };
+  handled?: { outcome: NonNullable<OrderView['handled']> } | null;
 }
 
 export const orderView = (o: SaneOrder, webUrl: string): OrderView => ({
@@ -312,21 +324,38 @@ export const orderView = (o: SaneOrder, webUrl: string): OrderView => ({
   eventSlug: o.event.slug,
   startsAt: o.event.startsAt,
   buyerEmail: o.buyer.email,
-  seller: { name: o.seller.legalName, address: o.seller.postalAddress || null, country: o.seller.country, vatId: o.seller.vatId, email: o.seller.contactEmail },
+  seller: { name: o.seller.legalName, address: o.seller.postalAddress || null, country: countryName(o.seller.country), vatId: o.seller.vatId, email: o.seller.contactEmail },
   agencyNotice: o.agencyNotice,
   vatLine: o.vatLine,
   refundWords: o.refundRule?.words ?? null,
   lines: o.lineItems.map((l) => ({ name: l.ticketTypeName, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, currency: l.currency })),
   tickets: o.tickets.map((t) => ({ id: t.id, type: t.ticketTypeName, name: t.attendeeName, email: t.attendeeEmail, cancelled: t.status !== 'issued', token: t.token })),
-  checkout: o.checkout && {
+  checkout: {
     state: o.checkout.state,
     clientSecret: o.checkout.clientSecret,
     provider: o.checkout.provider?.name === 'stripe' ? { publicKey: o.checkout.provider.publicKey, accountId: o.checkout.provider.accountId } : null,
     returnReference: o.checkout.returnReference ?? null,
     expiresAt: o.checkout.expiresAt,
+    canReturnUnpaid: !!o.checkout.canReturnUnpaid,
+    endedBecause: o.checkout.endedBecause ?? null,
   },
+  handled: o.handled?.outcome ?? null,
   saneUrl: `${webUrl}/orders/${encodeURIComponent(o.token)}`,
 });
+
+/**
+ * The pages that wait for a payment ask about 50 times in 10 minutes (lib/poll.ts). A limit is per address, and an office
+ * or a venue is one address: this lets 30 people there pay at the same time.
+ */
+const POLLS = 1_500;
+
+/** Reads an order by its token, after ending its checkout with `end`. */
+async function orderAction({ body, organization, deps, sane }: Act, { end = false }): Promise<Response> {
+  const token = tokenOf(body.token);
+  const r = await sane<SaneOrder>(end ? { method: 'POST', path: ['public', 'orders', token, 'end'] } : { path: ['public', 'orders', token] });
+  if (!r.ok) return refused(r, 'pay');
+  return r.data.organizationSlug === organization ? done({ order: orderView(r.data, settingsOf(deps).webUrl) }) : fail(404, 'We couldn’t find that order.');
+}
 
 const ACTIONS: Record<string, Action> = {
   register: {
@@ -393,7 +422,7 @@ const ACTIONS: Record<string, Action> = {
   },
   discount: {
     doing: 'order',
-    limit: 30,
+    limit: 60,
     run: ({ body, organization, sane }) => {
       const items = lines(body.lines);
       return answer(
@@ -429,7 +458,7 @@ const ACTIONS: Record<string, Action> = {
   },
   order: {
     doing: 'order',
-    limit: 10,
+    limit: 30,
     run: ({ body, request, organization, deps, sane }) => {
       const terms = body.terms as { buyerTerms?: unknown; privacyNotice?: unknown } | undefined;
       const version = (v: unknown) => str(v, 40, 'Reload the page and try again.');
@@ -454,25 +483,14 @@ const ACTIONS: Record<string, Action> = {
       );
     },
   },
-  'order-state': {
-    doing: 'order',
-    limit: 300,
-    run: async ({ body, organization, deps, sane }) => {
-      const r = await sane<SaneOrder>({ path: ['public', 'orders', tokenOf(body.token)] });
-      if (!r.ok) return refused(r, 'order');
-      return r.data.organizationSlug === organization ? done({ order: orderView(r.data, settingsOf(deps).webUrl) }) : fail(404, 'We couldn’t find that order.');
-    },
-  },
-  'order-end': {
-    doing: 'order',
-    limit: 20,
-    run: ({ body, sane }) => answer(sane({ method: 'POST', path: ['public', 'orders', tokenOf(body.token), 'end'] }), 'order'),
-  },
+  'order-state': { doing: 'pay', limit: POLLS, run: (act) => orderAction(act, {}) },
+  // Sane ends the checkout in the background, and leaves an order alone that is paid or being paid: the answer says how it stands now.
+  'order-end': { doing: 'pay', limit: 30, run: (act) => orderAction(act, { end: true }) },
   checkout: {
-    doing: 'order',
-    limit: 300,
+    doing: 'pay',
+    limit: POLLS,
     run: ({ body, sane }) =>
-      answer(sane<{ status: string; state: string }>({ path: ['public', 'checkouts', tokenOf(body.reference)] }), 'order', ({ status, state }) => ({
+      answer(sane<{ status: string; state: string }>({ path: ['public', 'checkouts', tokenOf(body.reference)] }), 'pay', ({ status, state }) => ({
         checkout: { status, state },
       })),
   },
@@ -482,7 +500,7 @@ const ACTIONS: Record<string, Action> = {
 export async function ticketSession(request: Request, deps: TicketDeps = {}): Promise<TicketSession> {
   const env = envOf(deps);
   const signIn = !!env.BETTER_AUTH_SECRET && !!(env.DATABASE_URL || env.MEMBERSHIP_DB_URL);
-  return { email: await signedInEmail(request, deps), signIn, withSane: signIn && saneLoginConfigured(env, settingsOf(deps)) };
+  return { email: await signedInEmail(request, deps), signIn, withSane: signIn && saneLoginConfigured(env, settingsOf(deps)), tellsSane: !!env.SANE_API_KEY };
 }
 
 /** /api/tickets/<action> */

@@ -6,7 +6,7 @@ import { price } from '@zurichjs/events';
 import { CONTACT_EMAIL, fail } from './http.ts';
 import type { SaneRefusal } from './sane.ts';
 
-export type Doing = 'register' | 'wait' | 'ticket' | 'place' | 'order';
+export type Doing = 'register' | 'wait' | 'ticket' | 'place' | 'order' | 'pay';
 
 const GENERAL: Record<Doing, string> = {
   register: `We couldn’t get your ticket right now. Try again, or write to ${CONTACT_EMAIL}.`,
@@ -14,10 +14,12 @@ const GENERAL: Record<Doing, string> = {
   ticket: `We couldn’t change your ticket right now. Try again, or write to ${CONTACT_EMAIL}.`,
   place: `We couldn’t change your place in line right now. Try again, or write to ${CONTACT_EMAIL}.`,
   order: `We couldn’t reserve your tickets. Nothing was charged. Try again, or write to ${CONTACT_EMAIL}.`,
+  // An order that exists: it may be paid already, so this says nothing about money.
+  pay: `We couldn’t reach your order right now. Try again, or write to ${CONTACT_EMAIL}.`,
 };
 
 const WORDS: Record<string, string> = {
-  already_registered: 'This email already has a ticket for this event. We sent it again: check your inbox.',
+  already_registered: 'This email already has a ticket for this event. Look in your inbox, we’ve sent it to you.',
   friend_already_registered: 'One of your friends’ emails already has a ticket for this event. Take that friend out, or use another email.',
   sold_out: 'Every seat is taken now.',
   ticket_type_sold_out: 'This ticket just sold out.',
@@ -47,6 +49,7 @@ const WORDS: Record<string, string> = {
   busy: 'A lot of people are getting tickets right now. Try again in a moment.',
   unreachable: 'We couldn’t reach the ticket service. Try again in a moment.',
   // Buying.
+  tickets_not_loaded: 'We can’t load the tickets for this event right now. Try again in a moment.',
   price_stage_short: 'There aren’t enough tickets left at this price. Nothing was charged. Take fewer.',
   terms_not_current: 'The terms changed while you were choosing. Nothing was charged. Reload the page and read them again.',
   too_many_held: 'A lot of tickets are already reserved from your connection. Pay for those first, or try again in a while.',

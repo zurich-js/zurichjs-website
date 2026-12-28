@@ -2,16 +2,29 @@
 import { useRef, useState } from 'preact/hooks';
 import { Button } from '@zurichjs/design/islands/Button';
 import { Heading } from '@zurichjs/design/islands/Heading';
-import { Modal } from '@zurichjs/design/islands/Modal';
 import { ticketApi, type Answer, type Question } from '~/lib/tickets';
 import { Appear, SubmitButton, useFocusFirstError, useSubmitOnce } from '../forms/shared.tsx';
+import { Confirm } from './Confirm.tsx';
 import { Questions, toAnswers, toDraft, unanswered } from './questions.tsx';
 
-export default function TicketActions({ token, paid, questions, answers }: { token: string; paid: boolean; questions: Question[]; answers: Answer[] }) {
+export default function TicketActions({
+  token,
+  paid,
+  questions,
+  answers,
+  friends,
+}: {
+  token: string;
+  paid: boolean;
+  questions: Question[];
+  answers: Answer[];
+  /** The names on the friends' tickets that still work. */
+  friends: string[];
+}) {
   return (
     <>
       {questions.length > 0 && <YourAnswers token={token} questions={questions} answers={answers} />}
-      {!paid && <GiveUp token={token} />}
+      {!paid && <GiveUp token={token} friends={friends} />}
     </>
   );
 }
@@ -51,7 +64,7 @@ function YourAnswers({ token, questions, answers }: { token: string; questions: 
   );
 }
 
-function GiveUp({ token }: { token: string }) {
+function GiveUp({ token, friends }: { token: string; friends: string[] }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const { busy, run } = useSubmitOnce();
@@ -63,32 +76,28 @@ function GiveUp({ token }: { token: string }) {
       if (r.ok) return location.reload();
       setError(r.error);
     });
+  // Sane cancels this one ticket: the friends who came along keep theirs.
+  const theirs = friends.length ? (friends.length === 1 ? `${friends[0]}’s ticket stays valid.` : 'Your friends’ tickets stay valid.') : '';
   return (
     <section class="flex flex-col items-start gap-3">
       <Heading size="subsection">Can’t come?</Heading>
-      <p class="m-0 max-w-reading text-body text-ink-2">Cancel your ticket, and someone else gets your seat.</p>
+      <p class="m-0 max-w-reading text-body text-ink-2">Cancel your ticket, and someone else gets your seat. {theirs}</p>
       <Button variant="secondary" onClick={() => setOpen(true)}>
         Cancel my ticket
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} labelledBy="h-cancel">
-        <Heading id="h-cancel" size="subsection">
-          Cancel your ticket?
-        </Heading>
-        <p class="m-0 text-body text-ink-2">
-          Your seat goes to someone else, and your ticket stops working. If you change your mind, you need a new ticket, and there may be none left.
-        </p>
-        <span role="alert" class="text-meta text-danger empty:hidden">
-          <Appear text={error} />
-        </span>
-        <div class="flex flex-wrap gap-3">
-          <Button variant="primary" disabled={busy} onClick={() => void cancel()}>
-            {busy ? 'Cancelling…' : 'Yes, cancel it'}
-          </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setOpen(false)}>
-            Keep my ticket
-          </Button>
-        </div>
-      </Modal>
+      <Confirm
+        open={open}
+        title="Cancel your ticket?"
+        keep="Keep my ticket"
+        act="Yes, cancel it"
+        acting="Cancelling…"
+        busy={busy}
+        error={error}
+        onAct={() => void cancel()}
+        onClose={() => setOpen(false)}
+      >
+        Your seat goes to someone else, and your ticket stops working. {theirs && <span>{theirs} </span>}If you change your mind, you need a new ticket, and there may be none left.
+      </Confirm>
     </section>
   );
 }

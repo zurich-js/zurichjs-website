@@ -44,7 +44,9 @@ const failure = signInFailure(Astro.url.searchParams.get('link'));
           <SignedIn client:load email={session.email} />
           {mine?.kind === 'unavailable' && (
             <Notice title="Your tickets are not available here yet.">
-              The link in each ticket email works. If you cannot find one, write to <a href={`mailto:${SITE.email}`} class="font-bold underline">{SITE.email}</a>.
+              <p class="m-0">
+                The link in each ticket email works. If you cannot find one, write to <a href={`mailto:${SITE.email}`} class="font-bold underline">{SITE.email}</a>.
+              </p>
             </Notice>
           )}
           {mine?.kind === 'list' && !all.length && (

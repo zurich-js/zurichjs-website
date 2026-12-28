@@ -7,7 +7,8 @@ import { saneLoginConfigured, saneProvider } from '../src/server/sane-login.ts';
 
 const SITE = 'https://zurichjs.test';
 const settings = { apiUrl: 'https://api.sane.test', webUrl: 'https://sane.test', organization: 'zurichjs-test' };
-const ISSUER = 'https://api.sane.test/api/auth/sites';
+/** Sane serves its sign-in on its own address, not on its API's (as staging answered on 28th December 2026). */
+const ISSUER = 'https://sane.test/api/auth/sites';
 const env = { BETTER_AUTH_SECRET: 'a secret of thirty-two characters!', BETTER_AUTH_URL: SITE, SANE_CLIENT_ID: 'client', SANE_CLIENT_SECRET: 'secret' };
 const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
 const jwt = (claims: object) => {
@@ -33,20 +34,20 @@ beforeEach(() => {
     if (url === `${ISSUER}/.well-known/openid-configuration`)
       return Response.json({
         issuer: ISSUER,
-        authorization_endpoint: `${ISSUER}/authorize`,
-        token_endpoint: `${ISSUER}/token`,
-        userinfo_endpoint: `${ISSUER}/userinfo`,
+        authorization_endpoint: `${ISSUER}/oauth2/authorize`,
+        token_endpoint: `${ISSUER}/oauth2/token`,
+        userinfo_endpoint: `${ISSUER}/oauth2/userinfo`,
         id_token_signing_alg_values_supported: ['HS256'],
       });
     const now = Math.floor(Date.now() / 1000);
-    if (url === `${ISSUER}/token`)
+    if (url === `${ISSUER}/oauth2/token`)
       return Response.json({
         access_token: 'at',
         token_type: 'Bearer',
         expires_in: 3600,
         id_token: jwt({ iss: ISSUER, aud: 'client', sub: idTokenSub ?? person.sub, iat: now, exp: now + 3600 }),
       });
-    if (url === `${ISSUER}/userinfo`) return Response.json(person);
+    if (url === `${ISSUER}/oauth2/userinfo`) return Response.json(person);
     throw new Error(`unexpected ${url}`);
   });
 });
@@ -95,7 +96,7 @@ describe('login with Sane', () => {
   it('asks Sane with PKCE for this site’s own callback, and signs a new person in', async () => {
     const s = site();
     const { to, location, user } = await s.signIn();
-    expect(to.origin + to.pathname).toBe(`${ISSUER}/authorize`);
+    expect(to.origin + to.pathname).toBe(`${ISSUER}/oauth2/authorize`);
     expect(Object.fromEntries(to.searchParams)).toMatchObject({
       client_id: 'client',
       response_type: 'code',

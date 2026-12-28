@@ -41,7 +41,8 @@ export function verifiedPerson(p: Person | null): { sub: string; email: string; 
 
 export function saneProvider(env: Env, settings: SaneSettings, fetchImpl: typeof fetch = fetch): GenericOAuthConfig | undefined {
   if (!saneLoginConfigured(env, settings)) return undefined;
-  const issuer = `${settings.apiUrl}/api/auth/sites`;
+  // On Sane’s own address, where people sign in: its API’s host does not answer for it.
+  const issuer = `${settings.webUrl}/api/auth/sites`;
   return {
     providerId: SANE_PROVIDER,
     discoveryUrl: `${issuer}/.well-known/openid-configuration`,

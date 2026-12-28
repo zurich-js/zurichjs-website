@@ -45,7 +45,10 @@ function useSane(offered: boolean, returnTo: string, failure: SignInFailure | un
   const leave = () =>
     run(async () => {
       rememberAttempt(returnTo);
-      setError((await signInWithSane(returnTo)) ?? '');
+      const why = await signInWithSane(returnTo);
+      // Still here, so there is nothing to come back from.
+      if (why) takeAttempt();
+      setError(why ?? '');
     });
   return { error, again, busy, leave };
 }

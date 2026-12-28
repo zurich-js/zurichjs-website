@@ -23,16 +23,13 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { genericOAuth, magicLink } from 'better-auth/plugins';
 import type { SaneSettings } from '@zurichjs/content/sane-settings';
 import { SANE } from '../lib/sane.ts';
+import { PREVIEW_ORIGIN } from './deploy.ts';
 import type { Env } from './http.ts';
 import { MembershipUnavailable, membershipDb } from './membership-db.ts';
 import { SANE_PROVIDER, saneProvider } from './sane-login.ts';
 
 /** How long a sign-in link works (seconds). Stated in the email. */
 export const LINK_SECONDS = 15 * 60;
-
-declare const __PREVIEW_ORIGIN__: string | undefined;
-/** A deploy preview's own address, written into the bundle (astro.config.mjs): a Netlify function only knows URL, the production site. */
-const PREVIEW_ORIGIN = typeof __PREVIEW_ORIGIN__ === 'undefined' ? undefined : __PREVIEW_ORIGIN__;
 
 /** This deploy's origin: BETTER_AUTH_URL, else the deploy's own address (previews) or the site URL. */
 export const siteOrigin = (env: Env) =>

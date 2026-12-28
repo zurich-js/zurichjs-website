@@ -12,6 +12,7 @@
  * Env: SANE_WEBHOOK_SECRET ("whsec_…"). Without it the address does not exist.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { PREVIEW_ORIGIN } from './deploy.ts';
 import { json, methodNotAllowed } from './http.ts';
 import { MAX_SIGNATURE_AGE_MS } from './rebuild.ts';
 import { callSane, saneOrganization, type SaneDeps } from './sane.ts';
@@ -23,6 +24,8 @@ const SETTLED_MS = 60_000;
 export interface SaneWebhookDeps extends SaneDeps {
   queue: (reason: string) => Promise<void>;
   now?: number;
+  /** A deploy preview: it takes a delivery and queues nothing, because a build would be production's. */
+  preview?: boolean;
 }
 
 /** `webhook-signature` holds one or more `v1,<base64>`: HMAC-SHA256 of `<id>.<timestamp>.<body>`. */
@@ -63,6 +66,8 @@ export async function acceptSaneEvent(request: Request, deps: SaneWebhookDeps): 
   if (request.method !== 'POST') return methodNotAllowed('POST');
   const body = await request.text();
   if (!validSaneSignature(request.headers, body, secret, deps.now)) return json(401, { ok: false, error: 'Invalid signature' });
+
+  if (deps.preview ?? !!PREVIEW_ORIGIN) return json(200, { ok: true, queued: false });
 
   let type = '';
   let at = Number.NaN;

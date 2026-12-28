@@ -56,6 +56,14 @@ describe('Sane’s webhook', () => {
     expect(back.queue).toHaveBeenCalledOnce();
   });
 
+  it('queues nothing on a deploy preview, whose store production’s rebuilds read', async () => {
+    const s = setup();
+    s.deps.preview = true;
+    expect(await (await s.send(delivery('event.updated'))).json()).toEqual({ ok: true, queued: false });
+    expect((await s.send(delivery('event.updated', { tamper: ' ' }))).status).toBe(401);
+    expect(s.queue).not.toHaveBeenCalled();
+  });
+
   it('queues one when it cannot tell', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const s = setup();

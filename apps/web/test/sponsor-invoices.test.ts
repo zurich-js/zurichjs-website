@@ -521,6 +521,15 @@ describe('when the file or Stripe fails', () => {
     }
     error.mockRestore();
     i.invoice_pdf = at;
+    // A call that fails names its address; ours opens without a sign-in, so the log does not.
+    const logged = quiet();
+    api.files.set(at, () => {
+      throw new Error(`time budget ran out during ${at}`);
+    });
+    expect((await file(i.id)).status).toBe(502);
+    expect(JSON.stringify(logged.mock.calls.map((c) => c.map(String)))).not.toContain(`/invoice/${i.id}`);
+    expect(logged.mock.calls.flat().map(String).join(' ')).toContain('could not be read');
+    logged.mockRestore();
     // As Stripe answers it: a redirect to its storage, which names no PDF type.
     const storage = 'https://stripe-upload-api.s3.us-west-1.amazonaws.com/x?sig=1';
     api.files.set(at, () => new Response(null, { status: 302, headers: { location: storage } }));
@@ -592,6 +601,11 @@ describe('the card', () => {
     api.subscriptions.set('sub_a', { default_payment_method: pm('2222') });
     expect(await open({ cardOnly: true })).toBeNull();
     expect(await open({})).toBeNull();
+    // Stripe refuses to say: the whole portal, which changes either.
+    api.breakOn(/^subscriptions/);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await open({ cardOnly: true })).toBeNull();
+    warn.mockRestore();
   });
 
   it('a one-time sponsorship never opens Stripe’s portal', async () => {
@@ -611,6 +625,8 @@ describe('the card', () => {
     const id = await sponsor({ status: 'pending' });
     expect(await card()).toEqual({ kind: 'none' });
     await store.transition(id, { from: 'pending', to: 'active', actor: BOARD });
+    await store.linkStripe(id, { customerId: 'cus_a', subscriptionId: 'sub_a' }, BOARD);
+    api.subscriptions.set('sub_a', { default_payment_method: pm('2222') });
     await store.transition(id, { from: 'active', to: 'ended', actor: BOARD, reason: 'terminated' });
     expect(await card()).toEqual({ kind: 'none' });
   });

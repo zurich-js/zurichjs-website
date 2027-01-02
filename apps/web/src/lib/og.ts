@@ -30,7 +30,7 @@ export const PAGE_CARDS: Record<string, PageCard> = {
   '/media': card('media', 'Photos and videos', 'Taken at ZurichJS meetups since November 2024.'),
   '/today': card('today', 'Today at ZurichJS', 'The programme, getting there, and feedback on the evening.'),
   '/feedback': card('feedback', 'Share your feedback', 'Tell us how the evening went.'),
-  '/waitlist/conf': card('waitlist-conf', 'ZurichJS Conf', 'Join the waitlist for our annual conference.'),
+  '/waitlist/conf': card('waitlist-conf', 'ZurichJS Conf', 'Our annual JavaScript conference in Zurich.'),
   '/policies': card('policies', 'Policies', 'Code of conduct, privacy and terms for ZurichJS.'),
   '/meetups/javascript-zurich': card('javascript-zurich', 'JavaScript meetups in Zurich', 'Free monthly JavaScript and TypeScript meetups with expert speakers.'),
   '/meetups/ai-ml-zurich': card('ai-ml-zurich', 'AI development meetups in Zurich', 'Practical AI for web developers, in JavaScript and TypeScript.'),

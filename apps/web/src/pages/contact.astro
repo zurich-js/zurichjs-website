@@ -32,13 +32,7 @@ const ROUTES = [
   { h: 'Conference questions', d: 'Tickets, invoices and the conference talk proposals.', href: confLink('/contact', 'contact'), icon: ICON.conference },
 ];
 
-// The organisers come from the team on /about (photo, role, links). Production's /contact
-// (origin/main src/pages/contact.tsx) gave Faris's and Bogdan's emails; Nadja's is from the owner (3rd November 2026).
-const EMAIL: Record<string, string> = {
-  'Faris Aziz': 'faris@zurichjs.com',
-  'Bogdan Mihai Ilie': 'bogdan@zurichjs.com',
-  'Nadja Hesselbjerg': 'nadja@zurichjs.com',
-};
+// The organisers come from the team on /about (photo, role, links). Their emails are not shown: everyone answers at hello@zurichjs.com (owner, 1st December 2026).
 const { team, speakers } = await content();
 const ORGANISERS = team.filter((m) => m.group === 'organisers');
 // Organisers who have spoken link to their speaker profile, as on /about: an explicit speakerId wins, otherwise the name.
@@ -162,7 +156,6 @@ const FAQS: { question: string; answer: string; link?: { label: string; href: st
       <ul class="m-0 p-0 list-none grid grid-cols-auto-sm gap-4">
         {
           ORGANISERS.map((o) => {
-            const email = EMAIL[o.name];
             const socials = (o.links ?? []).filter((l) => socialKind(l.label));
             const sp = speakerFor(o);
             return (
@@ -170,18 +163,15 @@ const FAQS: { question: string; answer: string; link?: { label: string; href: st
               <Card as="li" padding="md" title={o.name} level="h4" href={sp ? `/speakers/${sp.id}` : undefined} external={sp ? true : undefined} mediaLayout="stack" mediaRatio="square">
                 {o.photo ? <Photo slot="media" photo={o.photo} sizes="(min-width: 800px) 30vw, 100vw" /> : <Monogram slot="media" initials={o.initials} size="portrait" label={o.name} />}
                 <p class="m-0 text-compact text-ink-2">{o.role}</p>
-                {(email || socials.length > 0) && (
-                  // Above the card's link, so each one is its own link.
+                  {/* Above the card's link, so each one is its own link. */}
                   <ul slot="footer" class="relative z-10 m-0 p-0 list-none flex flex-wrap gap-2" aria-label={`${o.name}: email and links`}>
-                    {email && (
                       <li>
-                        <a href={`mailto:${email}`} title={email} aria-label={`Email ${o.name}: ${email}`} class={buttonClass({ variant: 'secondary', iconOnly: true })}>
+                        <a href={`mailto:${SITE.email}`} title={SITE.email} aria-label={`Email ${o.name}: ${SITE.email}`} class={buttonClass({ variant: 'secondary', iconOnly: true })}>
                           <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d={ICON.mail} />
                           </svg>
                         </a>
                       </li>
-                    )}
                     {socials.map((l) => (
                       <li>
                         <a
@@ -197,7 +187,6 @@ const FAQS: { question: string; answer: string; link?: { label: string; href: st
                       </li>
                     ))}
                   </ul>
-                )}
               </Card>
             );
           })

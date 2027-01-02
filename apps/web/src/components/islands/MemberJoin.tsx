@@ -6,7 +6,6 @@
  * The level and cycle chosen on /membership come along (this browser only).
  */
 import { useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { ChipGroup, TextField } from '@zurichjs/design/islands/Field';
 import { Notice } from '@zurichjs/design/islands/Notice';
 import { cardClass, cx, motion } from '@zurichjs/design/recipes';
@@ -163,7 +162,6 @@ export default function MemberJoin({ previous, contactEmail, onSignedOut }: Prop
     setBusy(true);
     setServerError('');
     setServerField(null);
-    track('form_submit', { form: 'membership_join', tier: level, cycle });
     const result: { error?: string; field?: string } | void = await startCheckout(
       {
         kind,

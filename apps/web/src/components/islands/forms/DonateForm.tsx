@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { track } from '@zurichjs/design/analytics';
 import { motion, optionClass, optionInput } from '@zurichjs/design/recipes';
 import { TextField, isEmail } from '@zurichjs/design/islands/Field';
 import { Notice } from '@zurichjs/design/islands/Notice';
@@ -92,7 +91,6 @@ export default function DonateForm({ portalUrl, email: contactEmail, twint = fal
       });
       const body = (await res.json().catch(() => ({}))) as { ok?: boolean; url?: string; error?: string };
       if (!res.ok || !body.ok || !body.url) throw new Error(body.error || 'We couldn’t start the payment. Nothing was charged. Please try again.');
-      track('donate_checkout', { recurrence, amount });
       location.assign(body.url);
     } catch (err) {
       const message = (err as Error).message;

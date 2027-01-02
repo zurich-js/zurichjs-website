@@ -1,36 +1,35 @@
 ---
 import PageOpening from '@zurichjs/design/components/PageOpening.astro';
-import WaitlistForm from '~/components/islands/forms/WaitlistForm';
 import ConferenceModule from '@zurichjs/design/components/ConferenceModule.astro';
 import BaseLayout from '~/layouts/BaseLayout.astro';
 import { confLink } from '@zurichjs/design/analytics';
-import { content } from '~/lib/content';
+import { SITE, content } from '~/lib/content';
 
 const { conference } = await content();
 
 const WHAT = [
   ['A focused day of JavaScript', 'One day of talks in Zurich from people who build with JavaScript every day.'],
   ['Made by the community', 'Run by the same volunteers as the ZurichJS meetups, as a non-profit.'],
-  ['First to hear', 'The waitlist hears about tickets, speakers and dates as soon as they are public.'],
 ];
 ---
 
 <BaseLayout
-  title="Conference waitlist"
-  fullTitle="ZurichJS Conference Waitlist · JavaScript Conference in Zurich"
-  description="Join the ZurichJS Conference waitlist and get an email when tickets, speakers and dates for the next JavaScript conference in Zurich are announced."
+  title="Conference news"
+  fullTitle="ZurichJS Conference · JavaScript Conference in Zurich"
+  description="How to hear about the ZurichJS Conference, the JavaScript conference in Zurich: dates, tickets and speakers are announced on conf.zurichjs.com."
   keywords={['ZurichJS Conference', 'JavaScript conference Zurich', 'tech conference Switzerland', 'ZurichJS Conf waitlist']}
 >
-  <PageOpening
-    slot="opening"
-    title="ZurichJS Conference waitlist"
-    sub="The community’s JavaScript conference in Zurich. Leave your email and we’ll tell you when tickets, speakers and dates are announced."
-  />
+  <PageOpening slot="opening" title="ZurichJS Conference" sub="The community’s JavaScript conference in Zurich. Here is how to hear about the next one." />
   <div class="py-section flex flex-col gap-section">
     <div class="px-gut grid grid-cols-auto-lg gap-10 md:gap-20 items-start">
       <section aria-labelledby="h-wl" class="flex flex-col gap-4">
-        <h2 id="h-wl" class="m-0 text-subsection font-bold">Join the waitlist</h2>
-        <WaitlistForm client:load />
+        <h2 id="h-wl" class="m-0 text-subsection font-bold">Where we announce it</h2>
+        <p class="m-0 text-body text-ink-2">
+          Dates, tickets and speakers are announced on <a href={confLink('/', 'waitlist')} target="_blank" rel="noopener" class="font-bold text-black">conf.zurichjs.com</a>. We don’t keep a waitlist or a mailing list here.
+        </p>
+        <p class="m-0 text-body text-ink-2">
+          A question about the conference? Write to <a href={`mailto:${SITE.email}`} class="font-bold text-black">{SITE.email}</a>.
+        </p>
       </section>
       <section aria-labelledby="h-what" class="flex flex-col gap-4">
         <h2 id="h-what" class="m-0 text-subsection font-bold">What to expect</h2>
@@ -42,9 +41,6 @@ const WHAT = [
             </div>
           ))
         }
-        <p class="m-0 text-body text-ink-2">
-          Dates, tickets and the programme live on <a href={confLink('/', 'waitlist')} target="_blank" rel="noopener" class="font-bold text-black">conf.zurichjs.com</a>.
-        </p>
       </section>
     </div>
     <ConferenceModule conference={conference} placement="waitlist" />
